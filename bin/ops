@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Dependency-free dispatch errors; the configured executor owns runtime parsing.
+set -u
+command_name=null
+fail() {
+  printf '{"schema_version":"2.0","command":%s,"error":{"code":"%s","message":"%s"}}\n' "$command_name" "$1" "$3"
+  exit "$2"
+}
+case "${1:-}" in
+  bootstrap|context|read|status|scan|gen-deny|self-check|verify) command_name="\"$1\"" ;;
+  *) fail E_USAGE 2 'unknown command' ;;
+esac
+# A shell-only syntax check keeps usage errors ahead of root/dependency failures.
+args=("$@")
+cmd="$1"
+shift
+case "$cmd" in
+  context) count=1 ;;
+  read) count=2 ;;
+  status)
+    count=0
+    if [[ "${1:-}" == show ]]; then count=1; shift; fi
+    ;;
+  *) count=0 ;;
+esac
+view=list
+[[ "$cmd" == status && "${args[1]:-}" == show ]] && view=show
+for ((i=0; i<count; i++)); do
+  [[ $# -gt 0 && "$1" != --* ]] || fail E_USAGE 2 'missing positional argument'
+  shift
+done
+json=false
+if [[ "${1:-}" == --json ]]; then json=true; shift; fi
+case "$cmd" in bootstrap|context|read) $json || fail E_USAGE 2 'json is required' ;; esac
+seen=' '
+verify_env=false
+verify_project=false
+verify_scan=false
+verify_policy=false
+verify_confirmed=false
+verify_core=false
+verify_all=false
+while [[ $# -gt 0 ]]; do
+  opt="$1"; shift
+  [[ "$seen" != *" $opt "* ]] || fail E_USAGE 2 'repeated option'
+  seen="$seen$opt "
+  takes=0
+  case "$cmd:$view:$opt" in
+    context:*:--confirm-high|read:*:--confirm-high|read:*:--section|status:show:--confirm-high|self-check:*:--record-policy-snapshot|verify:*:--policy-file|verify:*:--project|verify:*:--confirmed) takes=1 ;;
+    status:show:--summary|status:list:--all|scan:*:--log|verify:*:--core|verify:*:--all|verify:*:--env-contract|verify:*:--scan) ;;
+    *) fail E_USAGE 2 'unknown or misplaced option' ;;
+  esac
+  if [[ "$takes" == 1 ]]; then
+    [[ $# -gt 0 && "$1" != --* ]] || fail E_USAGE 2 'option requires value'
+    if [[ "$cmd:$opt" == verify:--confirmed && -n "${1//[[:space:]]/}" ]]; then verify_confirmed=true; fi
+    shift
+  fi
+  case "$cmd:$opt" in
+    verify:--env-contract) verify_env=true ;;
+    verify:--project) verify_project=true ;;
+    verify:--scan) verify_scan=true ;;
+    verify:--policy-file) verify_policy=true ;;
+    verify:--core) verify_core=true ;;
+    verify:--all) verify_all=true ;;
+  esac
+done
+if [[ "$cmd" == verify ]]; then
+  verify_modes=0
+  for mode in "$verify_core" "$verify_all" "$verify_env" "$verify_project" "$verify_scan"; do if "$mode"; then verify_modes=$((verify_modes + 1)); fi; done
+  [[ "$verify_modes" -le 1 ]] || fail E_USAGE 2 'verify modes are mutually exclusive'
+  if { $verify_env && { $verify_project || $verify_scan; }; } || { $verify_project && $verify_scan; }; then fail E_USAGE 2 'verify modes are mutually exclusive'; fi
+  if $verify_policy && ! $verify_env; then fail E_USAGE 2 'policy-file requires env-contract'; fi
+  if { $verify_project || $verify_scan; } && ! $verify_confirmed; then fail E_USAGE 2 'this verify mode requires confirmed'; fi
+  if [[ "$seen" == *' --confirmed '* ]] && ! { $verify_project || $verify_scan; }; then fail E_USAGE 2 'confirmed requires project or scan'; fi
+fi
+# Before any interpreter starts (the executor dependency probe included): no bytecode in the core or the
+# interpreter's own cache (S3).
+export PYTHONDONTWRITEBYTECODE=1
+source_path="${BASH_SOURCE[0]}"
+while [[ -L "$source_path" ]]; do
+  source_dir=$(cd -P "$(dirname "$source_path")" && pwd) || fail E_INTERNAL 70 'entrypoint unavailable'
+  link=$(readlink "$source_path") || fail E_INTERNAL 70 'entrypoint unavailable'
+  case "$link" in /*) source_path="$link" ;; *) source_path="$source_dir/$link" ;; esac
+done
+source_dir=$(cd -P "$(dirname "$source_path")" && pwd -P) || fail E_INTERNAL 70 'entrypoint unavailable'
+# Code is taken from this real entrypoint, never from a fixture's declarations.
+code_dir=$(cd "$source_dir/../lib" && pwd -P) || fail E_INTERNAL 70 'runtime core unavailable'
+[[ -f "$code_dir/ops_runtime_cli.py" && -f "$code_dir/find-python.sh" && -f "$code_dir/layout.sh" && -f "$code_dir/layout.defaults" ]] || fail E_INTERNAL 70 'runtime core unavailable'
+. "$code_dir/find-python.sh" || fail E_INTERNAL 70 'executor parser unavailable'
+. "$code_dir/layout.sh" || fail E_INTERNAL 70 'layout parser unavailable'
+# The core is the real parent of bin/; its own name is never inspected. Its parent is the default hub root.
+core_dir=$(cd -P "$source_dir/.." && pwd -P) || fail E_INTERNAL 70 'runtime core unavailable'
+core_parent=$(cd -P "$core_dir/.." && pwd -P) || fail E_INTERNAL 70 'runtime core unavailable'
+if [[ "$cmd" == verify ]] && ! $verify_env && ! $verify_project && ! $verify_scan; then
+  # Registry-free core checks: the executor comes from the layout at the core's parent; OPS_HUB_ROOT is ignored.
+  harness_layout_read "$core_parent" || fail E_INTERNAL 70 'executor or dependencies unavailable'
+  harness_select_executor "$core_parent/$LAYOUT_EXECUTOR" "$core_parent" || fail E_INTERNAL 70 'executor or dependencies unavailable'
+  exec "$HARNESS_PY" "$code_dir/ops_runtime_cli.py" "${args[@]}"
+fi
+# Hub root: OPS_HUB_ROOT (absolute, lexical) or the core's parent. There is no upward search.
+if [[ "${OPS_HUB_ROOT+x}" == x ]]; then
+  case "$OPS_HUB_ROOT" in /*) hub_root="${OPS_HUB_ROOT%/}"; [[ -n "$hub_root" ]] || hub_root=/ ;; *) fail E_REGISTRY_INVALID 4 'OPS_HUB_ROOT must be absolute' ;; esac
+  missing_registry='OPS_HUB_ROOT has no registry'
+else
+  hub_root="$core_parent"
+  missing_registry='hub root cannot be determined'
+fi
+# Error order: usage (2) above, then layout and registry (4), then executor and dependencies (70).
+harness_layout_read "$hub_root"
+case $? in
+  0) ;;
+  1) fail E_REGISTRY_INVALID 4 'hub layout is invalid' ;;
+  *) fail E_INTERNAL 70 'runtime core unavailable' ;;
+esac
+[[ -f "$hub_root/$LAYOUT_REGISTRY" ]] || fail E_REGISTRY_INVALID 4 "$missing_registry"
+export OPS_HUB_ROOT="$hub_root"
+harness_select_executor "$hub_root/$LAYOUT_EXECUTOR" "$hub_root" || fail E_INTERNAL 70 'executor or dependencies unavailable'
+exec "$HARNESS_PY" "$code_dir/ops_runtime_cli.py" "${args[@]}"

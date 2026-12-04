@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Size-triggered lossless .archive.md rollover; default is read-only planning."""
+import argparse
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from entry_guard import ensure_runtime  # noqa: E402
+
+ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
+from handoff_writer import ManagedTarget
+from handoff_transform import rollover_context, rollover_log, context_sizes
+from harness_bridge import cli_error
+ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+ap.add_argument('path')
+ap.add_argument('--apply', action='store_true')
+args = ap.parse_args()
+try:
+    if Path(args.path).name not in ('CONTEXT.md', 'SESSION_LOG.md'):
+        raise ValueError('CONTEXT.md or SESSION_LOG.md required')
+    target = ManagedTarget(args.path)
+    def transform():
+        text = target.read(target.path)
+        if text is None:
+            raise ValueError('missing rollover source')
+        if target.path.name == 'CONTEXT.md':
+            kept, moved, warnings = rollover_context(text, target.config['handoff'])
+        else:
+            kept, moved, warnings = rollover_log(text, target.config['handoff']['session_log_max_lines'])
+        return text, kept, moved, warnings
+    if args.apply:
+        with target.lock():
+            original, kept, moved, warnings = transform()
+            if moved:
+                archive = target.archive_path()
+                with target.lock([archive]):
+                    target.write_with_archive(kept, original, moved, archive, target.path.stem + ' ARCHIVE')
+    else:
+        original, kept, moved, warnings = transform()
+    print('rollover: source=%dB moved=%dB remaining=%dB applied=%s' %
+          (len(original.encode()), len(moved.encode()), len(kept.encode()), args.apply))
+    for warning in warnings:
+        print('[rollover] ' + warning, file=sys.stderr)
+except Exception as exc:
+    raise SystemExit(cli_error(exc))

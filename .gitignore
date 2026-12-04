@@ -1,0 +1,28 @@
+# 공통
+__pycache__/
+*.pyc
+*.tmp
+*.lock.tmp
+.*.lock
+.DS_Store
+.venv/
+.worktrees/
+
+# 루트의 비공개 작업 기록. 같은 이름의 공개 파일은 두지 않는다.
+/AGENTS.md
+/CONTEXT*.md
+/DECISIONS*.md
+/SESSION_LOG*.md
+/_private/
+
+# 코어 폴더 안에 허브 상태를 두는 배치(허브식 덮어쓰기)에서 코어 안에 생기는 상태
+/registry.yaml
+/registry.yaml.bak-*
+/config.yaml
+/executor
+/REGISTRY.md
+/ledger/
+/logs/
+/backups/
+/policy-snapshot/
+/launchd/

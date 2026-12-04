@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Append v2 decision from stdin JSON; max+1 and explicit status-only updates."""
+import argparse
+import contextlib
+import json
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from entry_guard import ensure_runtime  # noqa: E402
+
+ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
+from handoff_writer import ManagedTarget
+from decision_writer import append_decision
+from harness_bridge import cli_error
+ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+ap.add_argument('path')
+ap.add_argument('--history', action='append', default=[], help='additional declared legacy archive relative path')
+ap.add_argument('--init', action='store_true')
+ap.add_argument('--dry-run', action='store_true')
+args = ap.parse_args()
+try:
+    if Path(args.path).name != 'DECISIONS.md':
+        raise ValueError('DECISIONS.md required')
+    raw = sys.stdin.buffer.read(20001)
+    if len(raw) > 20000:
+        raise ValueError('decision payload too large')
+    payload = json.loads(raw)
+    target = ManagedTarget(args.path)
+    histories = [target.path.with_name('DECISIONS.archive.md'), target.path.with_name('DECISIONS-archive.md')]
+    histories += [target.path.parent / p for p in args.history]
+    histories = list(dict.fromkeys(histories))
+    def transform():
+        text = target.read(target.path)
+        if text is None and not args.init:
+            raise ValueError('missing DECISIONS: opt-in --init required')
+        archives = []
+        for path in histories:
+            # Existing history cannot be silently omitted during ID allocation.
+            checked = target.core.resolve_handoff_target(target.root, target.registry, path,
+                      expected_unit=None if target.target.hub else target.target.unit.name)
+            if checked.exists:
+                archives.append(target.read(path))
+        return append_decision(text, archives, payload, target.target.hub, target.decisions)
+    if args.dry_run:
+        text, ident = transform()
+        print(text, end='')
+    else:
+        # Lock histories too: another writer cannot move a high ID past allocation.
+        with target.lock():
+            existing = [p for p in histories if p.exists()]
+            with target.lock(existing) if existing else contextlib.nullcontext():
+                text, ident = transform()
+                target.write(target.path, text)
+        print(ident)
+except Exception as exc:
+    raise SystemExit(cli_error(exc))

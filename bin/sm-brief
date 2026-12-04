@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""세션 브리핑 뼈대 생성 (opener 8단계).
+
+필수 필드 누락과 분량 폭주를 문서 규율이 아니라 코드로 막는다.
+계산 가능한 값은 채우고, 판단이 필요한 자리만 {{...}} 플레이스홀더로 남긴다.
+에이전트는 {{...}}만 바꾸고 나머지 구조는 건드리지 않는다.
+
+사용: sm-brief <exact-unit> [--confirm-high '대상과 행위'] | sm-brief --hub
+  예: sm-brief alpha
+      sm-brief --hub
+검토 큐: SM_REVIEW_REPORTS_PATH가 대상 unit의 선언된 handoff 파일을 가리킬 때만 읽는다.
+없으면 검토요청 보고서 필드는 '- 없음'이다.
+"""
+import os, sys, pathlib, re, signal, subprocess, argparse
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+HERE = pathlib.Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE.parent / 'lib'))
+from entry_guard import ensure_runtime  # noqa: E402
+
+ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
+from context_sections import split_sections, decision_lines, four_sections
+from harness_bridge import source_arguments, source_from_args, core_modules, cli_error
+
+# 분량 상한 — 브리핑이 CONTEXT 재생산이 되지 않게 한다
+MAX_GOAL = 220        # 현재 목표
+MAX_TODO = 5          # 다음 할 일 항목 수
+MAX_TODO_LINE = 110   # 항목당 문자
+MAX_DEC = 5           # 주요 결정 ID 수
+MAX_BRANCH = 200
+MAX_OPENQ = 300
+MAX_REVIEW_REPORTS = 5
+# 검토 큐는 코어 안에 두지 않는다(코어는 실행 중 자기 폴더에 쓰지 않는다). 덮어쓰기 경로만 받는다.
+_REVIEW_VALUE = os.environ.get('SM_REVIEW_REPORTS_PATH')
+REVIEW_REPORTS = pathlib.Path(_REVIEW_VALUE) if _REVIEW_VALUE else None
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr); raise SystemExit(code)
+
+
+ap = argparse.ArgumentParser(description='Protected bounded session briefing', allow_abbrev=False)
+source_arguments(ap)
+args = ap.parse_args()
+try:
+    source = source_from_args(args)
+    # Finish validation of every body before producing any stdout.
+    documents = {name: source.read(name, optional=True)
+                 for name in ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')}
+    if documents['CONTEXT.md'] is not None:
+        documents['CONTEXT.md'] = four_sections(documents['CONTEXT.md'], source.config['handoff']['labels'])
+    parser = core_modules(source.root)[2].parse if source.hub else None
+except Exception as exc:
+    raise SystemExit(cli_error(exc))
+hub = source.hub
+root = source.directory
+labels = source.config['handoff']['labels']
+
+
+def read(name):
+    return documents[name]
+
+
+def decisions(text):
+    return decision_lines(text, parser)
+
+
+def sec_body(text, needle):
+    for h, b in split_sections(text):
+        if needle in h:
+            return b.strip()
+    return None
+
+
+def clip(s, n):
+    s = ' '.join(s.split())
+    return s if len(s) <= n else s[:n - 1] + '…'
+
+
+def debullet(s):
+    """섹션 본문의 '- ' 불릿을 ' · ' 로 이어 한 줄로 만든다."""
+    lines = [re.sub(r'^\s*-\s*', '', l).strip() for l in s.splitlines() if l.strip()]
+    return ' · '.join(l for l in lines if l)
+
+
+out = ['## 세션 브리핑', '']
+if source.context and source.context['restrictions']:
+    out += ['**대상 제한:** ' + ' · '.join(source.context['restrictions']), '']
+if source.context and source.context['instructions'] == 'external':
+    out += ['**지침 소유:** external — 허브 안전 하한 적용', '']
+if source.context and source.context['context_status'] != 'available':
+    out += ['**대상 상태:** ' + source.context['context_status'] + ' — 선언된 본문 없음/루트 없음; 자동 생성 없음', '']
+
+# ── ⚠️ 미해결 충돌 (필수) — DECISIONS 와 CONTEXT 4섹션 양쪽을 본다 ──
+dec = read('DECISIONS.md')
+ctx_early = read('CONTEXT.md')
+flags = []
+if dec is not None:
+    flags = [h.split('·')[0].strip() for h, _, w in decisions(dec) if w]
+ctx_warn = 0
+if ctx_early is not None:
+    ctx_warn = sum(1 for l in four_sections(ctx_early, labels).splitlines() if '⚠' in l)
+
+if flags or ctx_warn:
+    src = []
+    if flags:
+        src.append('DECISIONS ⚠ 플래그 %d건(%s)' % (len(flags), ' · '.join(flags)))
+    if ctx_warn:
+        src.append('CONTEXT 4섹션 ⚠ 줄 %d건' % ctx_warn)
+    out.append('⚠️ **미해결 충돌:** {{판정 필요 — %s. '
+               '해당 블록·줄을 열어 코드↔결정 불일치인지 판정해 이 줄을 바꿔라. '
+               '불일치가 없으면 "없음 — %s 확인, 불일치 아님"}}'
+               % (', '.join(src), ', '.join(src)))
+elif dec is None and ctx_early is None:
+    out.append('⚠️ **미해결 충돌:** 없음 — `DECISIONS.md`·`CONTEXT.md` 없음')
+else:
+    out.append('⚠️ **미해결 충돌:** 없음 — ⚠ 표시 0건 (DECISIONS·CONTEXT 4섹션 확인)')
+out.append('')
+
+# ── 📋 드리프트 (조건부) ──────────────────────────────
+if hub:
+    out.append('{{드리프트가 있으면 이 자리에 `📋 **레지스트리 드리프트:**` 줄을 넣고, 없으면 이 줄을 지워라 (6단계 결과)}}')
+    out.append('')
+
+# ── 📊 허브 신호 (허브 필수) ───────────────────────────
+if hub:
+    try:
+        r = subprocess.run([str(HERE / 'sm-hub-signals')], capture_output=True, text=True, timeout=60)
+        line = (r.stdout or '').strip().splitlines()
+        out.append('📊 **허브 신호:** ' + (line[0] if r.returncode == 0 and line else
+                     '수집 실패 exit=%d — %s' % (r.returncode, (r.stderr or '출력 없음').strip().splitlines()[0])))
+    except Exception as e:
+        out.append('📊 **허브 신호:** 수집 실패 — %s' % type(e).__name__)
+    try:
+        out.append('**허브 기준:** ' + source.basis_status(read('SESSION_LOG.md')))
+    except Exception as exc:
+        raise SystemExit(cli_error(exc))
+    out.append('')
+
+# ── 검토요청 보고서 (모든 세션 필수) ────────────────────────
+out.append('**검토요청 보고서:**')
+pending_reports = []
+review_reports_error = False
+try:
+    if REVIEW_REPORTS is None:
+        review_text = ''
+    else:
+        if source.hub or source.directory is None:
+            raise ValueError('override must be a declared file of the exact unit')
+        relative = str(REVIEW_REPORTS.relative_to(source.directory))
+        review_text = source.read(relative)
+    for line in review_text.splitlines():
+        match = re.match(r'^\s*-\s*\[\s\]\s+(.*)$', line)
+        if match:
+            pending_reports.append(match.group(1).strip())
+except Exception:
+    review_reports_error = True
+if review_reports_error:
+    out.append('- ⚠️ 검토 큐 조회 실패')
+elif pending_reports:
+    for report in pending_reports[:MAX_REVIEW_REPORTS]:
+        out.append('- ' + clip(report, 220))
+    if len(pending_reports) > MAX_REVIEW_REPORTS:
+        out.append('- (외 %d건 — 상세는 `%s`)' % (len(pending_reports) - MAX_REVIEW_REPORTS, REVIEW_REPORTS))
+else:
+    out.append('- 없음')
+out.append('')
+
+# ── CONTEXT 4섹션 (필수) ──────────────────────────────
+ctx = read('CONTEXT.md')
+if ctx is None:
+    out += ['**현재 목표:** 컨텍스트 없음 — 미선언/없는 파일; 자동 생성 없음', '',
+            '**다음 할 일:** 없음', '', '**진행 중 브랜치:** 없음', '', '**열린 질문:** 없음', '']
+else:
+    goal = sec_body(ctx, labels['goal'])
+    out += ['**현재 목표:** ' + (clip(goal, MAX_GOAL) if goal else '없음'), '']
+
+    todo = sec_body(ctx, labels['next'])
+    out.append('**다음 할 일:**')
+    if not todo:
+        out.append('- 없음')
+    else:
+        undone = [l for l in todo.splitlines() if re.match(r'^\s*[-*] \[ \] ', l)]
+        picked = undone[:MAX_TODO]
+        for l in picked:
+            out.append('- ' + clip(re.sub(r'^\s*-\s*\[[ xX]\]\s*|^\s*-\s*', '', l), MAX_TODO_LINE))
+        rest = len(undone) - len(picked)
+        if rest > 0:
+            out.append('- (외 %d건 — 상세는 `%s/CONTEXT.md`)' % (rest, root))
+    out.append('')
+
+    br = sec_body(ctx, labels['branches'])
+    out += ['**진행 중 브랜치:** ' + (clip(debullet(br), MAX_BRANCH) if br else '없음'), '']
+
+    oq = None
+    for h, b in split_sections(ctx):
+        if labels['questions'] in h or '미해결' in h:
+            oq = b.strip(); break
+    out += ['**열린 질문:** ' + (clip(debullet(oq), MAX_OPENQ) if oq else '없음'), '']
+
+# ── 주요 결정 (필수) ──────────────────────────────────
+if dec is None:
+    out += ['**주요 결정:** 없음 — `DECISIONS.md` 없음', '']
+else:
+    rows = [row for row in decisions(dec) if row[1] == '유효' or row[1].startswith('부분 대체됨(')]
+    ids = [h.split('·')[0].strip() + (' [' + status + ']' if status.startswith('부분 대체됨') else '')
+           for h, status, _ in rows][:MAX_DEC]
+    tail = ' (유효 %d건 중 최근 %d)' % (len(rows), len(ids)) if len(rows) > len(ids) else ''
+    out += ['**주요 결정:** ' + (' · '.join(ids) + tail if ids else '없음'), '']
+
+# ── 마지막 세션 요약 (필수) ────────────────────────────
+log = read('SESSION_LOG.md')
+out.append('**마지막 세션 요약:**')
+if log is None:
+    out.append('없음 — `SESSION_LOG.md` 없음')
+else:
+    blocks = [b for b in re.split(r'^---\s*$', log, flags=re.M) if b.strip()]
+    top = blocks[1] if len(blocks) > 1 else (blocks[0] if blocks else '')
+    head = top.strip().splitlines()[0].strip().lstrip('#').strip() if top.strip() else ''
+    m = re.search(re.escape(labels['summary']) + r'\s*(.+?)(?=\n\s*\*\*|\Z)', top, flags=re.S)
+    if not m:
+        m = re.search(re.escape(labels['session_goal']) + r'\s*(.+?)(?=\n\s*\*\*|\Z)', top, flags=re.S)
+    if m:   # closer 가 이미 2~3문장으로 써 둔 것을 그대로 쓴다
+        out.append('%s — %s' % (head, clip(m.group(1), 400)))
+    else:   # 구형식 블록 등 요약 필드가 없을 때만 에이전트가 만든다
+        out.append('{{아래를 2~3문장으로 요약해 이 자리를 바꿔라}}')
+        out.append(clip(top, 600))
+out.append('')
+
+out += ['---', '준비됐습니다. 무엇을 도와드릴까요?']
+
+if source.high:
+    out += ['**high 확인 기록:** unit=%s; 목적/범위=%s — SESSION_LOG 기록 필요(현재 high 쓰기는 차단)' % (source.target, source.reason), '']
+body = '\n'.join(out)
+print(body)
+# stderr 에 리터럴 중괄호를 쓰지 않는다 — 문서가 "출력에 {{ 가 남아 있으면 미완성"
+# 을 완성도 판정 기준으로 쓰므로, 로그 자체가 그 검사에 걸리면 안 된다.
+print('[brief] %d자 · 필수 필드 %d개 · 판단 자리 %d개'
+      % (len(body), 9 if hub else 8, body.count('{' + '{')), file=sys.stderr)

@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Apply additive CONTEXT intent from stdin JSON under a policy-checked lock."""
+import argparse
+import datetime
+import json
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from entry_guard import ensure_runtime  # noqa: E402
+
+ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
+from agent_label import label_of, is_valid
+from handoff_writer import ManagedTarget
+from handoff_transform import merge_context, rollover_context, format_warnings
+from harness_bridge import cli_error
+ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+ap.add_argument('path')
+ap.add_argument('--agent', required=True)
+ap.add_argument('--init', action='store_true', help='opt in to a missing declared template')
+ap.add_argument('--dry-run', action='store_true')
+args = ap.parse_args()
+try:
+    if Path(args.path).name != 'CONTEXT.md':
+        raise ValueError('CONTEXT.md required')
+    agent = label_of(args.agent)
+    if not is_valid(agent):
+        raise ValueError('unknown agent')
+    raw = sys.stdin.buffer.read(20001)
+    if len(raw) > 20000:
+        raise ValueError('patch too large')
+    patch = json.loads(raw)
+    target = ManagedTarget(args.path)
+    def transform():
+        original = target.read(target.path)
+        if original is None and not args.init:
+            raise ValueError('missing CONTEXT: opt-in --init required')
+        merged = merge_context(original, patch, target.config['handoff'], agent,
+                    datetime.datetime.now().strftime('%Y-%m-%d %H:%M'))
+        kept, moved, warnings = rollover_context(merged, target.config['handoff'])
+        warnings += format_warnings('CONTEXT.md', kept, target.config['handoff'])
+        return original, kept, moved, warnings
+    if args.dry_run:
+        _, kept, _, warnings = transform()
+        print(kept, end='')
+    else:
+        with target.lock():
+            original, kept, moved, warnings = transform()
+            if moved:
+                archive = target.archive_path()
+                with target.lock([archive]):
+                    target.write_with_archive(kept, original, moved, archive, 'CONTEXT ARCHIVE')
+            else:
+                target.write(target.path, kept)
+        print('CONTEXT merged')
+    for warning in warnings:
+        print('[format/rollover] ' + warning, file=sys.stderr)
+except Exception as exc:
+    raise SystemExit(cli_error(exc))

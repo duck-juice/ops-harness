@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Read-only own-unit observation; v2 registry/header; never global scan."""
+import argparse
+from pathlib import Path
+import os
+import re
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from entry_guard import ensure_runtime  # noqa: E402
+
+ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
+from harness_bridge import hub_root, core_modules, ConsumerFailure, cli_error
+
+
+def measure_git(path, timeout):
+    marker = path / '.git'
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return False, False
+    except OSError:
+        return None, None
+    if marker.is_symlink():
+        return None, None
+    try:
+        r = subprocess.run(['/usr/bin/git', '--no-optional-locks', '-C', str(path), 'status', '--porcelain'],
+                           env=dict(os.environ, GIT_OPTIONAL_LOCKS='0'),
+                           capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    if r.returncode != 0:
+        return None, None
+    return True, bool(r.stdout.strip())
+
+
+def cached_scan(core, root, layout, revision):
+    raw = core.read_harness_input_bytes(root, 'registry_report')
+    if raw is None:
+        return [], 'unknown (기존 스캔 기록 없음)'
+    text = raw.decode('utf-8')
+    header = text.splitlines()[0] if text else ''
+    # The header prefix is the one ops scan writes for this layout.
+    match = re.fullmatch(re.escape(layout.report_header_prefix()) + r'(sha256:[0-9a-f]{64}) -->', header)
+    if not match:
+        return [], 'unknown (v2 header 없음)'
+    rows = []
+    inside = False
+    for line in text.splitlines()[1:]:
+        if line.startswith('## '):
+            inside = line == '## Drift'
+        if inside and re.match(r'^- registration \| ', line):
+            rows.append(line)
+    return rows, ('revision 일치' if match.group(1) == revision else 'revision 불일치 — stale/unknown')
+
+
+ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+ap.add_argument('unit_dir')
+ap.add_argument('--registry', help='compatibility: must be the resolved hub registry')
+ap.add_argument('--dry-run', action='store_true', help='observation only; omit cached scan report')
+ap.add_argument('--lock-timeout', type=float, help='legacy accepted; readonly observer acquires no lock')
+args = ap.parse_args()
+try:
+    root = hub_root()
+    core, config_module, _ = core_modules(root)
+    layout = core.hub_layout(root)
+    reg_path = layout.path('registry')
+    if args.registry and (Path(args.registry) != reg_path or Path(args.registry).is_symlink()):
+        raise ConsumerFailure('registry must be the resolved hub canonical file')
+    registry = core.load_hub_registry(root)
+    cfg = config_module.load_config(root)
+    directory = Path(args.unit_dir)
+    if not directory.is_absolute():
+        raise ConsumerFailure('absolute existing unit directory required')
+    # The core alone decides ownership, denies, aliases and deepest nesting.
+    target = core.resolve_handoff_target(root, registry, directory / 'SESSION_LOG.md')
+    if target.hub:
+        raise ConsumerFailure('hub has no own-unit registry observation')
+    unit = target.unit
+    unit_path = core.PolicyGuard(root, registry).validate_path(unit.name, '.')
+    repo, dirty = measure_git(unit_path, cfg['observe']['git_timeout_seconds'])
+    label = lambda value: 'unknown' if value is None else str(value).lower()
+    print('registry 관측: %s git.repo=%s · git.dirty=%s · registry 쓰기 없음' % (unit.name, label(repo), label(dirty)))
+    declared = registry.source['units'][next(i for i,u in enumerate(registry.units) if u.name == unit.name)].get('git', {}).get('repo')
+    if repo is None:
+        print('git 관측 실패: unknown (timeout/CLI failure); 성공으로 간주하지 않음', file=sys.stderr)
+        raise SystemExit(2)
+    if declared is not None and declared != repo:
+        print('선언 불일치: %s git.repo %s→%s (보고만)' % (unit.name, label(declared), label(repo)))
+    if not args.dry_run:
+        rows, provenance = cached_scan(core, root, layout, registry.revision)
+        print('기존 스캔 기록(현재 실측 아님): ' + provenance)
+        for row in rows:
+            print('기존 스캔 기록(현재 실측 아님): ' + row)
+        raise SystemExit(3 if rows else 0)
+except Exception as exc:
+    # Unknown is explicit; absence/producer failure is never clean/false.
+    print('registry 관측: git.repo=unknown · git.dirty=unknown', file=sys.stderr)
+    raise SystemExit(cli_error(exc))

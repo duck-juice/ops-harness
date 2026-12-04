@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""스킬 링크 생성기: 허브의 스킬을 허브 안 스킬 루트(배치의 claude_skills_dir·agents_skills_dir)에
+상대 디렉터리 심링크로 노출한다. 허브 루트·스킬 루트·대상은 인자가 아니라 배치에서 구한다.
+
+사용: gen-skill-links [--dry-run]
+exit: 0 성공 · 1 실패(충돌·상태 폴더 없음·대장 손상 등) · 2 사용법 오류
+"""
+import os
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
+import entry_guard  # noqa: E402
+
+entry_guard.ensure_runtime(__file__)
+
+import gen_skill_links  # noqa: E402
+
+sys.exit(gen_skill_links.main([os.path.abspath(__file__)] + sys.argv[1:]))

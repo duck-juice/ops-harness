@@ -1,0 +1,23 @@
+# 기본 배치. 기본 디렉터리 이름은 이 파일에만 둔다.
+# 문법: UTF-8, 8 KiB 이하, LF. 빈 줄과 '#'로 시작하는 줄은 무시하고 나머지는 key=value다.
+# 경로 값은 허브 루트 기준 상대 경로다. '{state_dir}'는 이 파일에서만, 값의 첫 세그먼트로만 쓴다.
+# <허브 루트>/.ops-layout은 일부 키만 덮어쓰고 중괄호를 쓰지 않는다. state_dir만 바꾸면 아래 하위 키가 따라간다.
+registry=workspace/registry.yaml
+config=workspace/config.yaml
+hub_handoff_dir=workspace/hub
+projects_dir=workspace/project
+skills_dir=workspace/skills
+mcp_dir=workspace/mcp
+vault_dir=workspace/vault
+state_dir=state
+executor={state_dir}/executor
+ledger_dir={state_dir}/ledger
+logs_dir={state_dir}/logs
+backups_dir={state_dir}/backups
+policy_snapshot_dir={state_dir}/policy-snapshot
+registry_report={state_dir}/REGISTRY.md
+schedule={state_dir}/launchd/ops-scan.plist
+tmp_dir=tmp
+claude_skills_dir=.claude/skills
+agents_skills_dir=.agents/skills
+allow_core_writes=no

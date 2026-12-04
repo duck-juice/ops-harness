@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""SESSION_LOG 블록 삽입·검사 — 헤더 줄의 유일한 writer (closer).
+
+사용:
+  sm-logblock <SESSION_LOG.md> --agent "<AI명>" [--at "YYYY-MM-DD HH:MM"]
+      본문을 stdin 으로 받아 canonical 헤더와 함께 `# SESSION LOG` 바로 아래 삽입.
+  sm-logblock <SESSION_LOG.md> --check [--top N]
+      블록 단위 검사. 비정규 발견 시 exit 3. --top N = 최신 N개 블록만(전방 게이트).
+  sm-logblock <SESSION_LOG.md> --agent "..." --dry-run
+      실제 삽입과 동일한 읽기·검증 경로를 전부 거치고 파일만 바꾸지 않는다.
+
+안전 계약:
+  - 쓰기는 같은 디렉토리 임시 파일 + fsync + os.replace — 중간 실패가 원본을 절단하지 않는다.
+  - O_EXCL JSON lock, E1 timeout; lock -> reread -> merge -> atomic replace.
+  - 심링크·다른 파일명 거부, 헤더 없는 비어 있지 않은 파일 거부, CRLF 파일 거부.
+  - unknown 라벨은 **쓰기 전에** 거부한다(exit 3) — 자기 checker 가 거부할 블록을
+    만들지 않는다. 정말 새 에이전트면 `--force-unknown` 으로 명시 우회.
+  - agy 라이브 정책: antigravity 계열은 AGY_LIVE_MODELS 의 모델만 새로 기록한다.
+    그 밖의 모델(Claude·구형 Gemini)은 역사 기록 파싱용이며 새로 쓰지 않는다.
+
+exit: 0 정상 · 2 사용법·입력·IO 오류 · 3 정책 거부(unknown·agy)·검사 불합격
+"""
+import sys
+import os
+import io
+import tempfile
+import pathlib
+import signal
+import argparse
+import datetime
+import re
+import unicodedata
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'lib'))
+from entry_guard import ensure_runtime  # noqa: E402
+
+ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
+from agent_label import normalize, format as fmt, is_valid, FAMILIES
+from handoff_writer import ManagedTarget
+from handoff_io import LockTimeout
+from handoff_transform import format_warnings, rollover_log
+from harness_bridge import cli_error
+
+MAX_BODY_BYTES = 20000
+STAMP_RE = re.compile(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')
+LOG_HEADER = '# SESSION LOG'
+
+
+def _is_log_header(line):
+    # 정확히 '# SESSION LOG' 또는 '# SESSION LOG — suffix' 를 인정한다.
+    # 기존 파일에 suffix 헤더가 있을 수 있으므로 도구는 유연하게 읽되,
+    # 새 파일은 suffix 없이 생성한다(closer 표준).
+    s = line.strip()
+    return s == LOG_HEADER or s.startswith(LOG_HEADER + ' ') or s.startswith(LOG_HEADER + ' —')
+CANON_RE = re.compile(
+    r'^### (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) \| (' + '|'.join(FAMILIES) +
+    r')(?:/[a-z0-9][a-z0-9.\-]*)?(?: — [^\r\n]+)?$'
+)
+# 라이브 agy 허용 모델 — 역사 파싱(lib)과 달리 writer 는 이것만 새로 쓴다
+AGY_LIVE_MODELS = frozenset(('gemini-3.6-flash',))
+
+
+def die(msg, code=2):
+    print('오류: %s' % msg, file=sys.stderr)
+    raise SystemExit(code)
+
+
+def clean(text, what):
+    text = unicodedata.normalize('NFKC', text)
+    bad = [c for c in text if c in '\n\r' or ord(c) < 32 or ord(c) == 0x7f]
+    if bad:
+        die('%s 에 개행·제어문자가 있습니다 (%r)' % (what, bad[:3]))
+    return text.strip()
+
+
+def valid_stamp(s):
+    if not STAMP_RE.match(s):
+        die('--at 형식은 "YYYY-MM-DD HH:MM" 입니다 (받은 값: %r)' % s)
+    try:
+        datetime.datetime.strptime(s, '%Y-%m-%d %H:%M')
+    except ValueError:
+        die('--at 이 실재하지 않는 시각입니다: %r' % s)
+    return s
+
+
+def read_log(p):
+    """검증을 통과한 파일 내용을 돌려준다. dry-run 과 실제 삽입이 같은 경로를 쓴다."""
+    if p.name != 'SESSION_LOG.md':
+        die('대상은 SESSION_LOG.md 만 허용합니다 (받은 이름: %r)' % p.name)
+    if p.is_symlink():
+        die('심링크는 거부합니다: %s' % p)
+    if not p.exists():
+        return None
+    try:
+        raw = (managed.read(p) or '').encode('utf-8')        # read_text 는 universal newlines 가 \r\n 을
+    except Exception as e:          # 조용히 \n 으로 바꿔 CRLF 검사가 항상 통과한다
+        die('읽기 실패: %s' % e)
+    if b'\r' in raw:
+        die('CRLF 파일입니다. 줄바꿈을 LF 로 정규화한 뒤 다시 실행하십시오 — '
+            '조용히 변환하면 파일 전체에 diff 가 생깁니다.')
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError as e:
+        die('UTF-8 이 아닙니다: %s' % e)
+    if text.strip() and not any(_is_log_header(l) for l in text.splitlines()[:5]):
+        # 앞 5줄 안에 헤더가 없으면 SESSION_LOG 가 아니다
+        if True:
+            die('`%s` 헤더가 없는 비어 있지 않은 파일입니다 — SESSION_LOG 가 맞는지 '
+                '확인하십시오. 임의 파일을 로그로 변형하지 않습니다.' % LOG_HEADER)
+    return text
+
+
+def parse_blocks(text):
+    """`---` 구분자 기준 블록 목록. 각 항목 = (첫 의미줄, 본문 줄들, 시작 줄번호)."""
+    blocks = []
+    cur = []
+    start = None
+    after_header = False
+    for i, line in enumerate(text.splitlines(), 1):
+        if not after_header:
+            if _is_log_header(line):
+                after_header = True
+            continue
+        if line.strip() == '---':
+            if cur:
+                blocks.append((cur, start))
+            cur = []
+            start = i + 1
+            continue
+        if line.strip() or cur:
+            if not cur:
+                start = i
+            cur.append(line)
+    if cur:
+        blocks.append((cur, start))
+    return blocks
+
+
+
+ap = argparse.ArgumentParser(description='SESSION_LOG 블록 삽입·검사', allow_abbrev=False)
+ap.add_argument('path', help='SESSION_LOG.md 절대경로')
+ap.add_argument('--title', help='session title (one line)')
+ap.add_argument('--high-confirmation', help='JSON list of target unit, purpose, scope for this session')
+ap.add_argument('--agent', help='AI명 (자유 텍스트 — 스크립트가 정규화한다)')
+ap.add_argument('--at', action='append', metavar='"YYYY-MM-DD HH:MM"', help='시각 고정(테스트용)')
+ap.add_argument('--check', action='store_true', help='블록 검사 (불합격 시 exit 3)')
+ap.add_argument('--top', type=int, metavar='N', help='--check: 최신 N개 블록만(전방 게이트)')
+ap.add_argument('--dry-run', action='store_true', help='검증 전부 수행, 파일만 미변경')
+ap.add_argument('--force-unknown', action='store_true',
+                help='unknown 라벨 기록을 명시 허용 (새 에이전트 온보딩 전용)')
+try:
+    args = ap.parse_args()
+except SystemExit as e:
+    raise SystemExit(2 if e.code else e.code)
+
+p = pathlib.Path(args.path)
+if p.name != 'SESSION_LOG.md':
+    die('SESSION_LOG.md required')
+if not p.is_absolute():
+    die('절대경로만 허용합니다 (받은 값: %r) — 상대경로는 cwd 에 따라 다른 파일을 만든다' % args.path)
+if args.check and (args.agent or args.at or args.dry_run or args.force_unknown or args.title or args.high_confirmation):
+    die('--check 는 쓰기 옵션(--agent/--at/--dry-run/--force-unknown)과 함께 쓸 수 없습니다')
+if args.at and len(args.at) > 1:
+    die('--at 은 한 번만 지정할 수 있습니다 (%d회 받음)' % len(args.at))
+if args.at and not args.agent:
+    die('--at 은 --agent 와 함께만 씁니다')
+if args.top is not None and not args.check:
+    die('--top 은 --check 와 함께만 씁니다')
+
+try:
+    managed = ManagedTarget(p)
+except Exception as exc:
+    raise SystemExit(cli_error(exc))
+REQUIRED_FIELDS = (managed.config['handoff']['labels']['session_goal'], managed.config['handoff']['labels']['summary'])
+
+# ── --check : 블록 단위 검사 ──────────────────────────────────
+if args.check:
+    if not p.is_file():
+        die('파일 없음: %s' % p)
+    if args.top is not None and args.top < 1:
+        die('--top 은 1 이상이어야 합니다')
+    text = read_log(p)
+    blocks = parse_blocks(text or '')
+    scope = blocks[:args.top] if args.top else blocks       # 파일은 최신이 위
+    if args.top and len(blocks) < args.top:
+        print('[logblock] 블록 %d개뿐 — --top %d 요구 미달' % (len(blocks), args.top))
+        raise SystemExit(3)
+    bad = []
+    for lines, start in scope:
+        head = lines[0] if lines else ''
+        m = CANON_RE.match(head)
+        if not m:
+            bad.append((start, head or '(빈 블록)'))
+            continue
+        try:
+            datetime.datetime.strptime(m.group(1), '%Y-%m-%d %H:%M')
+        except ValueError:
+            bad.append((start, head + '  ← 실재하지 않는 시각'))
+    print('[logblock] 블록 %d개%s · 비정규 %d개'
+          % (len(scope), ' (최신 %d 한정)' % args.top if args.top else ' 전수', len(bad)),
+          file=sys.stderr)
+    if not args.top and bad:
+        print('[logblock] 참고: 정규 헤더 도입 이전 블록은 자유 텍스트 헤더라 전수 검사에서는 '
+              '정상적으로 비정규로 잡힙니다. 전방 게이트로는 --top 을 쓰십시오.',
+              file=sys.stderr)
+    for i, line in bad:
+        print('%s:%d: %s' % (p, i, line[:100]))
+    raise SystemExit(3 if bad else 0)
+
+if not args.agent:
+    die('--agent 또는 --check 가 필요합니다')
+
+# ── 라벨 — 쓰기 전에 정책 검증 ────────────────────────────────
+raw = clean(args.agent, 'AI명')
+if not raw:
+    die('AI명이 비어 있습니다')
+if len(raw) > 200:
+    die('AI명이 200자를 넘습니다(%d자). 세션 요약은 **요약:** 필드에 씁니다.' % len(raw))
+
+family, model = normalize(raw)
+label = fmt(family, model)
+if not is_valid(label) and not args.force_unknown:
+    die('미상 라벨 %r (원문 %r). 기록하면 검사가 거부하는 블록이 됩니다. '
+        'lib/agent_label.py 의 _FAMILY_ALIASES 에 계열을 추가하거나, 정말 새 '
+        '에이전트면 --force-unknown 을 쓰십시오.' % (label, raw[:60]), 3)
+if not is_valid(label) and args.force_unknown:
+    print('[logblock] 경고: unknown 라벨 %r 을 기록합니다. _FAMILY_ALIASES 에 계열을 '
+          '추가하기 전까지 `--check --top` 전방 게이트는 이 블록에서 실패합니다(의도된 '
+          '마찰 — 방치 방지).' % label, file=sys.stderr)
+if family == 'antigravity':
+    low_raw = raw.lower()
+    if re.search(r'(?<!\w)claude(?!\w)|gemini[\s\-]*3\.[15]', low_raw):
+        die('agy 라이브 정책 위반: 원문 %r 에 금지 토큰(claude 또는 구형 gemini)이 있습니다. '
+            '허용 모델만 단독 표기하십시오.' % raw[:60], 3)
+if family == 'antigravity' and model not in AGY_LIVE_MODELS:
+    die('agy 라이브 정책 위반: %r. antigravity 는 %s 만 새로 기록합니다 — '
+        'Claude·구형 Gemini 는 역사 기록 전용입니다.'
+        % (label, ', '.join(sorted(AGY_LIVE_MODELS))), 3)
+
+stamp = valid_stamp(clean(args.at[0], '--at')) if args.at else \
+    datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+header = '### %s | %s' % (stamp, label)
+if args.title:
+    title = clean(args.title, 'title')
+    if not title or len(title) > 200:
+        die('invalid title')
+    header += ' — ' + title
+
+# ── 본문 검증 ────────────────────────────────────────────────
+body = sys.stdin.read() if not sys.stdin.isatty() else ''
+if '\r' in body:
+    die('본문에 CR(\\r) 이 있습니다 — 기록되면 파일이 CRLF 오염되어 이후 모든 실행이 거부됩니다')
+if len(body.encode('utf-8')) > MAX_BODY_BYTES:
+    die('본문이 %d바이트를 넘습니다(%d)' % (MAX_BODY_BYTES, len(body.encode('utf-8'))))
+body = body.strip('\n')
+if not body:
+    die('본문이 비어 있습니다 — 블록 필드를 stdin 으로 주십시오')
+for l in body.splitlines():
+    ls = unicodedata.normalize('NFKC', l).lstrip()
+    if ls.startswith('###') or l.strip() == '---':
+        die('본문에 헤더(###) 또는 구분자(---) 가 있습니다: %r. '
+            '헤더·구분자는 이 스크립트가 붙입니다.' % l[:60])
+missing = [f for f in REQUIRED_FIELDS
+           if not re.search(r'^' + re.escape(f), body, re.M)]
+if missing:
+    die('필수 필드 누락: %s — closer 블록 형식(**목표:** … **요약:** …)을 따르십시오.'
+        % ', '.join(missing))
+
+if args.high_confirmation:
+    import json
+    try:
+        confirmations = json.loads(args.high_confirmation)
+        if not isinstance(confirmations, list) or not confirmations:
+            raise ValueError('nonempty confirmation list required')
+        for entry in confirmations:
+            if not isinstance(entry, dict) or set(entry) != {'unit', 'purpose', 'scope'}:
+                raise ValueError('confirmation requires unit/purpose/scope')
+            if any(not isinstance(value, str) or not value.strip() or len(value) > 200 or
+                   any(ord(ch) < 32 for ch in value) for value in entry.values()):
+                raise ValueError('invalid confirmation input')
+            if managed.registry.applied_sensitivity(entry['unit']) != 'high':
+                raise ValueError('confirmation target is not applied high')
+            body += '\n**high 확인:** unit={unit}; 목적={purpose}; 범위={scope}'.format(**entry)
+    except (ValueError, KeyError) as exc:
+        die(str(exc))
+
+if managed.target.hub:
+    basis_label = managed.config['handoff']['labels']['basis']
+    if re.search('^' + re.escape(basis_label), body, re.M):
+        die('basis is generated from current registry/policy; remove supplied basis')
+    body += '\n' + basis_label + ' ' + managed.basis()
+for warning in format_warnings('SESSION_LOG.md', body, managed.config['handoff']):
+    print('[format] ' + warning, file=sys.stderr)
+
+block = '---\n%s\n\n%s\n' % (header, body)
+
+# ── 삽입 준비 (읽기·검증·렌더 — dry-run 과 실쓰기가 같은 경로) ──
+def render(text):
+    if text is None:
+        text = LOG_HEADER + '\n'
+    lines = text.splitlines(keepends=True)
+    idx = next((i for i, l in enumerate(lines) if _is_log_header(l)), None)
+    if idx is None:                              # 빈 파일이었던 경우만
+        lines = [LOG_HEADER + '\n']
+        idx = 0
+    insert_at = idx + 1
+    while insert_at < len(lines) and lines[insert_at].strip() == '':
+        insert_at += 1
+    return ''.join(lines[:idx + 1]) + '\n' + block + '\n' + ''.join(lines[insert_at:])
+
+if args.dry_run:
+    # lockfile 을 만들지 않는다 — "비변경 실행" 계약. 검증·렌더는 전부 수행한다.
+    if not os.access(str(p.parent), os.W_OK):
+        die('디렉토리에 쓰기 권한이 없습니다: %s — 실제 삽입도 실패합니다' % p.parent)
+    render(read_log(p))
+    print(block, end='')
+    print('[logblock] dry-run — 검증 전부 통과, 파일 미변경', file=sys.stderr)
+    raise SystemExit(0)
+
+try:
+    with managed.lock():
+        original = read_log(p)
+        rendered = render(original)
+        kept, moved, warnings = rollover_log(rendered, managed.config['handoff']['session_log_max_lines'])
+        if moved:
+            archive = managed.archive_path()
+            # Every writer uses primary -> archive lock ordering.
+            with managed.lock([archive]):
+                managed.write_with_archive(kept, original, moved, archive, 'SESSION LOG ARCHIVE')
+        else:
+            managed.write(p, rendered)
+        for warning in warnings:
+            print('[rollover] ' + warning, file=sys.stderr)
+except Exception as exc:
+    raise SystemExit(cli_error(exc))
+
+print('[logblock] %s 에 삽입 — %s' % (p.name, header), file=sys.stderr)
+print(header)

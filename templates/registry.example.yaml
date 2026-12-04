@@ -1,0 +1,26 @@
+# 등록부 예시. 허브의 workspace/registry.yaml 로 복사해 고쳐 쓴다.
+# 닫힌 스키마다: 모르는 키·YAML 앵커·별칭·태그는 거부된다. 날짜는 따옴표로 감싼다.
+# unit 이름은 합성 값(alpha)이다. 실제 프로젝트 이름으로 바꾸고 primary_path 폴더를 만든다.
+meta:
+  version: 1
+  kinds: [project, reference]
+  lifecycles: [inbox, active, maintenance, reference, archived, hazardous]
+  sensitivity_levels: [low, med, high]
+  # 기본 거부 영역(읽기 금지). 상태 폴더(state)와 임시 폴더(tmp)를 덮는다.
+  # 코어(core)는 일부러 넣지 않았다. 스킬 링크가 코어 안의 스킬 파일을 가리키므로, 코어 전체를
+  # 거부하면 에이전트가 스킬이 참조하는 파일을 읽지 못할 수 있다(docs/next-steps.md의 미실측 항목).
+  default_deny:
+    - state/**
+    - tmp/**
+  updated: '2030-01-01'
+units:
+  - name: alpha
+    primary_path: workspace/project/alpha
+    purpose: 합성 예시 프로젝트. 실제 프로젝트로 바꾸거나 지운다.
+    kind: project
+    lifecycle: active
+    sensitivity: low
+    handoff_docs:
+      - CONTEXT.md
+      - DECISIONS.md
+      - SESSION_LOG.md

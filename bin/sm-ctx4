@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Protected CONTEXT extraction: sm-ctx4 <exact-unit> | --hub."""
+import argparse
+from pathlib import Path
+import signal
+import sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from entry_guard import ensure_runtime  # noqa: E402
+
+ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
+from context_sections import four_sections, nbytes
+from harness_bridge import source_arguments, source_from_args, cli_error, ConsumerFailure
+
+ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+source_arguments(ap)
+args = ap.parse_args()
+try:
+    source = source_from_args(args)
+    text = source.read('CONTEXT.md')
+    kept = four_sections(text, source.config['handoff']['labels'])
+    if not kept:
+        raise ConsumerFailure('CONTEXT 섹션 형식 불일치; direct-read fallback prohibited')
+    print('[ctx4] total=%dB kept=%dB' % (nbytes(text), nbytes(kept)), file=sys.stderr)
+    cfg = source.config['handoff']
+    if nbytes(text) > cfg['context_hard_bytes'] or nbytes(kept) > cfg['context_soft_bytes']:
+        print('[ctx4] CONTEXT 비대 — closer rollover required', file=sys.stderr)
+    print(kept)
+except Exception as exc:
+    raise SystemExit(cli_error(exc))

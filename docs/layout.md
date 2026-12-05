@@ -22,9 +22,9 @@
 | `vault_dir` | `workspace/vault` | 자료 |
 | `state_dir` | `state` | 실행 상태 폴더. 코어가 쓰는 곳 |
 | `executor` | `state/executor` | 실행기 파일(파일, `state_dir` 아래) |
-| `ledger_dir` | `state/ledger` | 원장(확인 기록, 거부 규칙 소유, 스킬 링크) |
+| `ledger_dir` | `state/ledger` | 원장(확인 기록, 거부 규칙 소유, 스킬 링크, 세팅 상태, 등록부 변경과 잠금) |
 | `logs_dir` | `state/logs` | 로그 |
-| `backups_dir` | `state/backups` | 백업 |
+| `backups_dir` | `state/backups` | 백업(`ops add-unit` 직전의 등록부) |
 | `policy_snapshot_dir` | `state/policy-snapshot` | 정책 스냅샷 |
 | `registry_report` | `state/REGISTRY.md` | `ops scan`이 만드는 등록부 보고서(파일) |
 | `schedule` | `state/launchd/ops-scan.plist` | 스케줄 정의 파일(파일, 다음 단계에서 생성) |
@@ -34,6 +34,25 @@
 | `allow_core_writes` | `no` | 코어 폴더 안에 쓰는 배치를 허용할지(`yes` 또는 `no`) |
 
 `lib/layout.defaults`에서 `state_dir` 아래 키는 `{state_dir}/…` 형태로 적혀 있습니다. 이 참조는 `layout.defaults` 안에서만, 값의 첫 세그먼트로만 쓸 수 있습니다. 그래서 `.ops-layout`에 `state_dir=run`만 적어도 `executor`, `ledger_dir`, `logs_dir`, `backups_dir`, `policy_snapshot_dir`, `registry_report`, `schedule`이 `run/…`으로 따라갑니다.
+
+## 상태 폴더의 파일
+
+코어가 상태 폴더에 쓰는 파일은 종류마다 위치가 정해져 있습니다(`lib/harness_layout.py`의 `OUTPUTS`). 위치는 배치 키 아래의 고정 파일 이름이라 `ledger_dir`이나 `backups_dir`을 옮기면 따라갑니다. 쓰기는 `FixedHarnessOutput`으로만 하고, 코드는 `layout.output_rel(<종류>)`로 경로를 구합니다.
+
+| 종류 | 기본 위치 | 쓰는 것 |
+|---|---|---|
+| `registry_report` | `state/REGISTRY.md` | `ops scan`의 등록부 보고서 |
+| `scan_log` | `state/logs/scan.log` | `ops scan --log`의 실행 기록 |
+| `policy_snapshot` | `state/policy-snapshot/snapshot.json` | `ops self-check --record-policy-snapshot` |
+| `high_confirm` | `state/ledger/high-confirm.log` | high unit 읽기 확인 원장 |
+| `deny_ledger`, `deny_pending`, `deny_lock` | `state/ledger/gen-deny.json`, `gen-deny.pending.json`, `gen-deny.lock` | `ops gen-deny`의 소유 원장, 진행 중 저널, 잠금 |
+| `skill_links` | `state/ledger/skill-links.json` | `gen-skill-links`의 링크 소유 원장 |
+| `setup_state` | `state/ledger/setup.json` | 세팅 상태(`pending`, `deferred`, `done`). `init`이 등록부를 새로 만들 때 `pending`을 쓰고, `ops setup --complete`·`--later`가 바꿉니다. 없으면 세팅 신호가 없습니다 |
+| `registry_lock` | `state/ledger/registry.lock` | `ops add-unit`이 등록부를 바꾸는 동안 잡는 잠금. 강제 종료로 남으면 코어가 치우지 않으므로 사람이 확인하고 지웁니다(`docs/next-steps.md`의 "알려진 한계") |
+| `registry_changes` | `state/ledger/registry-changes.log` | `ops add-unit`의 변경 원장. 등록 한 건마다 JSON 한 줄(`ts`, `action`, `name`, `primary_path`, `confirmed`, `before_sha256`, `after_sha256`) |
+| `registry_backup` | `state/backups/registry.prev.yaml` | `ops add-unit`이 쓰기 직전의 등록부. 다음 등록 때 새것으로 바뀝니다 |
+
+등록부 자체(`registry` 키)는 상태 폴더 밖이고, 코어에서 등록부를 쓰는 것은 `ops add-unit`뿐입니다. 세팅 상태 파일은 `init`도 쓰는데, `init`은 PyYAML 없이 돌아야 해서 같은 형식을 직접 씁니다.
 
 ## 파일 문법
 

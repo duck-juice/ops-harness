@@ -1,0 +1,23 @@
+# 등록부 초기본. init 이 허브의 등록부 위치에 복사한다. unit(프로젝트)은 아직 없다.
+# 프로젝트는 세팅 세션이나 ops add-unit 으로 더한다.
+# 닫힌 스키마다: 모르는 키·YAML 앵커·별칭·태그는 거부된다. 날짜는 따옴표로 감싼다.
+meta:
+  version: 1
+  kinds: [project, reference]
+  lifecycles: [inbox, active, maintenance, reference, archived, hazardous]
+  sensitivity_levels: [low, med, high]
+  # 기본 거부 영역(읽기 금지). 상태 폴더(state)와 임시 폴더(tmp)를 덮는다.
+  # init 이 이 목록을 허브 배치의 상태 폴더와 임시 폴더로 바꿔 쓴다. 상태 폴더가 코어 폴더이거나 코어를
+  # 품는 배치에서는 상태 폴더 대신 원장·로그·백업·정책 스냅샷 폴더를 하나씩 넣는다.
+  # 코어(core)는 일부러 넣지 않았다. 스킬 링크가 코어 안의 스킬 파일을 가리키므로, 코어 전체를
+  # 거부하면 에이전트가 스킬이 참조하는 파일을 읽지 못할 수 있다(docs/next-steps.md의 미실측 항목).
+  default_deny:
+    - state/**
+    - tmp/**
+  # 등록 후보를 찾는 범위. ops scan 이 프로젝트 폴더 바로 아래의 미등록 폴더를 후보로 보인다.
+  # init 이 include 값을 허브 배치의 프로젝트 폴더로 맞춘다(따옴표로 감싼다). 후보에서 뺄 폴더는 exclude 에 적는다.
+  scan_boundary:
+    include: ['workspace/project/*']
+    exclude: []
+  updated: '2030-01-01'
+units: []

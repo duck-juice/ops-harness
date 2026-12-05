@@ -1,6 +1,6 @@
 # 다음 단계
 
-이 문서는 아직 없는 기능의 사양 초안과 끼울 자리, 그리고 기존 배치를 쓰던 허브가 옮길 때 알아 둘 변화를 적습니다. 구현은 이 저장소의 범위 밖입니다.
+이 문서는 구현된 설치·등록 명령이 어디에 있는지, 아직 없는 기능의 사양 초안과 끼울 자리, 그리고 기존 배치를 쓰던 허브가 옮길 때 알아 둘 변화를 적습니다. 아직 없는 기능(`doctor`, `index`, `update`, `link`, 전역 스킬 링크)의 구현은 이 저장소의 범위 밖입니다.
 
 ## 새 명령을 끼울 자리
 
@@ -12,17 +12,16 @@
    - 옵션 표(`case "$cmd:$view:$opt" in …`, 48~51줄 근처): 값을 받는 옵션과 받지 않는 옵션을 나눠 적습니다.
 2. `lib/ops_runtime_cli.py`: `COMMANDS`(명령 집합), `HANDLERS`(명령 → 핸들러 모듈), `parse_args`(위치 인자 수 표 `positional`, 옵션 표 `allowed`), `_run`(등록부를 읽는 일반 경로). 핸들러 모듈은 `run(hub_root, registry, config, options)`가 `(data, warnings, exit_code)`를 돌려주고 `exit_code`는 0 또는 1입니다.
 
-새 명령이 `state/`에 쓰면 `FixedHarnessOutput`(`OUTPUTS` 표에 종류를 더함)을 쓰고, 등록부를 쓰는 명령은 아래 `add-unit`의 규칙을 따릅니다. `bin/ops` 밖의 어떤 곳에도 기본 디렉터리 이름을 적지 않습니다(`tools/check_layout_literals.py`가 검사).
+새 명령이 `state/`에 쓰면 `FixedHarnessOutput`(`OUTPUTS` 표에 종류를 더함)을 쓰고, 등록부를 쓰는 명령은 아래 구현된 `add-unit`의 규칙(잠금, 변경 감지, 백업, 원자 교체, 변경 원장)을 따릅니다. `bin/ops` 밖의 어떤 곳에도 기본 디렉터리 이름을 적지 않습니다(`tools/check_layout_literals.py`가 검사).
 
-## init
+## 구현된 것: init, add-unit, setup
 
-허브 폴더를 처음 만드는 명령입니다. 지금의 수동 설치 절차(README)를 대신합니다.
+처음 쓰는 사람의 순서(`init` 한 줄 → 허브 루트에서 에이전트를 열면 세팅 세션)를 이루는 세 부분입니다. 사용법과 응답은 README의 "설치", "프로젝트 등록(add-unit)", "세팅 상태"에 있습니다.
 
-- 만드는 것: `state/`와 그 하위(`ledger`, `logs`, `backups`, `policy-snapshot`), `workspace/hub`, `workspace/project`, `executor` 파일 한 줄, 템플릿 복사(`templates/registry.example.yaml` → 등록부, `templates/hub/AGENTS.md` → 허브 정책, 인계 문서 템플릿 → `hub_handoff_dir`), 허브 정책으로 가는 `CLAUDE.md` 상대 심링크.
-- 이미 있는 파일은 덮어쓰지 않고 건너뛴다고 보고합니다. 멱등이어야 합니다.
-- 실행기: `--executor <경로>`로 받아 검사(`find-python.sh`의 `harness_select_executor`와 같은 규칙)한 뒤 씁니다. 패키지 설치는 하지 않습니다. venv 생성은 `--venv` 선택 사항으로 둘 수 있습니다.
-- 허브 루트는 `OPS_HUB_ROOT` 또는 코어의 부모입니다. `.ops-layout`이 있으면 그 배치의 경로를 씁니다. 코어 폴더 안에는 쓰지 않습니다.
-- 응답: 만든 항목과 건너뛴 항목의 목록(`data.created`, `data.skipped`).
+- **`init`**: `bin/init`(얇은 진입점)과 `lib/hub_init.py`. 표준 라이브러리만으로 시작하고 바이트코드를 쓰지 않습니다. 경로는 전부 `harness_layout.load_layout(root)`에서 구하고, 있는 것은 건너뛰며 덮어쓰지 않습니다(멱등). 상태 폴더나 그 부모가 심링크면 거부하고, 배치가 허용하지 않으면 코어 폴더 안에 쓰지 않습니다. PyYAML 없이 돌아야 하므로 `setup_state`를 import하지 않고 세팅 상태 파일을 같은 형식으로 직접 씁니다. 등록부를 새로 만든 경우에만 `pending`을 씁니다.
+- **`ops add-unit`**: `lib/registry_add.py`. 등록부에 쓰는 유일한 명령입니다. 합성한 새 등록부를 `validate_registry(..., reserved=layout.reserved_paths())`로 검사하고, `registry_lock` 잠금 → `registry.assert_unchanged()` → (`--scaffold`이면) 폴더와 인계 문서 만들기 → `registry_backup` → 같은 폴더 임시 파일과 원자 교체 → 다시 읽어 새 unit 확인 → `registry_changes` 한 줄 → 잠금 해제 순서로 씁니다. 교체 뒤에 실패하면 이전 등록부로 되돌리고, 되돌리지 못하면 오류 메시지에 그 사실을 적습니다. scaffold로 만든 것은 등록이 실패해도 남습니다. 주석을 잃지 않도록 다시 직렬화하지 않고 텍스트로 끼웁니다. `--scaffold`의 쓰기 경로 검사는 `PolicyGuard`를 재사용합니다.
+- **`ops setup`**: `lib/setup_state.py`. 세팅 상태 파일(`setup_state`)을 읽고 쓰며, `bootstrap`은 `bootstrap_signal`로 `data.setup`을 싣습니다. 상태 파일을 읽지 못해도 bootstrap은 실패하지 않고 경고만 냅니다.
+- **세팅 세션**: `skills/setup/SKILL.md`(링크 이름 `session-manager-setup`)와 허브 정책 템플릿의 시작 절차. 에이전트가 등록부에 쓰는 길은 `ops add-unit` 하나이고 프로젝트마다 사용자 확인을 받습니다. 허브 밖 폴더는 옮기는 명령을 제안하고 확인받은 것만 옮기며 지우지 않습니다.
 
 ## doctor
 
@@ -33,15 +32,6 @@
 - 정책 문구 P1~P7과 금지 패턴(`policy_content_results`).
 - `state/` 하위 폴더 존재와 심링크 여부, `.ops-layout` 파일 형식.
 - 스킬 링크 원장과 실제 링크의 일치, `gen-deny` 저널(`gen-deny.pending.json`)이 남아 있는지.
-
-## add-unit
-
-등록부에 unit을 더하는 유일한 쓰기 명령입니다. 에이전트가 등록부를 직접 열지 않으므로 사람이 `--confirmed "<대상·목적>"`을 줘야 합니다(`verify --project`와 같은 방식).
-
-- 입력: 이름, `primary_path`, 목적, 종류, 수명주기, 민감도, 선택 필드.
-- 검사: 합성한 새 등록부를 `validate_registry(..., reserved=layout.reserved_paths())`에 통과시킵니다. 예약 경로와 겹치면 거부합니다. 같은 이름·같은 정규화 경로가 이미 있으면 거부합니다.
-- 쓰기: 먼저 `backups_dir`에 이전 등록부를 복사하고, 같은 폴더의 임시 파일에 쓴 뒤 원자 교체합니다. 쓰는 동안 등록부 변경 감지(`registry.assert_unchanged`)를 유지합니다.
-- 등록부가 YAML 주석을 잃지 않게 하려면 텍스트 삽입 방식이 필요합니다(`yaml.dump` 재직렬화는 주석을 지움). 닫힌 스키마 때문에 앵커·별칭은 없습니다.
 
 ## index, update
 
@@ -125,6 +115,10 @@
 
 - **`OPS_HUB_ROOT` 철자 변형과 쓰기 도구.** `OPS_HUB_ROOT`를 디스크의 이름과 대소문자나 유니코드 정규형만 다르게 적으면 읽기 명령은 정상이지만, 쓰기 도구(`sm-context-write`, `sm-decision-write`, `sm-logblock`)는 거부(종료 코드 2)하고 `verify --env-contract`의 AT-31은 fail입니다. 디스크에 있는 철자 그대로 적으십시오.
 - **하드링크.** unit 안의 인계 문서를 unit 밖의 파일에 하드링크하면 그 내용이 읽힙니다. 보호 판정이 경로 기준이라 같은 inode의 다른 이름을 잡지 못합니다. unit 폴더는 신뢰할 수 있는 사람이 만든 것이어야 합니다.
+- **남은 등록부 잠금.** `ops add-unit`이 잠금을 쥔 채 강제 종료되면(`kill -9`, 전원 차단 등) 잠금 파일(`ledger_dir`의 `registry.lock`)이 남고, 이후 등록은 `registry lock is held by another writer`로 막힙니다. 코어는 남은 잠금을 스스로 치우지 않습니다. 다른 등록이 진행 중이 아님을 사람이 확인한 뒤 손으로 지우십시오.
+- **세팅 상태 파일의 모양.** 세팅 상태 파일(`setup_state`)이 심링크·하드링크(링크 수 2 이상)·특수 파일이면 `ops setup --complete`·`--later` 쓰기는 아무것도 쓰지 않고 실패(`E_INTERNAL`)합니다. bootstrap은 실패하지 않고 경고만 냅니다. 그 파일을 일반 파일로 바꾸거나 치우는 것은 사람이 합니다.
+- **기록 도구가 받는 에이전트.** 인계 기록 도구(`sm-context-write`, `sm-logblock`)는 지금 정해진 에이전트 계열만 받으며, 다른 에이전트는 세팅 세션의 첫 기록과 closer 기록을 쓰지 못합니다. 계열을 더하면 됩니다(README의 세션 라벨 규칙, `lib/agent_label.py`). 세팅 스킬은 이 경우 사용자에게 알리고 첫 기록 없이 완료로 넘어갑니다.
+- **허브 인계 문서의 템플릿.** `init`이 만드는 허브 인계 문서(허브 인계 폴더의 CONTEXT·DECISIONS·SESSION_LOG)는 프로젝트용 템플릿(`templates/project-handoff/`)의 사본이라 프로젝트용 안내 문장과 자리 표시 항목이 그대로 들어 있습니다. 기록 도구는 새 항목을 그 아래에 더하고 안내 문장을 지우지 않습니다. 허브용 템플릿은 아직 없습니다.
 - **`state_dir`과 `default_deny`.** 등록부의 `default_deny`가 `state_dir`을 덮지 않아도 `self-check`는 경고하지 않습니다. 예시 등록부(`templates/registry.example.yaml`)는 `state/**`를 덮습니다. `.ops-layout`으로 `state_dir`을 바꾸면 `default_deny`도 같이 바꾸십시오.
 
 ## 실측하지 않은 것

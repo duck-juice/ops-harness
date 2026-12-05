@@ -366,7 +366,7 @@ class SkillLinkChecks:
         first = subprocess.run([str(tool)], cwd=str(self.root), env=child_env(env), stdin=subprocess.DEVNULL,
                                capture_output=True, text=True, timeout=60)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        expected = {'demo-hello', 'session-manager-opener', 'session-manager-closer'}
+        expected = {'demo-hello', 'session-manager-opener', 'session-manager-closer', 'session-manager-setup'}
         for key in ('claude_skills_dir', 'agents_skills_dir'):
             target = self.layout.path(key)
             self.assertEqual({p.name for p in target.iterdir()}, expected)

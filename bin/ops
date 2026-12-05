@@ -7,7 +7,7 @@ fail() {
   exit "$2"
 }
 case "${1:-}" in
-  bootstrap|context|read|status|scan|gen-deny|self-check|verify) command_name="\"$1\"" ;;
+  bootstrap|context|read|status|scan|gen-deny|self-check|verify|setup|add-unit) command_name="\"$1\"" ;;
   *) fail E_USAGE 2 'unknown command' ;;
 esac
 # A shell-only syntax check keeps usage errors ahead of root/dependency failures.
@@ -40,19 +40,23 @@ verify_policy=false
 verify_confirmed=false
 verify_core=false
 verify_all=false
+confirmed_nonblank=false
+# Blank --confirmed means ASCII whitespace only, whatever the locale: the same rule as the Python parser.
+ascii_space=$' \t\n\v\f\r'
 while [[ $# -gt 0 ]]; do
   opt="$1"; shift
   [[ "$seen" != *" $opt "* ]] || fail E_USAGE 2 'repeated option'
   seen="$seen$opt "
   takes=0
   case "$cmd:$view:$opt" in
-    context:*:--confirm-high|read:*:--confirm-high|read:*:--section|status:show:--confirm-high|self-check:*:--record-policy-snapshot|verify:*:--policy-file|verify:*:--project|verify:*:--confirmed) takes=1 ;;
-    status:show:--summary|status:list:--all|scan:*:--log|verify:*:--core|verify:*:--all|verify:*:--env-contract|verify:*:--scan) ;;
+    context:*:--confirm-high|read:*:--confirm-high|read:*:--section|status:show:--confirm-high|self-check:*:--record-policy-snapshot|verify:*:--policy-file|verify:*:--project|verify:*:--confirmed|setup:*:--confirmed|add-unit:*:--confirmed) takes=1 ;;
+    status:show:--summary|status:list:--all|scan:*:--log|verify:*:--core|verify:*:--all|verify:*:--env-contract|verify:*:--scan|setup:*:--complete|setup:*:--later|add-unit:*:--dry-run|add-unit:*:--scaffold) ;;
     *) fail E_USAGE 2 'unknown or misplaced option' ;;
   esac
   if [[ "$takes" == 1 ]]; then
     [[ $# -gt 0 && "$1" != --* ]] || fail E_USAGE 2 'option requires value'
-    if [[ "$cmd:$opt" == verify:--confirmed && -n "${1//[[:space:]]/}" ]]; then verify_confirmed=true; fi
+    if [[ "$cmd:$opt" == verify:--confirmed && -n "${1//[$ascii_space]/}" ]]; then verify_confirmed=true; fi
+    if [[ "$opt" == --confirmed && -n "${1//[$ascii_space]/}" ]]; then confirmed_nonblank=true; fi
     shift
   fi
   case "$cmd:$opt" in
@@ -73,6 +77,16 @@ if [[ "$cmd" == verify ]]; then
   if { $verify_project || $verify_scan; } && ! $verify_confirmed; then fail E_USAGE 2 'this verify mode requires confirmed'; fi
   if [[ "$seen" == *' --confirmed '* ]] && ! { $verify_project || $verify_scan; }; then fail E_USAGE 2 'confirmed requires project or scan'; fi
 fi
+if [[ "$cmd" == setup ]]; then
+  setup_complete=false
+  setup_later=false
+  if [[ "$seen" == *' --complete '* ]]; then setup_complete=true; fi
+  if [[ "$seen" == *' --later '* ]]; then setup_later=true; fi
+  if $setup_complete && $setup_later; then fail E_USAGE 2 'setup modes are mutually exclusive'; fi
+  if { $setup_complete || $setup_later; } && ! $confirmed_nonblank; then fail E_USAGE 2 'this setup mode requires confirmed'; fi
+  if [[ "$seen" == *' --confirmed '* ]] && ! { $setup_complete || $setup_later; }; then fail E_USAGE 2 'confirmed requires complete or later'; fi
+fi
+if [[ "$cmd" == add-unit && "$seen" != *' --dry-run '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'add-unit requires confirmed'; fi
 # Before any interpreter starts (the executor dependency probe included): no bytecode in the core or the
 # interpreter's own cache (S3).
 export PYTHONDONTWRITEBYTECODE=1

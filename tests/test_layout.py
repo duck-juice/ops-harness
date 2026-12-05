@@ -431,6 +431,28 @@ class OverlapTests(Hub):
         self.assert_invalid('registry=shared\nprojects_dir=shared/units\n')
         self.assert_invalid('registry=%s\n' % DEFAULTS['ledger_dir'])
 
+    def test_file_keys_are_not_fixed_outputs(self):
+        # C1: a file key equal to, inside or above a fixed output would be overwritten by that output.
+        layout = self.load()
+        outputs = {kind: layout.output_rel(kind) for kind in hl.OUTPUTS if kind != 'registry_report'}
+        for kind, output in outputs.items():
+            for key in hl.FILE_KEYS:
+                for value in (output, output.swapcase(), output + '/x'):
+                    if key == 'executor' and not value.startswith(DEFAULTS['state_dir'] + '/'):
+                        continue
+                    with self.subTest(kind=kind, key=key, value=value):
+                        self.assert_invalid('%s=%s\n' % (key, value))
+        # Near names stay valid: a prefix is not containment.
+        self.write('registry=%s\n' % (outputs['registry_changes'] + 'x'))
+        self.assertEqual(self.load().rel('registry'), outputs['registry_changes'] + 'x')
+        self.write('registry=%s\n' % (outputs['registry_backup'][:-1]))
+        self.assertEqual(self.load().rel('registry'), outputs['registry_backup'][:-1])
+
+    def test_default_and_legacy_layouts_pass_output_checks(self):
+        self.assertEqual(self.load().rel('registry'), DEFAULTS['registry'])
+        self.write(lf.LEGACY_OVERRIDE)
+        self.assertEqual(self.load().rel('registry'), lf.LEGACY_OVERRIDE['registry'])
+
     def test_positive_relocations(self):
         self.write('projects_dir=units\nskills_dir=units-skills\nvault_dir=notes/vault\ntmp_dir=scratch\n')
         layout = self.load()
@@ -769,6 +791,8 @@ PYTHON_ONLY = (
     ('not-utf8', b'vault_dir=\xff\xfe\n'),
     ('overlap-ancestor', ('tmp_dir=%s\n' % first(DEFAULTS['hub_handoff_dir'])).encode()),
     ('file-key-shared', ('config=%s\n' % DEFAULTS['registry']).encode()),
+    # C1: the registry may not be a fixed output (the change log would be appended to it).
+    ('registry-is-output', ('registry=%s/%s\n' % (DEFAULTS[hl.OUTPUTS['registry_changes'][0]], hl.OUTPUTS['registry_changes'][1])).encode()),
     # bash folds ASCII case only; NFC/NFD (and non-ASCII case) variants of state_dir stay Python-only.
     ('state-nfd-variant', ('vault_dir=%s\nstate_dir=%s/s\n' % (
         unicodedata.normalize('NFC', '자료'), unicodedata.normalize('NFD', '자료'))).encode('utf-8')),

@@ -1,4 +1,4 @@
-"""Eight-command v2 parser, error priority and JSON envelope owner."""
+"""Command parser, error priority and JSON envelope owner."""
 from __future__ import annotations
 import sys
 sys.dont_write_bytecode = True
@@ -12,13 +12,16 @@ try:
         RegistryInvalid, RoutingProjection, RuntimeFailure, SCHEMA_VERSION, StrictRegistryLoader,
         UsageError, hub_layout, validate_confirmation)
 except ImportError:
-    known = {'bootstrap','context','read','status','scan','gen-deny','self-check','verify'}
+    known = {'bootstrap','context','read','status','scan','gen-deny','self-check','verify','setup','add-unit'}
     command = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in known else None
     sys.stdout.write(json.dumps({'schema_version':'2.0','command':command,'error':{'code':'E_INTERNAL','message':'runtime core or dependencies unavailable'}}, separators=(',',':'))+'\n')
     raise SystemExit(70)
 
-COMMANDS = {'bootstrap', 'context', 'read', 'status', 'scan', 'gen-deny', 'self-check', 'verify'}
-HANDLERS = {'status':'portfolio_status', 'scan':'scan_registry', 'gen-deny':'gen_deny', 'self-check':'harness_checks', 'verify':'harness_verify'}
+COMMANDS = {'bootstrap', 'context', 'read', 'status', 'scan', 'gen-deny', 'self-check', 'verify', 'setup', 'add-unit'}
+# A blank --confirmed is judged by ASCII whitespace only, the same rule bin/ops applies before Python starts.
+ASCII_SPACE = ' \t\n\v\f\r'
+HANDLERS = {'status':'portfolio_status', 'scan':'scan_registry', 'gen-deny':'gen_deny', 'self-check':'harness_checks', 'verify':'harness_verify',
+            'setup':'setup_state', 'add-unit':'registry_add'}
 
 
 def _error(command, code, message, revision=None, data=None):
@@ -47,7 +50,8 @@ def parse_args(argv):
         raise UsageError('unknown command')
     command, args = argv[0], list(argv[1:])
     result = {'json':False}
-    positional = {'bootstrap':0, 'context':1, 'read':2, 'status':0, 'scan':0, 'gen-deny':0, 'self-check':0, 'verify':0}[command]
+    positional = {'bootstrap':0, 'context':1, 'read':2, 'status':0, 'scan':0, 'gen-deny':0, 'self-check':0, 'verify':0,
+                  'setup':0, 'add-unit':0}[command]
     if command == 'status':
         result['view'] = 'list'
         if args and args[0] == 'show':
@@ -73,6 +77,8 @@ def parse_args(argv):
         'status':{'--confirm-high':1, '--summary':0} if result.get('view') == 'show' else {'--all':0},
         'scan':{'--log':0}, 'gen-deny':{}, 'self-check':{'--record-policy-snapshot':1},
         'verify':{'--core':0, '--all':0, '--env-contract':0, '--policy-file':1, '--project':1, '--scan':0, '--confirmed':1},
+        'setup':{'--complete':0, '--later':0, '--confirmed':1},
+        'add-unit':{'--confirmed':1, '--dry-run':0, '--scaffold':0},
     }[command]
     seen = set()
     while args:
@@ -95,12 +101,27 @@ def parse_args(argv):
         if result.get('confirmed') and not (result.get('project') or result.get('scan')):
             raise UsageError('confirmed requires a write or project mode')
         if result.get('project') or result.get('scan'):
-            if not result.get('confirmed', '').strip():
+            if _confirmed_blank(result):
                 raise UsageError('this verify mode requires --confirmed')
         result['mode'] = 'project' if result.get('project') else 'scan' if result.get('scan') else 'env-contract' if result.get('env_contract') else 'all' if result.get('all') else 'core'
         if result['mode'] == 'env-contract' and result.get('policy_file'):
             result['mode'] = 'env-contract-policy'
+    if command == 'setup':
+        if result.get('complete') and result.get('later'):
+            raise UsageError('setup modes are mutually exclusive')
+        mode = 'complete' if result.get('complete') else 'later' if result.get('later') else 'show'
+        if mode != 'show' and _confirmed_blank(result):
+            raise UsageError('this setup mode requires --confirmed')
+        if mode == 'show' and 'confirmed' in result:
+            raise UsageError('confirmed requires complete or later')
+        result['mode'] = mode
+    if command == 'add-unit' and not result.get('dry_run') and _confirmed_blank(result):
+        raise UsageError('add-unit requires --confirmed')
     return command, result
+
+
+def _confirmed_blank(result):
+    return not result.get('confirmed', '').strip(ASCII_SPACE)
 
 
 def resolve_hub_root(entrypoint=None, environ=None):
@@ -134,6 +155,18 @@ def _context_data(result):
         value['restrictions'] = list(result.restrictions)
         value['instructions'] = result.instructions
     return value
+
+
+def _setup_signal(root):
+    """First-run setup that is still pending or deferred; an absent or finished setup adds nothing."""
+    try:
+        from setup_state import bootstrap_signal
+    except ImportError as exc:
+        raise RuntimeFailure('command handler is unavailable') from exc
+    signal, warnings = bootstrap_signal(root)
+    if (signal is not None and type(signal) is not dict) or type(warnings) is not list:
+        raise RuntimeFailure('command handler returned an invalid result')
+    return signal, warnings
 
 
 def _call_handler(command, root, registry, config, options):
@@ -178,9 +211,15 @@ def _run(argv):
         elif command == 'verify' and options.get('project'):
             unit = registry.unit(options['project'])
         if command == 'bootstrap':
-            value = _success(command, registry.revision, {'units':RoutingProjection.units(registry)})
+            data = {'units':RoutingProjection.units(registry)}
+            value = _success(command, registry.revision, data)
+            # The cap is checked before the setup signal and its warning are added: the signal never fails bootstrap.
             if len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) > MAX_BOOTSTRAP_BYTES:
                 raise BoundsExceeded('bootstrap JSON exceeds byte limit')
+            signal, signal_warnings = _setup_signal(root)
+            if signal is not None:
+                data['setup'] = signal
+            value['warnings'] = list(signal_warnings)
             _emit(value)
             return 0
         if command == 'context':

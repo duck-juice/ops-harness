@@ -15,7 +15,7 @@ description: "프로젝트 세션 시작 시 호출. bootstrap → exact context
 
 ## 실행 순서
 
-1. **1층 고정 로드는 허브 루트 `AGENTS.md`와 `../../bin/ops bootstrap --json`뿐이다.** bootstrap projection에는 name·purpose·kind·lifecycle·sensitivity, 필요 시 applied_sensitivity·keywords가 있다. 개수는 응답을 사용하고 고정하지 않는다.
+1. **1층 고정 로드는 허브 루트 `AGENTS.md`와 `../../bin/ops bootstrap --json`뿐이다.** bootstrap projection에는 name·purpose·kind·lifecycle·sensitivity, 필요 시 applied_sensitivity·keywords가 있다. 개수는 응답을 사용하고 고정하지 않는다. 응답의 `data.setup.state`가 `pending`이면 브리핑보다 세팅 세션(스킬 링크 이름 `session-manager-setup`, 에이전트에 따라 머리말 이름 `setup`으로 보인다)이 먼저다. 세팅을 제안하고, 사용자가 나중에 하겠다고 하면 세팅 스킬대로 보류를 기록한 뒤 이 순서를 잇는다. `deferred`이면 먼저 권하지 않는다.
 2. **exact unit 확정 시에만** `../../bin/ops context <exact-unit> --json`을 실행한다. 약매칭·복수 후보는 name·purpose 2–3개만 제시하고 선택을 기다린다. 후보 본문·README·경로를 찾지 않는다.
 3. **본문은 ops read 성공 content만 소비한다.** context manifest는 읽기 권한이 아니다. `../../bin/sm-ctx4 <exact-unit>`로 CONTEXT 4섹션만 추출한다.
 4. `../../bin/sm-decisions <exact-unit>`로 유효 결정과 부분 대체 잔여 범위, ⚠ 표시를 확인한다. `../../bin/sm-read <exact-unit> --path SESSION_LOG.md --top 3`으로 최근 블록만 출력한다.

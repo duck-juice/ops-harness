@@ -1,0 +1,1003 @@
+"""ops add-unit: text splice, closed validation, locked atomic write, scaffold safety. Synthetic hubs only."""
+import datetime
+import errno
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import layout_fixture as lf  # noqa: E402
+from v2_fixture import HARNESS, child_env, run_ops  # noqa: E402
+import harness_layout  # noqa: E402
+import registry_add  # noqa: E402
+from ops_runtime_core import (BoundsExceeded, MAX_BOOTSTRAP_BYTES, PolicyBlocked, RegistryInvalid,  # noqa: E402
+    RoutingProjection, RuntimeFailure, UsageError, load_hub_registry)
+from registry_schema import closed_yaml  # noqa: E402
+
+TODAY = '2030-01-02'
+META = (
+    'meta:\n'
+    '  version: 1\n'
+    '  # 종류 목록\n'
+    '  kinds: [project, reference]\n'
+    '  lifecycles: [inbox, active, maintenance, reference, archived, hazardous]\n'
+    '  sensitivity_levels: [low, med, high]\n'
+    '  default_deny: []\n'
+)
+COMMENTED = (
+    '# 등록부 머리 주석\n'
+    + META +
+    '\n'
+    'units:\n'
+    '  # 첫 unit\n'
+    '  - name: alpha\n'
+    '    primary_path: alpha\n'
+    '    purpose: 합성 예시   # 끝 주석\n'
+    '    kind: project\n'
+    '    lifecycle: active\n'
+    '    sensitivity: low\n'
+    '    handoff_docs:\n'
+    '      - CONTEXT.md\n'
+    '\n'
+    '  # 목록 끝 주석\n'
+    '\n'
+    '# 파일 끝 주석\n'
+)
+
+
+def new_unit(name='beta', primary_path=None, **overrides):
+    value = dict(name=name, primary_path=primary_path or name, purpose='합성 등록 시험', kind='project',
+                 lifecycle='active', sensitivity='low', handoff_docs=['CONTEXT.md', 'SESSION_LOG.md'])
+    value.update(overrides)
+    return value
+
+
+def as_stdin(value):
+    return value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode('utf-8')
+
+
+class AddUnitBase(unittest.TestCase):
+    registry_text = COMMENTED
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name) / 'hub'
+        self.layout = lf.prepare_hub(self.root, registry_text=self.registry_text)
+        self.registry_path = self.layout.path('registry')
+        self.lock_path = lf.output_path(self.root, 'registry_lock')
+        self.backup_path = lf.output_path(self.root, 'registry_backup')
+        self.changes_path = lf.output_path(self.root, 'registry_changes')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def add(self, value, **options):
+        options.setdefault('confirmed', 'beta 등록 확인')
+        options.setdefault('_today', TODAY)
+        options['_stdin'] = as_stdin(value)
+        return registry_add.run(self.root, load_hub_registry(self.root), None, options)
+
+    def snapshot(self):
+        return {p.relative_to(self.root).as_posix(): (p.read_bytes() if p.is_file() and not p.is_symlink() else None)
+                for p in self.root.rglob('*')}
+
+    def leftovers(self):
+        """Temporary files of an atomic replace left anywhere in the hub."""
+        names = [self.registry_path.name, self.backup_path.name]
+        return [p for p in self.root.rglob('.*') if any(p.name.startswith('.' + n + '.') for n in names)]
+
+    def assert_untouched(self, before):
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.leftovers(), [])
+
+
+class SpliceTests(AddUnitBase):
+    def test_comments_and_entries_keep_their_bytes(self):
+        before = self.registry_path.read_bytes()
+        data, warnings, code = self.add(new_unit())
+        after = self.registry_path.read_bytes()
+        entry = data['entry'].encode('utf-8')
+        self.assertEqual(code, 0)
+        self.assertTrue(data['written'])
+        self.assertEqual(after.count(entry), 1)
+        index = after.index(entry)
+        self.assertEqual(after[:index] + after[index + len(entry):], before)
+        # The entry follows the last content line of the list, ahead of the trailing comments.
+        self.assertTrue(after[:index].endswith(b'      - CONTEXT.md\n'))
+        self.assertTrue(after[index + len(entry):].startswith(b'\n  # '))
+        registry = load_hub_registry(self.root)
+        self.assertEqual([u.name for u in registry.units], ['alpha', 'beta'])
+        self.assertEqual(data['registry_revision_after'], registry.revision)
+        self.assertEqual(data['unit'], new_unit())
+
+    def test_two_additions_in_a_row(self):
+        self.add(new_unit())
+        first = self.registry_path.read_bytes()
+        data, _, _ = self.add(new_unit('gamma'))
+        after = self.registry_path.read_bytes()
+        entry = data['entry'].encode('utf-8')
+        index = after.index(entry)
+        self.assertEqual(after[:index] + after[index + len(entry):], first)
+        self.assertEqual([u.name for u in load_hub_registry(self.root).units], ['alpha', 'beta', 'gamma'])
+        self.assertEqual(len(self.changes_path.read_text().splitlines()), 2)
+
+    def test_registry_shapes(self):
+        unit_lines = '- name: alpha\n{k}primary_path: alpha\n{k}purpose: p\n{k}kind: project\n{k}lifecycle: active\n{k}sensitivity: low'
+        shapes = {
+            'empty-flow': META + 'units: []  # 아직 없음\n',
+            'empty-flow-no-eol': META + 'units: []',
+            'units-first': 'units:\n  ' + unit_lines.format(k='    ') + '\n# 사이 주석\n' + META,
+            'no-eol': META + 'units:\n  ' + unit_lines.format(k='    '),
+            'four-spaces': META.replace('\n  ', '\n    ') + 'units:\n    ' + unit_lines.replace('- ', '-   ').format(k='        ') + '\n',
+            'indentless': META + 'units:\n' + unit_lines.format(k='  ') + '\n',
+            'flow-items': META + 'units:\n  - {name: alpha, primary_path: alpha, purpose: p, kind: project, lifecycle: active, sensitivity: low}\n',
+            'block-scalar': META + 'units:\n  ' + unit_lines.format(k='    ').replace('purpose: p', 'purpose: |-\n      긴 설명\n      둘째 줄') + '\n\n',
+        }
+        for label, text in shapes.items():
+            with self.subTest(shape=label):
+                lf.write_registry_text(self.root, text)
+                old = closed_yaml(text.encode('utf-8'))
+                data, _, _ = self.add(new_unit())
+                after = self.registry_path.read_text(encoding='utf-8')
+                parsed = closed_yaml(after.encode('utf-8'))
+                self.assertEqual(parsed['meta'], old['meta'])
+                self.assertEqual(parsed['units'], old['units'] + [new_unit()])
+                self.assertIn(data['entry'], after)
+                # Lines outside the entry and the emptied flow list survive as they were.
+                kept = after.replace(data['entry'], '', 1)
+                if label.startswith('empty-flow'):
+                    self.assertEqual(kept.replace('units:', 'units: []', 1).rstrip('\n'), text.rstrip('\n'))
+                    if label == 'empty-flow':
+                        self.assertIn('units:  # 아직 없음\n', after)
+                else:
+                    self.assertEqual(kept.rstrip('\n'), text.rstrip('\n'))
+                self.assertEqual([u.name for u in load_hub_registry(self.root).units][-1], 'beta')
+
+    def test_meta_updated_takes_today_and_keeps_quotes(self):
+        for quote in ("'", '"'):
+            with self.subTest(quote=quote):
+                lf.write_registry_text(self.root, COMMENTED.replace('  default_deny: []\n', '  default_deny: []\n  updated: %s2030-01-01%s\n' % (quote, quote)))
+                self.add(new_unit())
+                text = self.registry_path.read_text(encoding='utf-8')
+                self.assertIn('  updated: %s%s%s\n' % (quote, TODAY, quote), text)
+                self.assertEqual(load_hub_registry(self.root).source['meta']['updated'], TODAY)
+
+    def test_unhandled_shapes_are_refused(self):
+        shapes = (
+            META + 'units: [{name: alpha, primary_path: alpha, purpose: p, kind: project, lifecycle: active, sensitivity: low}]\n',
+            META + 'units:\n  []\n',
+            META.replace('\n', '\r\n') + 'units: []\r\n',
+        )
+        for text in shapes:
+            with self.subTest(text=text[-40:]):
+                lf.write_registry_text(self.root, text)
+                before = self.snapshot()
+                with self.assertRaises(RegistryInvalid) as caught:
+                    self.add(new_unit())
+                self.assert_untouched(before)
+                # CD3: a text-shape refusal says so, apart from value errors.
+                self.assertTrue(str(caught.exception).startswith(registry_add.SHAPE_PREFIX), str(caught.exception))
+
+    def test_shape_messages_are_apart_from_value_messages(self):
+        self.assertEqual(registry_add.SHAPE_PREFIX, 'registry text shape is not editable: ')
+        shapes = {
+            'cr': META.replace('\n', '\r\n') + 'units: []\r\n',
+            'flow-list': META + 'units: [{name: alpha, primary_path: alpha, purpose: p, kind: project, lifecycle: active, sensitivity: low}]\n',
+            'empty-list-below': META + 'units:\n  []\n',
+        }
+        for label, text in shapes.items():
+            with self.subTest(shape=label):
+                lf.write_registry_text(self.root, text)
+                with self.assertRaises(RegistryInvalid) as caught:
+                    self.add(new_unit(), dry_run=True)
+                self.assertTrue(str(caught.exception).startswith(registry_add.SHAPE_PREFIX), str(caught.exception))
+        lf.write_registry_text(self.root, COMMENTED)
+        for value in (new_unit('alpha'), new_unit(kind='spaceship')):
+            with self.subTest(value=value['name'] + '/' + value['kind']):
+                with self.assertRaises(RegistryInvalid) as caught:
+                    self.add(value, dry_run=True)
+                self.assertFalse(str(caught.exception).startswith(registry_add.SHAPE_PREFIX), str(caught.exception))
+
+    def test_special_characters_round_trip(self):
+        values = ['따옴표 "두" \'홑\' 역슬래시 \\ 콜론: 해시 # 끝', 'yes', 'null', '2030-01-01', '- 대시', '& * ! | > % @ `',
+                  '{x: 1}', '[a]', '탭\t제어\x01\x7f', chr(0xA0) + '앞 공백', chr(0xFEFF) + '표식', '이모지 ' + chr(0x1F600),
+                  'e' + chr(0x301), chr(0xFFFE) + '비문자', '  둘레 공백  ']
+        for index, purpose in enumerate(values):
+            with self.subTest(purpose=purpose):
+                self.add(new_unit('u%d' % index, purpose=purpose))
+                registry = load_hub_registry(self.root)
+                self.assertEqual(registry.unit('u%d' % index).purpose, purpose)
+                self.assertTrue(all(chr(c) not in self.registry_path.read_text(encoding='utf-8') for c in (0x01, 0x7F, 0xFEFF, 0xFFFE)))
+
+    def test_values_beyond_strings_use_schema_shapes(self):
+        value = new_unit(handoff_docs=[], do_not_read=['beta/secret/**'], keywords=['합성', 'k:v'], git={'repo': True},
+                         state_path='beta/state', needs_review=False, owner='example-user', audience=['team'],
+                         aliases=['b'], judgment_ref='HUB-D-0001', restrictions=['읽기만'], instructions='owner')
+        data, _, _ = self.add(value)
+        self.assertEqual(load_hub_registry(self.root).source['units'][-1], value)
+        self.assertIn('git: {"repo": true}', data['entry'])
+        self.assertIn('needs_review: false', data['entry'])
+
+
+class RejectionTests(AddUnitBase):
+    def check(self, value, error, **options):
+        before = self.snapshot()
+        with self.assertRaises(error) as caught:
+            self.add(value, **options)
+        self.assert_untouched(before)
+        return caught.exception
+
+    def test_input_errors(self):
+        broken = {
+            'empty': b'',
+            'blank': b' \n\t',
+            'not-json': b'{name: beta}',
+            'trailing': as_stdin(new_unit()) + b'x',
+            'array': b'[]',
+            'string': b'"beta"',
+            'duplicate-key': b'{"name":"beta","name":"gamma"}',
+            'nan': as_stdin(new_unit())[:-1] + b',"owner":NaN}',
+            'not-utf8': b'{"name":"\xff"}',
+            'lone-surrogate': as_stdin(new_unit())[:-1] + b',"owner":"\\ud800"}',
+        }
+        for label, raw in broken.items():
+            with self.subTest(input=label):
+                self.check(raw, UsageError)
+        missing = new_unit()
+        del missing['kind']
+        for label, value in (('missing', missing), ('unknown', new_unit(colour='red')), ('newline', new_unit(purpose='한 줄\n둘째 줄')),
+                             ('carriage', new_unit(purpose='a\rb')), ('line-separator', new_unit(purpose='a' + chr(0x2028) + 'b'))):
+            with self.subTest(input=label):
+                self.check(value, UsageError)
+
+    def test_input_size_limit(self):
+        padding = registry_add.MAX_INPUT_BYTES - len(as_stdin(new_unit(owner='')))
+        self.check(as_stdin(new_unit(owner='x' * (padding + 1))), BoundsExceeded)
+        exact = as_stdin(new_unit(owner='x' * padding))
+        self.assertEqual(len(exact), registry_add.MAX_INPUT_BYTES)
+        self.assertTrue(self.add(exact)[0]['written'])
+
+    def test_schema_errors(self):
+        cases = {
+            'duplicate-name': new_unit('ALPHA'),
+            'duplicate-path': new_unit(primary_path='Alpha'),
+            'kind-not-in-meta': new_unit(kind='mcp-server'),
+            'kind-unknown': new_unit(kind='spaceship'),
+            'empty-name': new_unit(name=''),
+            'bad-path': new_unit(primary_path='../beta'),
+            'null-value': new_unit(state_path=None),
+            'number-value': new_unit(owner=7),
+            'wrong-type': new_unit(needs_review='yes'),
+            'git-shape': new_unit(git={'repo': 'yes'}),
+            'external-agents': new_unit(instructions='external', handoff_docs=['AGENTS.md']),
+        }
+        for label, value in cases.items():
+            with self.subTest(case=label):
+                self.check(value, RegistryInvalid)
+
+    def test_reserved_paths(self):
+        for path in lf.reserved_samples(self.layout):
+            with self.subTest(path=path):
+                self.check(new_unit(primary_path=path), RegistryInvalid)
+
+    def test_bounds(self):
+        self.check(new_unit(purpose='x' * 513), BoundsExceeded)
+        self.check(new_unit(handoff_docs=['d%d.md' % i for i in range(33)]), BoundsExceeded)
+
+    def test_confirmation_is_required_to_write(self):
+        self.check(new_unit(), UsageError, confirmed='  ')
+
+
+class WriteTests(AddUnitBase):
+    def test_dry_run_writes_nothing(self):
+        before = self.snapshot()
+        data, warnings, code = self.add(new_unit(), dry_run=True, confirmed=None)
+        self.assertEqual(code, 0)
+        self.assertFalse(data['written'])
+        self.assertIsNone(data['registry_revision_after'])
+        self.assertIsNone(data['backup'])
+        self.assertEqual(data['unit'], new_unit())
+        self.assertEqual(warnings, [{'code': 'W_MISSING_ROOT', 'message': 'unit root is missing'}])
+        self.assert_untouched(before)
+        before = self.snapshot()
+        self.add(new_unit(), dry_run=True, scaffold=True)
+        self.assert_untouched(before)
+
+    def test_backup_and_one_change_line(self):
+        original = self.registry_path.read_bytes()
+        data, _, _ = self.add(new_unit(), confirmed='beta: 합성 시험 등록')
+        self.assertEqual(data['backup'], self.layout.output_rel('registry_backup'))
+        self.assertEqual(self.backup_path.read_bytes(), original)
+        lines = self.changes_path.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(len(lines), 1)
+        row = json.loads(lines[0])
+        self.assertEqual(set(row), {'ts', 'action', 'name', 'primary_path', 'confirmed', 'before_sha256', 'after_sha256'})
+        self.assertEqual((row['action'], row['name'], row['primary_path'], row['confirmed']), ('add-unit', 'beta', 'beta', 'beta: 합성 시험 등록'))
+        self.assertEqual(row['before_sha256'], hashlib.sha256(original).hexdigest())
+        self.assertEqual('sha256:' + row['after_sha256'], data['registry_revision_after'])
+        self.assertIsNotNone(datetime.datetime.fromisoformat(row['ts']).tzinfo)
+        self.assertFalse(self.lock_path.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_mode_is_kept(self):
+        os.chmod(self.registry_path, 0o640)
+        self.add(new_unit())
+        self.assertEqual(stat.S_IMODE(self.registry_path.stat().st_mode), 0o640)
+
+    def test_registry_changed_before_lock(self):
+        changed = COMMENTED + '# 다른 작성자\n'
+        before_hook = lambda: lf.write_registry_text(self.root, changed)  # noqa: E731
+        with self.assertRaises(RuntimeFailure):
+            self.add(new_unit(), _before_lock=before_hook)
+        self.assertEqual(self.registry_path.read_text(encoding='utf-8'), changed)
+        self.assertFalse(self.backup_path.exists())
+        self.assertFalse(self.changes_path.exists())
+        self.assertFalse(self.lock_path.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_registry_changed_during_write(self):
+        changed = COMMENTED + '# 다른 작성자\n'
+        for label, hook in (('rewritten', lambda: lf.write_registry_text(self.root, changed)),
+                            ('replaced', lambda: (self.registry_path.with_name('other').write_text(changed),
+                                                  os.replace(self.registry_path.with_name('other'), self.registry_path)))):
+            with self.subTest(change=label):
+                lf.write_registry_text(self.root, COMMENTED)
+                with self.assertRaises(RuntimeFailure):
+                    self.add(new_unit(), _before_replace=hook)
+                self.assertEqual(self.registry_path.read_text(encoding='utf-8'), changed)
+                self.assertFalse(self.changes_path.exists())
+                self.assertFalse(self.lock_path.exists())
+                self.assertEqual(self.leftovers(), [])
+
+    def test_existing_lock_is_not_broken(self):
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock_path.write_text('{"pid":1}\n')
+        before = self.snapshot()
+        with self.assertRaises(RuntimeFailure) as caught:
+            self.add(new_unit())
+        self.assertIn('lock', str(caught.exception))
+        self.assert_untouched(before)
+        self.assertEqual(self.lock_path.read_text(), '{"pid":1}\n')
+
+    def test_failed_reread_restores_previous_registry(self):
+        original = self.registry_path.read_bytes()
+        with patch('registry_add.load_hub_registry', side_effect=RegistryInvalid('synthetic reread failure')):
+            with self.assertRaises(RuntimeFailure) as caught:
+                self.add(new_unit())
+        self.assertIn('restored', str(caught.exception))
+        self.assertEqual(self.registry_path.read_bytes(), original)
+        self.assertFalse(self.changes_path.exists())
+        self.assertFalse(self.lock_path.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_failed_change_log_restores_previous_registry(self):
+        original = self.registry_path.read_bytes()
+        self.changes_path.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(self.root / 'elsewhere.log', self.changes_path)
+        with self.assertRaises(RuntimeFailure):
+            self.add(new_unit())
+        self.assertEqual(self.registry_path.read_bytes(), original)
+        self.assertFalse((self.root / 'elsewhere.log').exists())
+
+    def test_missing_root_warning(self):
+        _, warnings, _ = self.add(new_unit())
+        self.assertEqual(warnings, [{'code': 'W_MISSING_ROOT', 'message': 'unit root is missing'}])
+        (self.root / 'gamma').mkdir()
+        _, warnings, _ = self.add(new_unit('gamma'))
+        self.assertEqual(warnings, [])
+        self.assertFalse((self.root / 'beta').exists())
+
+
+class ScaffoldTests(AddUnitBase):
+    def templates(self):
+        return HARNESS / 'templates' / 'project-handoff'
+
+    def test_creates_folder_and_declared_templates(self):
+        value = new_unit(primary_path='nest/beta', handoff_docs=['CONTEXT.md', 'SESSION_LOG.md', 'NOTES.md'])
+        data, warnings, _ = self.add(value, scaffold=True)
+        self.assertEqual(warnings, [])
+        self.assertEqual(data['scaffold'], {'created': ['nest/beta', 'nest/beta/CONTEXT.md', 'nest/beta/SESSION_LOG.md'],
+                                            'skipped': ['nest/beta/NOTES.md']})
+        for name in ('CONTEXT.md', 'SESSION_LOG.md'):
+            self.assertEqual((self.root / 'nest/beta' / name).read_bytes(), (self.templates() / name).read_bytes())
+        self.assertFalse((self.root / 'nest/beta/NOTES.md').exists())
+        self.assertFalse((self.root / 'nest/beta/DECISIONS.md').exists())
+
+    def test_existing_files_are_skipped_not_overwritten(self):
+        (self.root / 'beta').mkdir()
+        (self.root / 'beta/CONTEXT.md').write_text('내 문서\n', encoding='utf-8')
+        data, _, _ = self.add(new_unit(), scaffold=True)
+        self.assertEqual(data['scaffold'], {'created': ['beta/SESSION_LOG.md'], 'skipped': ['beta', 'beta/CONTEXT.md']})
+        self.assertEqual((self.root / 'beta/CONTEXT.md').read_text(encoding='utf-8'), '내 문서\n')
+
+    def test_high_unit_gets_folder_only(self):
+        data, _, _ = self.add(new_unit(sensitivity='high'), scaffold=True)
+        self.assertEqual(data['scaffold'], {'created': ['beta'], 'skipped': ['beta/CONTEXT.md', 'beta/SESSION_LOG.md']})
+        self.assertEqual(list((self.root / 'beta').iterdir()), [])
+        (self.root / 'alpha').mkdir()
+        data, _, _ = self.add(new_unit('gamma', primary_path='alpha/gamma'), scaffold=False)
+        self.assertTrue(data['written'])
+
+    def test_symlinks_out_of_bounds_are_refused(self):
+        outside = Path(self.temp.name) / 'outside'
+        outside.mkdir()
+        (self.root / 'alpha').mkdir()
+        reserved = self.layout.rel('state_dir')
+        targets = {'outside': outside, 'reserved': self.root / reserved, 'other-unit': self.root / 'alpha',
+                   'hub-docs': self.layout.path('hub_handoff_dir')}
+        for label, target in targets.items():
+            for depth in ('parent', 'self'):
+                with self.subTest(target=label, link=depth):
+                    link = self.root / ('link-' + label + '-' + depth)
+                    os.symlink(target, link)
+                    primary = link.name + '/beta' if depth == 'parent' else link.name
+                    before = self.snapshot()
+                    outside_before = sorted(p.name for p in outside.iterdir())
+                    with self.assertRaises(PolicyBlocked):
+                        self.add(new_unit(primary_path=primary), scaffold=True)
+                    self.assert_untouched(before)
+                    self.assertEqual(sorted(p.name for p in outside.iterdir()), outside_before)
+
+    def test_doc_symlink_is_refused_before_anything_is_made(self):
+        outside = Path(self.temp.name) / 'outside.md'
+        (self.root / 'beta').mkdir()
+        os.symlink(outside, self.root / 'beta/CONTEXT.md')
+        before = self.snapshot()
+        with self.assertRaises(PolicyBlocked):
+            self.add(new_unit(), scaffold=True)
+        self.assert_untouched(before)
+        self.assertFalse(outside.exists())
+
+    def test_dry_run_checks_what_the_write_checks(self):
+        # C7: a declared document that cannot become a regular file, or a root that cannot become a folder.
+        beta = self.root / 'beta'
+        cases = (
+            ('doc-is-directory', 'beta', lambda: (beta / 'SESSION_LOG.md').mkdir(parents=True)),
+            ('root-is-file', 'beta', lambda: beta.write_text('파일\n', encoding='utf-8')),
+            ('parent-is-file', 'beta/inner', lambda: beta.write_text('파일\n', encoding='utf-8')),
+        )
+        for label, primary, make in cases:
+            with self.subTest(case=label):
+                make()
+                try:
+                    before = self.snapshot()
+                    for options in ({'dry_run': True, 'scaffold': True}, {'scaffold': True}):
+                        with self.assertRaises(PolicyBlocked, msg=repr(options)):
+                            self.add(new_unit(primary_path=primary), **options)
+                        self.assert_untouched(before)
+                    # Without --scaffold nothing is made: a document that is a folder is left to the writer, but
+                    # a root that is (or sits under) a file is refused all the same (A3: the unit could not be used).
+                    if label == 'doc-is-directory':
+                        self.assertFalse(self.add(new_unit(primary_path=primary), dry_run=True)[0]['written'])
+                    else:
+                        for options in ({'dry_run': True}, {}):
+                            with self.assertRaises(PolicyBlocked, msg=repr(options)):
+                                self.add(new_unit(primary_path=primary), **options)
+                            self.assert_untouched(before)
+                finally:
+                    if beta.is_dir():
+                        shutil.rmtree(beta)
+                    else:
+                        beta.unlink()
+
+    def fail_template(self, name):
+        real = registry_add.read_regular_bytes
+
+        def read(path, *args):
+            if Path(path).name == name and Path(path).parent.name == 'project-handoff':
+                raise OSError(errno.EIO, 'synthetic template failure')
+            return real(path, *args)
+        return patch.object(registry_add, 'read_regular_bytes', read)
+
+    def test_failed_scaffold_removes_what_this_run_made(self):
+        # C7: made folders and files go, newest first; what was there before stays. (The lock's own folder
+        # is the harness's, made before scaffold runs.)
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        (self.root / 'nest').mkdir()
+        (self.root / 'nest/keep.md').write_text('내 문서\n', encoding='utf-8')
+        before = self.snapshot()
+        with self.fail_template('SESSION_LOG.md'):
+            with self.assertRaises(PolicyBlocked):
+                self.add(new_unit(primary_path='nest/beta/deep'), scaffold=True)
+        self.assert_untouched(before)
+        self.assertEqual(sorted(p.name for p in (self.root / 'nest').iterdir()), ['keep.md'])
+        # An existing unit folder keeps its own files; only the document this run made is removed.
+        (self.root / 'beta').mkdir()
+        (self.root / 'beta/NOTES.md').write_text('메모\n', encoding='utf-8')
+        before = self.snapshot()
+        with self.fail_template('SESSION_LOG.md'):
+            with self.assertRaises(PolicyBlocked):
+                self.add(new_unit(handoff_docs=['CONTEXT.md', 'NOTES.md', 'SESSION_LOG.md']), scaffold=True)
+        self.assert_untouched(before)
+        self.assertEqual(sorted(p.name for p in (self.root / 'beta').iterdir()), ['NOTES.md'])
+
+
+class RootCheckTests(AddUnitBase):
+    """A3: the new root passes the guard's path checks with or without --scaffold."""
+
+    def refuse(self, value, **options):
+        before = self.snapshot()
+        with self.assertRaises(PolicyBlocked, msg=repr(options)) as caught:
+            self.add(value, **options)
+        self.assert_untouched(before)
+        return str(caught.exception)
+
+    def test_root_links_out_of_bounds_are_refused_without_scaffold(self):
+        outside = Path(self.temp.name) / 'outside'
+        outside.mkdir()
+        (outside / 'CONTEXT.md').write_text('밖\n', encoding='utf-8')
+        (self.root / 'alpha').mkdir()
+        targets = {'outside': outside, 'reserved': self.root / self.layout.rel('state_dir'), 'other-unit': self.root / 'alpha',
+                   'hub-docs': self.layout.path('hub_handoff_dir')}
+        for label, target in targets.items():
+            for depth in ('parent', 'self'):
+                link = self.root / ('link-' + label + '-' + depth)
+                os.symlink(target, link)
+                primary = link.name + '/beta' if depth == 'parent' else link.name
+                for options in ({'dry_run': True}, {}):
+                    with self.subTest(target=label, link=depth, **options):
+                        message = self.refuse(new_unit(primary_path=primary), **options)
+                        if label == 'other-unit':
+                            self.assertIn('alpha', message)
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ['CONTEXT.md'])
+
+    def test_root_that_is_a_file_is_refused_not_reported_missing(self):
+        (self.root / 'beta').write_text('파일\n', encoding='utf-8')
+        for primary in ('beta', 'beta/inner'):
+            for options in ({'dry_run': True}, {}, {'dry_run': True, 'scaffold': True}):
+                with self.subTest(primary=primary, **options):
+                    self.refuse(new_unit(primary_path=primary), **options)
+
+    def test_missing_root_warning_only_when_nothing_will_make_it(self):
+        missing = [{'code': 'W_MISSING_ROOT', 'message': 'unit root is missing'}]
+        self.assertEqual(self.add(new_unit(), dry_run=True)[1], missing)
+        self.assertEqual(self.add(new_unit(), dry_run=True, scaffold=True)[1], [])
+        self.assertEqual(self.add(new_unit(), scaffold=True)[1], [])
+        self.assertTrue((self.root / 'beta').is_dir())
+
+    def test_denied_handoff_docs_are_refused_with_or_without_scaffold(self):
+        cases = {
+            'unit-glob': (COMMENTED, new_unit(do_not_read=['beta/**'])),
+            'unit-doc': (COMMENTED, new_unit(do_not_read=['beta/SESSION_LOG.md'])),
+            'default-deny': (COMMENTED.replace('default_deny: []', 'default_deny: ["beta/CONTEXT.md"]'), new_unit()),
+            'high-default-deny': (COMMENTED.replace('default_deny: []', 'default_deny: ["beta/CONTEXT.md"]'),
+                                  new_unit(sensitivity='high')),
+            'no-template-doc': (COMMENTED, new_unit(handoff_docs=['NOTES.md'], do_not_read=['beta/NOTES.md'])),
+        }
+        for label, (text, value) in cases.items():
+            lf.write_registry_text(self.root, text)
+            for options in ({'dry_run': True}, {}, {'dry_run': True, 'scaffold': True}, {'scaffold': True}):
+                with self.subTest(case=label, **options):
+                    self.assertIn('denied', self.refuse(value, **options))
+        lf.write_registry_text(self.root, COMMENTED)
+        self.assertTrue(self.add(new_unit(do_not_read=['beta/secrets/**']))[0]['written'])
+
+
+class WouldCreateTests(AddUnitBase):
+    """CF4: --dry-run --scaffold lists what the write would make."""
+
+    def test_dry_run_lists_folder_and_documents(self):
+        data, _, _ = self.add(new_unit(primary_path='nest/beta', handoff_docs=['CONTEXT.md', 'NOTES.md', 'SESSION_LOG.md']),
+                              dry_run=True, scaffold=True)
+        self.assertEqual(data['scaffold'], {'created': [], 'skipped': [],
+                                            'would_create': ['nest/beta', 'nest/beta/CONTEXT.md', 'nest/beta/SESSION_LOG.md']})
+        self.assertFalse((self.root / 'nest').exists())
+
+    def test_existing_files_and_high_units(self):
+        (self.root / 'beta').mkdir()
+        (self.root / 'beta/CONTEXT.md').write_text('내 문서\n', encoding='utf-8')
+        data, _, _ = self.add(new_unit(), dry_run=True, scaffold=True)
+        self.assertEqual(data['scaffold']['would_create'], ['beta/SESSION_LOG.md'])
+        data, _, _ = self.add(new_unit('gamma', sensitivity='high'), dry_run=True, scaffold=True)
+        self.assertEqual(data['scaffold']['would_create'], ['gamma'])
+
+    def test_real_run_keeps_created_and_skipped(self):
+        dry, _, _ = self.add(new_unit(), dry_run=True, scaffold=True)
+        data, _, _ = self.add(new_unit(), scaffold=True)
+        self.assertEqual(data['scaffold'], {'created': ['beta', 'beta/CONTEXT.md', 'beta/SESSION_LOG.md'], 'skipped': []})
+        self.assertEqual(dry['scaffold']['would_create'], data['scaffold']['created'])
+
+
+class ConfirmedTests(AddUnitBase):
+    """A5: --confirmed follows the setup rule and is refused before anything is written."""
+
+    def test_rule_is_shared_with_setup(self):
+        import setup_state
+        self.assertIs(registry_add.check_confirmed, setup_state.check_confirmed)
+
+    def test_bad_values_are_refused_before_writing(self):
+        self.backup_path.parent.mkdir(parents=True, exist_ok=True)
+        self.backup_path.write_bytes(b'PREVIOUS-GOOD-BACKUP\n')
+        for value in ('x' * 201, 'two\nlines', 'bell\x07', 'ok\udcff', '　'):
+            with self.subTest(value=repr(value[:12])):
+                before = self.snapshot()
+                with self.assertRaises(UsageError):
+                    self.add(new_unit(), scaffold=True, confirmed=value)
+                self.assert_untouched(before)
+        data, _, _ = self.add(new_unit(), confirmed='  ' + 'x' * 200 + '  ')
+        row = json.loads(self.changes_path.read_text(encoding='utf-8').splitlines()[-1])
+        self.assertEqual(row['confirmed'], 'x' * 200)
+
+    def test_undecodable_argument_is_a_usage_error(self):
+        before = self.snapshot()
+        completed = subprocess.run([b'bash', str(HARNESS / 'bin/ops').encode(), b'add-unit', b'--json', b'--scaffold',
+                                    b'--confirmed', b'ok\xff'], input=as_stdin(new_unit()), env=child_env(self.root),
+                                   capture_output=True, timeout=30, check=False)
+        self.assertEqual(completed.returncode, 2, completed.stdout + completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)['error']['code'], 'E_USAGE')
+        self.assert_untouched(before)
+
+
+class FlowCommentTests(AddUnitBase):
+    """A7: a comment glued to the empty flow list stays a comment."""
+    registry_text = META + 'units: []#주석\n'
+
+    def test_glued_comment(self):
+        data, _, _ = self.add(new_unit())
+        text = self.registry_path.read_text(encoding='utf-8')
+        self.assertIn('units: #주석\n' + data['entry'], text)
+        self.assertEqual([u.name for u in load_hub_registry(self.root).units], ['beta'])
+
+    def test_splice_refuses_what_follows_the_list_unless_a_comment(self):
+        text = META + 'units: []#주석\n'
+        keys = registry_add._top_level(text)
+        units = keys['units'][1]
+        bad = text[:units.end_mark.index] + ' x' + text[units.end_mark.index:]
+        with patch.object(registry_add, '_top_level', return_value=keys):
+            with self.assertRaises(RegistryInvalid) as caught:
+                registry_add.splice(bad, new_unit(), TODAY)
+        self.assertTrue(str(caught.exception).startswith(registry_add.SHAPE_PREFIX), str(caught.exception))
+
+
+class FailedWriteSideEffectTests(AddUnitBase):
+    """A9: a refused write keeps the previous backup and takes back this run's scaffold."""
+
+    def break_change_log(self):
+        self.changes_path.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(self.root / 'elsewhere.log', self.changes_path)
+
+    def test_previous_backup_and_tree_are_kept(self):
+        self.backup_path.parent.mkdir(parents=True, exist_ok=True)
+        self.backup_path.write_bytes(b'PREVIOUS-GOOD-BACKUP\n')
+        self.break_change_log()
+        before = self.snapshot()
+        with self.assertRaises(RuntimeFailure) as caught:
+            self.add(new_unit(primary_path='nest/beta'), scaffold=True)
+        self.assertIn('restored', str(caught.exception))
+        self.assert_untouched(before)
+        self.assertEqual(self.backup_path.read_bytes(), b'PREVIOUS-GOOD-BACKUP\n')
+        self.assertFalse((self.root / 'nest').exists())
+
+    def test_no_previous_backup_leaves_none(self):
+        self.backup_path.parent.mkdir(parents=True, exist_ok=True)
+        self.break_change_log()
+        with self.assertRaises(RuntimeFailure):
+            self.add(new_unit(), scaffold=True)
+        self.assertFalse(self.backup_path.exists())
+        self.assertFalse((self.root / 'beta').exists())
+
+    def test_existing_and_filled_folders_stay(self):
+        (self.root / 'beta').mkdir()
+        (self.root / 'beta/NOTES.md').write_text('메모\n', encoding='utf-8')
+        self.break_change_log()
+
+        def fill():
+            (self.root / 'beta/later.md').write_text('나중\n', encoding='utf-8')
+        with self.assertRaises(RuntimeFailure):
+            self.add(new_unit(), scaffold=True, _after_replace=fill)
+        self.assertEqual(sorted(p.name for p in (self.root / 'beta').iterdir()), ['NOTES.md', 'later.md'])
+        # A made folder that was filled since stays with what it holds.
+        with self.assertRaises(RuntimeFailure):
+            self.add(new_unit('gamma'), scaffold=True, _after_replace=lambda: (self.root / 'gamma/later.md').write_text('x'))
+        self.assertEqual(sorted(p.name for p in (self.root / 'gamma').iterdir()), ['later.md'])
+
+    def test_failed_backup_write_takes_back_scaffold(self):
+        real = registry_add.write_harness_output
+        calls = []
+
+        def write(hub_root, kind, payload, **kwargs):
+            calls.append(kind)
+            if len(calls) == 1:
+                raise RuntimeFailure('synthetic backup failure')
+            return real(hub_root, kind, payload, **kwargs)
+        before = self.snapshot()
+        with patch.object(registry_add, 'write_harness_output', write):
+            with self.assertRaises(RuntimeFailure) as caught:
+                self.add(new_unit(), scaffold=True)
+        self.assertIn('unchanged', str(caught.exception))
+        self.assertFalse((self.root / 'beta').exists())
+        self.assertEqual({k: v for k, v in self.snapshot().items() if not k.startswith(self.layout.rel('state_dir'))},
+                         {k: v for k, v in before.items() if not k.startswith(self.layout.rel('state_dir'))})
+
+
+class UnrelatedUnitTests(AddUnitBase):
+    """A10: another unit's broken root does not block a new unit that does not touch it."""
+
+    def test_other_unit_root_broken(self):
+        outside = Path(self.temp.name) / 'outside'
+        outside.mkdir()
+        for label, make in (('link-outside', lambda: os.symlink(outside, self.root / 'alpha')),
+                            ('file', lambda: (self.root / 'alpha').write_text('파일\n', encoding='utf-8'))):
+            with self.subTest(other=label):
+                lf.write_registry_text(self.root, COMMENTED)
+                make()
+                try:
+                    for options in ({'dry_run': True, 'scaffold': True}, {'dry_run': True}):
+                        self.assertFalse(self.add(new_unit(), **options)[0]['written'])
+                    self.assertTrue(self.add(new_unit(), scaffold=True)[0]['written'])
+                finally:
+                    (self.root / 'alpha').unlink()
+                    shutil.rmtree(self.root / 'beta')
+
+    def test_real_overlap_names_the_unit(self):
+        (self.root / 'alpha').mkdir()
+        os.symlink(self.root / 'alpha', self.root / 'link')
+        for options in ({'dry_run': True}, {'scaffold': True}):
+            with self.subTest(**options):
+                with self.assertRaises(PolicyBlocked) as caught:
+                    self.add(new_unit(primary_path='link/beta'), **options)
+                self.assertIn('alpha', str(caught.exception))
+
+
+class OutputCollisionTests(AddUnitBase):
+    """C1: the registry is never one of add-unit's own outputs (lock, change log, backup)."""
+    KINDS = ('registry_lock', 'registry_changes', 'registry_backup')
+
+    def test_layout_naming_an_output_as_registry_is_refused_before_writing(self):
+        base = dict(lf.LEGACY_OVERRIDE) if lf.selected_layout() == 'legacy' else {}
+        for kind in self.KINDS:
+            with self.subTest(kind=kind):
+                rel = self.layout.output_rel(kind)
+                target = self.root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(COMMENTED, encoding='utf-8')
+                # Only a layout that skipped validation can name it; add-unit still refuses on its own.
+                with patch.object(harness_layout, '_validate', lambda *args: None):
+                    lf.write_override(self.root, dict(base, registry=rel))
+                    lf.clear_layout_cache()
+                    before = self.snapshot()
+                    for options in ({'dry_run': True}, {}):
+                        with self.assertRaises(PolicyBlocked):
+                            self.add(new_unit(), **options)
+                    self.assert_untouched(before)
+                    target.unlink()
+                lf.clear_layout_cache()
+        if base:
+            lf.write_override(self.root, base)
+        else:
+            (self.root / harness_layout.OVERRIDE_NAME).unlink()
+        lf.clear_layout_cache()
+        self.assertTrue(self.add(new_unit())[0]['written'])
+
+    def test_same_file_by_identity_is_refused_before_writing(self):
+        original = self.registry_path.read_bytes()
+        for kind in self.KINDS:
+            with self.subTest(kind=kind):
+                target = lf.output_path(self.root, kind)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(original)
+                self.registry_path.unlink()
+                os.symlink(target, self.registry_path)
+                before = self.snapshot()
+                with self.assertRaises(PolicyBlocked):
+                    self.add(new_unit())
+                self.assert_untouched(before)
+                self.assertEqual(target.read_bytes(), original)
+                self.registry_path.unlink()
+                target.unlink()
+                self.registry_path.write_bytes(original)
+        self.assertTrue(self.add(new_unit())[0]['written'])
+
+
+class RecoveryTests(AddUnitBase):
+    """C2: failures after the registry was replaced are recovered; the change log keeps whole, true lines."""
+
+    def identity(self, path):
+        info = os.stat(path)
+        return info.st_dev, info.st_ino
+
+    def is_registry_dir(self, info):
+        return stat.S_ISDIR(info.st_mode) and (info.st_dev, info.st_ino) == self.identity(self.registry_path.parent)
+
+    def is_changes(self, info):
+        try:
+            return stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) == self.identity(self.changes_path)
+        except FileNotFoundError:
+            return False
+
+    def fail_fsync(self, *predicates):
+        """os.fsync fails once for each predicate, in order (later predicates wait for earlier ones)."""
+        real = os.fsync
+        pending = list(predicates)
+
+        def fsync(fd):
+            if pending and pending[0](os.fstat(fd)):
+                pending.pop(0)
+                raise OSError(errno.EIO, 'synthetic fsync failure')
+            return real(fd)
+        return patch.object(os, 'fsync', fsync)
+
+    def change_lines(self):
+        raw = self.changes_path.read_bytes() if self.changes_path.exists() else b''
+        self.assertTrue(raw == b'' or raw.endswith(b'\n'), raw)
+        return [json.loads(line) for line in raw.decode('utf-8').splitlines()]
+
+    def assert_restored(self, original, caught):
+        self.assertIn('restored', str(caught.exception))
+        self.assertEqual(self.registry_path.read_bytes(), original)
+        self.assertEqual([u.name for u in load_hub_registry(self.root).units], ['alpha'])
+        self.assertFalse(self.lock_path.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_failure_after_the_replace_restores_previous_registry(self):
+        original = self.registry_path.read_bytes()
+        with self.fail_fsync(self.is_registry_dir):
+            with self.assertRaises(RuntimeFailure) as caught:
+                self.add(new_unit())
+        self.assert_restored(original, caught)
+        self.assertEqual(self.change_lines(), [])
+
+    def test_unrestored_registry_is_named_in_the_error(self):
+        original = self.registry_path.read_bytes()
+        # The replace's directory sync fails, then the restore's temporary file cannot be synced.
+        with self.fail_fsync(self.is_registry_dir, lambda info: stat.S_ISREG(info.st_mode)):
+            with self.assertRaises(RuntimeFailure) as caught:
+                self.add(new_unit())
+        message = str(caught.exception)
+        self.assertIn('registry still holds the new unit', message)
+        self.assertIn(self.layout.output_rel('registry_backup'), message)
+        self.assertEqual([u.name for u in load_hub_registry(self.root).units], ['alpha', 'beta'])
+        self.assertEqual(self.backup_path.read_bytes(), original)
+        self.assertEqual(self.change_lines(), [])
+        self.assertFalse(self.lock_path.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_short_change_log_write_leaves_no_partial_line(self):
+        original = self.registry_path.read_bytes()
+        real = os.write
+
+        def write(fd, payload):
+            if b'"action":"add-unit"' in payload:
+                return real(fd, payload[:20])
+            return real(fd, payload)
+        with patch.object(os, 'write', write):
+            with self.assertRaises(RuntimeFailure) as caught:
+                self.add(new_unit())
+        self.assert_restored(original, caught)
+        self.assertEqual(self.change_lines(), [])
+        # The next run writes one whole line of its own.
+        self.add(new_unit())
+        self.assertEqual([row['action'] for row in self.change_lines()], ['add-unit'])
+
+    def test_unsynced_change_line_is_taken_back(self):
+        original = self.registry_path.read_bytes()
+        with self.fail_fsync(self.is_changes):
+            with self.assertRaises(RuntimeFailure) as caught:
+                self.add(new_unit())
+        self.assert_restored(original, caught)
+        self.assertEqual(self.change_lines(), [])
+
+    def test_change_line_that_stays_is_followed_by_a_revert_line(self):
+        original = self.registry_path.read_bytes()
+        with self.fail_fsync(self.is_changes), patch.object(os, 'ftruncate', side_effect=OSError(errno.EIO, 'synthetic')):
+            with self.assertRaises(RuntimeFailure) as caught:
+                self.add(new_unit(), confirmed='beta 확인')
+        self.assert_restored(original, caught)
+        rows = self.change_lines()
+        self.assertEqual([row['action'] for row in rows], ['add-unit', 'revert-add-unit'])
+        self.assertEqual(set(rows[1]), set(rows[0]))
+        self.assertEqual((rows[1]['name'], rows[1]['confirmed']), ('beta', 'beta 확인'))
+        self.assertEqual((rows[1]['before_sha256'], rows[1]['after_sha256']), (rows[0]['after_sha256'], rows[0]['before_sha256']))
+        self.assertEqual(rows[1]['after_sha256'], hashlib.sha256(original).hexdigest())
+
+    def test_line_never_continues_an_earlier_partial_line(self):
+        self.changes_path.parent.mkdir(parents=True, exist_ok=True)
+        self.changes_path.write_bytes(b'{"ts":"2030-01-01T00')
+        self.add(new_unit())
+        raw = self.changes_path.read_bytes()
+        self.assertTrue(raw.startswith(b'{"ts":"2030-01-01T00\n{'))
+        self.assertTrue(raw.endswith(b'\n'))
+        self.assertEqual(json.loads(raw.splitlines()[-1])['name'], 'beta')
+
+
+class BootstrapRoomTests(AddUnitBase):
+    """C8: a unit that would push bootstrap routing past its cap (less room for the setup signal) is refused."""
+    registry_text = META + 'units: []\n'
+
+    def bootstrap_bytes(self):
+        import ops_runtime_cli
+        registry = load_hub_registry(self.root)
+        value = ops_runtime_cli._success('bootstrap', registry.revision, {'units': RoutingProjection.units(registry)})
+        return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+
+    def projection_bytes(self, unit):
+        keys = ('name', 'purpose', 'kind', 'lifecycle', 'sensitivity')
+        return len(json.dumps({k: unit[k] for k in keys}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+
+    def test_bootstrap_room_is_kept(self):
+        # One large unit (written by hand: stdin is capped) fills most of the bootstrap cap, far under the
+        # registry byte limit.
+        lf.write_registry_text(self.root, META + 'units:\n  - name: "%s"\n    primary_path: alpha\n    purpose: p\n'
+                               '    kind: project\n    lifecycle: active\n    sensitivity: low\n' % ('a' * (MAX_BOOTSTRAP_BYTES - 40 * 1024)))
+        base = self.bootstrap_bytes()
+        room = MAX_BOOTSTRAP_BYTES - registry_add.BOOTSTRAP_HEADROOM - base
+        self.assertEqual(registry_add.BOOTSTRAP_HEADROOM, 1024)
+        filler = new_unit('b', primary_path='beta', handoff_docs=[])
+        fixed = self.projection_bytes(filler) - 1 + 1  # one name byte replaced; one list comma added
+        largest = new_unit('b' * (room - fixed), primary_path='beta', handoff_docs=[])
+        too_large = new_unit('b' * (room - fixed + 1), primary_path='beta', handoff_docs=[])
+        self.assertLess(len(as_stdin(too_large)), registry_add.MAX_INPUT_BYTES)
+        before = self.snapshot()
+        for options in ({'dry_run': True}, {}):
+            with self.subTest(**options):
+                with self.assertRaises(BoundsExceeded):
+                    self.add(too_large, **options)
+                self.assert_untouched(before)
+        self.assertTrue(self.add(largest)[0]['written'])
+        self.assertEqual(self.bootstrap_bytes(), MAX_BOOTSTRAP_BYTES - registry_add.BOOTSTRAP_HEADROOM)
+        # The kept room carries a pending setup signal through the real bootstrap.
+        state = lf.output_path(self.root, 'setup_state')
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text('{"version":1,"state":"pending","updated":"2030-01-01T00:00:00+00:00","note":"합성"}\n', encoding='utf-8')
+        completed = ops(self.root, 'bootstrap', '--json')
+        self.assertEqual(completed.returncode, 0, completed.stdout[-300:])
+        self.assertEqual(json.loads(completed.stdout)['data'].get('setup', {}).get('state'), 'pending')
+
+
+def ops(root, *args, stdin=b''):
+    return subprocess.run(['bash', str(HARNESS / 'bin/ops')] + list(args), input=stdin, env=child_env(root),
+                          capture_output=True, timeout=30, check=False)
+
+
+class DispatchTests(AddUnitBase):
+    def result(self, completed, code):
+        self.assertEqual(completed.returncode, code, completed.stdout + completed.stderr)
+        self.assertEqual(completed.stderr, b'')
+        return json.loads(completed.stdout)
+
+    def test_end_to_end_add_then_bootstrap_and_context(self):
+        value = new_unit()
+        dry = self.result(ops(self.root, 'add-unit', '--json', '--dry-run', stdin=as_stdin(value)), 0)
+        self.assertFalse(dry['data']['written'])
+        self.assertEqual([w['code'] for w in dry['warnings']], ['W_MISSING_ROOT'])
+        added = self.result(ops(self.root, 'add-unit', '--json', '--scaffold', '--confirmed', 'beta 등록', stdin=as_stdin(value)), 0)
+        self.assertTrue(added['data']['written'])
+        self.assertEqual(added['warnings'], [])
+        self.assertEqual(added['data']['scaffold']['created'], ['beta', 'beta/CONTEXT.md', 'beta/SESSION_LOG.md'])
+        boot = self.result(ops(self.root, 'bootstrap', '--json'), 0)
+        self.assertEqual(boot['registry_revision'], added['data']['registry_revision_after'])
+        self.assertIn('beta', [u['name'] for u in boot['data']['units']])
+        context = self.result(ops(self.root, 'context', 'beta', '--json'), 0)
+        self.assertEqual(context['data']['context_status'], 'available')
+        self.assertEqual([m['relative_path'] for m in context['data']['handoff_manifest'] if m['exists']], ['CONTEXT.md', 'SESSION_LOG.md'])
+
+    def test_dispatch_errors(self):
+        before = self.snapshot()
+        cases = (
+            (('add-unit', '--json'), as_stdin(new_unit()), 'E_USAGE', 2),
+            (('add-unit', '--json', '--confirmed', 'x'), b'', 'E_USAGE', 2),
+            (('add-unit', '--json', '--confirmed', 'x'), b'{broken', 'E_USAGE', 2),
+            (('add-unit', '--json', '--confirmed', 'x'), as_stdin(new_unit('alpha')), 'E_REGISTRY_INVALID', 4),
+            (('add-unit', '--json', '--confirmed', 'x'), b' ' * (registry_add.MAX_INPUT_BYTES + 1), 'E_BOUNDS_EXCEEDED', 5),
+        )
+        for args, stdin, code, exit_code in cases:
+            with self.subTest(args=args, code=code):
+                value = self.result(ops(self.root, *args, stdin=stdin), exit_code)
+                self.assertEqual(value['error']['code'], code)
+        self.assert_untouched(before)
+        # The runtime parser alone (no dispatcher) gives the same usage error.
+        self.assertEqual(run_ops(self.root, 'add-unit', '--json', dispatcher=False).returncode, 2)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

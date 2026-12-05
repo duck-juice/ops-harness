@@ -1,17 +1,18 @@
 # ops-harness
 
-여러 프로젝트(unit)를 한 허브에 등록해 두고, AI 에이전트가 그 프로젝트들을 안전하게 읽고 이어서 작업하게 하는 코어입니다. 구성은 세 가지입니다.
+여러 프로젝트(unit)를 한 허브에 등록해 두고, AI 에이전트가 그 프로젝트들을 안전하게 읽고 이어서 작업하게 하는 코어입니다. 구성은 네 가지입니다.
 
-- `ops` 명령 8개: 등록부(registry)를 읽어 unit 목록, 인계 문서, 상태를 JSON으로 돌려주고, 읽기 경계(거부 영역, 민감도 확인)를 코드로 강제합니다.
-- `sm-*` 세션 인계 도구와 스킬(`session-manager-opener`, `session-manager-closer`): 세션을 열 때 현재 상태를 브리핑하고, 닫을 때 CONTEXT·DECISIONS·SESSION_LOG를 잠금과 원자 교체로 갱신합니다.
+- 설치 명령(`bin/init`): 빈 허브를 한 번에 만듭니다. 폴더, Python 환경, 정책, 포인터, 스킬 링크를 만들고 "세팅 필요" 표시를 남깁니다.
+- `ops` 명령 10개: 등록부(registry)를 읽어 unit 목록, 인계 문서, 상태를 JSON으로 돌려주고, 읽기 경계(거부 영역, 민감도 확인)를 코드로 강제합니다. 등록부에 unit을 더하는 명령은 `add-unit` 하나이고, 세팅 진행 상태는 `setup`이 기록합니다.
+- `sm-*` 세션 인계 도구와 스킬(`session-manager-opener`, `session-manager-closer`, `session-manager-setup`): 세션을 열 때 현재 상태를 브리핑하고, 닫을 때 CONTEXT·DECISIONS·SESSION_LOG를 잠금과 원자 교체로 갱신합니다. 세팅 스킬은 허브를 처음 만든 뒤 한 번 열려 환경 점검, 프로젝트 모으기와 등록, 첫 기록을 에이전트와의 대화로 진행합니다.
 - 스킬 링크 생성기(`bin/gen-skill-links`): 허브의 스킬을 에이전트가 찾는 폴더에 상대 심링크로 노출합니다.
 
-이 저장소는 코어만 담습니다. 등록부, 프로젝트, 실행 상태는 받는 사람의 허브 폴더에 둡니다. 아직 `init` 명령이 없어서 설치는 아래 절차대로 손으로 합니다(다음 단계는 `docs/next-steps.md`).
+이 저장소는 코어만 담습니다. 등록부, 프로젝트, 실행 상태는 받는 사람의 허브 폴더에 둡니다. 설치는 아래 "설치"의 한 줄이고, 같은 결과를 손으로 만드는 절차는 "설치(수동)"에 있습니다(남은 일은 `docs/next-steps.md`).
 
 ## 요구사항
 
 - Python 3.9 이상. 실행 중 `fcntl`을 쓰므로 Windows에서는 쓸 수 없습니다. macOS와 Linux를 대상으로 합니다.
-- PyYAML 6.0 이상. 저장소에 묶어 넣지 않았으므로 실행기용 Python 환경에 직접 설치합니다(`requirements.txt`). 묶을지는 아직 정하지 않았습니다.
+- PyYAML 6.0 이상. 저장소에 묶어 넣지 않았습니다. `init`이 허브의 상태 폴더 아래 Python 환경에 설치하므로 처음 설치할 때 네트워크가 필요합니다. 수동 설치나 `init --executor`를 쓸 때는 직접 설치합니다(`requirements.txt`). 묶을지는 아직 정하지 않았습니다.
 - git, bash 3.2 이상.
 
 ## 허브 배치
@@ -21,16 +22,16 @@
 ```
 <허브>/
 ├── ops                          core/bin/ops 로 가는 상대 심링크(허브 루트의 진입점)
-├── AGENTS.md                    허브 정책(templates/hub/AGENTS.md 에서 복사)
+├── AGENTS.md                    허브 정책(init 이 templates/hub/AGENTS.md 에서 복사)
 ├── CLAUDE.md                    AGENTS.md 로 가는 상대 심링크(Claude Code용 포인터)
 ├── core/                        이 저장소를 clone 한 폴더(이름은 정해져 있지 않음)
 ├── workspace/                   사람이 관리하는 것
-│   ├── registry.yaml            등록부(templates/registry.example.yaml 에서 복사)
+│   ├── registry.yaml            등록부(init 이 unit 없는 등록부로 만들고, add-unit 으로 더함)
 │   ├── config.yaml              설정(선택)
 │   ├── hub/                     허브 단위 인계 문서(CONTEXT.md, DECISIONS.md, SESSION_LOG.md)
 │   ├── project/                 프로젝트(unit) 폴더
 │   ├── skills/  mcp/  vault/    스킬, MCP, 자료(선택)
-├── state/                       실행 상태. 코어는 여기에만 씁니다
+├── state/                       실행 상태(원장, 로그, 백업, 세팅 상태)
 │   ├── executor                 실행기 파일(Python 경로 한 줄)
 │   ├── ledger/  logs/  backups/  policy-snapshot/
 │   ├── REGISTRY.md              ops scan 이 만드는 등록부 보고서
@@ -40,7 +41,37 @@
 └── .agents/skills/              스킬 링크 대상(Codex)
 ```
 
-코어 폴더는 허브 루트 아래 어느 깊이에 있어도 됩니다. 허브 루트는 `OPS_HUB_ROOT`(절대 경로)이거나, 없으면 코어 폴더의 실제 부모입니다. 위로 올라가며 찾지 않습니다.
+코어 폴더는 허브 루트 아래 어느 깊이에 있어도 됩니다(`init`은 예외, 아래 "설치"). 허브 루트는 `OPS_HUB_ROOT`(절대 경로)이거나, 없으면 코어 폴더의 실제 부모입니다. 위로 올라가며 찾지 않습니다.
+
+## 설치
+
+허브로 쓸 빈 폴더 안에 이 저장소를 `core/`로 받고 `init`을 실행합니다. `<owner>`는 이 저장소의 소유자 이름으로 바꾸십시오.
+
+```bash
+mkdir -p "$HOME/ops-harness" && cd "$HOME/ops-harness"
+git clone https://github.com/<owner>/ops-harness.git core && core/bin/init
+```
+
+`init`이 하는 일입니다. 이미 있는 것은 건너뛰고 덮어쓰지 않으므로 다시 실행해도 결과가 같습니다. 빠진 것이 생겼을 때 다시 실행하면 빠진 것만 만듭니다.
+
+1. 상태 폴더(`state/`와 그 아래 `ledger`, `logs`, `backups`, `policy-snapshot`), 허브 인계 폴더(`workspace/hub/`), 프로젝트 폴더(`workspace/project/`).
+2. 허브 루트의 진입 링크 `ops`(코어의 `bin/ops`로 가는 상대 심링크).
+3. 실행기: `state/` 아래에 venv를 만들고 `requirements.txt`(PyYAML)를 설치한 뒤 실행기 파일(`state/executor`)에 그 Python의 허브 상대 경로를 씁니다. `--executor <python 경로>`를 주면 그 Python이 `import yaml, hashlib, json, fcntl`을 하는지 확인만 하고 venv 생성과 설치를 건너뜁니다.
+4. unit 없는 등록부(`workspace/registry.yaml`, 등록 후보 범위 `meta.scan_boundary`는 프로젝트 폴더 바로 아래), 허브 정책(`AGENTS.md`), `CLAUDE.md`(정책으로 가는 상대 심링크), 허브 인계 문서 3종(`workspace/hub/` 아래 CONTEXT·DECISIONS·SESSION_LOG).
+5. 스킬 링크(`gen-skill-links`).
+6. 세팅 상태 `pending`. 등록부를 이번에 새로 만든 경우에만 씁니다.
+7. 확인: `ops bootstrap --json`, `ops self-check`, `ops verify --env-contract`가 모두 통과하는지.
+
+`init`은 코어가 허브 바로 아래에 있는 배치만 지원합니다. `OPS_HUB_ROOT`로 정한 허브 루트가 코어 폴더의 부모와 다르면 아무것도 만들지 않고 사용법 오류(종료 코드 2)로 끝납니다. `init`은 표준 라이브러리만으로 시작하고 바이트코드를 쓰지 않습니다. `.ops-layout`이 있으면 그 배치의 경로를 씁니다. `--dry-run`은 무엇을 만들지 보여 주기만 하고, `--json`은 결과를 JSON 한 줄(`created`, `skipped`, `warnings`, `checks`, `next`, 실패하면 `error`, `--dry-run`이면 `would_create`와 `dry_run`)로 냅니다. 허브 배치를 정하지 못해 실패해도 JSON 한 줄을 냅니다. 종료 코드는 0 성공, 1 실패, 2 사용법 오류입니다.
+
+`init`이 끝나면 **이 허브 폴더에서 에이전트를 여십시오.** 에이전트는 정책(`AGENTS.md`)에 따라 허브 루트의 `./ops bootstrap --json`을 부르고, 응답의 세팅 신호 `data.setup.state`가 `pending`이면 요청을 처리하기 전에 세팅 세션(스킬 링크 이름 `session-manager-setup`, 에이전트에 따라 머리말 이름 `setup`으로 보입니다)을 엽니다. `deferred`이면 신호가 남아 있어도 먼저 권하지 않습니다. 세팅 세션은 명령줄 마법사가 아니라 대화입니다. 스킬 링크가 제대로 걸리지 않았으면 `init`은 경고를 내고 세팅 세션이 시작된다고 안내하지 않습니다. 그때는 경고를 보고 `core/bin/gen-skill-links`를 다시 확인하십시오(아래 "세션 인계 도구와 스킬").
+
+- 환경 점검(`ops self-check`, `ops verify --env-contract`)과 쓰는 에이전트 확인. 실패하면 뜻과 고치는 법을 설명합니다.
+- 프로젝트 모으기. 허브 밖에 있는 프로젝트 폴더는 프로젝트 폴더로 옮기는 명령을 보여 주고, 폴더마다 확인을 받은 뒤에만 옮깁니다. 지우거나 덮어쓰지 않고, 같은 이름이 있으면 멈춥니다.
+- 등록. 프로젝트마다 이름, 용도 한 줄, 종류, 수명 단계, 민감도, 읽으면 안 되는 경로를 묻고, 요약을 확인받아 `ops add-unit`으로 등록합니다.
+- 허브 인계 문서에 첫 기록을 남기고 완료를 표시한 뒤, 매일 쓰는 법을 안내합니다. 첫 기록은 쓰는 에이전트의 이름이 기록 도구에 받아들여질 때만 남기고, 아니면 알리고 건너뜁니다(아래 "세션 인계 도구와 스킬"의 세션 라벨 규칙).
+
+지금 하지 않겠다고 하면 "나중에"로 기록되고(`./ops setup --later --confirmed "<사유>"`), 그 뒤로 에이전트는 세팅을 먼저 권하지 않습니다. 언제든 에이전트에게 세팅을 요청하면 다시 열립니다. 세팅 세션은 프로젝트 파일 내용을 읽지 않고 폴더 이름과 사용자의 답만 씁니다.
 
 ## 설치(수동)
 
@@ -81,14 +112,14 @@ done
 ./ops verify --env-contract
 ```
 
-네 명령이 모두 종료 코드 0이면 설치가 끝난 것입니다. 이후에는 `workspace/registry.yaml`의 `alpha`를 실제 프로젝트로 바꾸거나 지우고, 프로젝트 폴더를 `workspace/project/` 아래에 만들어 등록합니다.
+네 명령이 모두 종료 코드 0이면 설치가 끝난 것입니다. 이후에는 예시 unit `alpha`를 지우거나 실제 프로젝트로 바꾸고, 새 프로젝트는 폴더를 `workspace/project/` 아래에 두고 `ops add-unit`으로 등록합니다(아래 "프로젝트 등록"). 수동 설치는 세팅 상태 파일을 만들지 않으므로 bootstrap에 세팅 신호가 없습니다. 세팅 세션이 필요하면 허브 루트에서 연 에이전트에게 세팅을 요청하십시오.
 
 설치할 때 알아 둘 점입니다.
 
 - **실행기 파일**은 Python 경로 한 줄이어야 합니다. 일반 파일이고, 심링크가 아니고, 링크 수가 1이고, 실행 가능하고, `import yaml, hashlib, json, fcntl`이 되어야 합니다. 상대 경로는 허브 루트 기준입니다. 어긋나면 `E_INTERNAL`(종료 코드 70)입니다. 시스템 PATH에서 Python을 대신 찾지 않습니다.
 - **`state/`는 심링크로 만들 수 없습니다.** 실행기 부모가 심링크면 거부됩니다. `workspace/`를 다른 곳으로 심링크하면 등록부는 읽혀도 unit 읽기가 "handoff path escapes unit"으로 막히고 일부 명령이 실패합니다. 옮기려면 심링크 대신 허브 전체를 옮기십시오.
 - **`state/`와 `tmp/`는 읽기 거부 영역**으로 등록부의 `default_deny`에 넣습니다(예시 등록부에 들어 있습니다). 코어 폴더는 일부러 넣지 않았습니다. 스킬 링크가 코어 안의 스킬 파일을 가리키는데, 코어 전체를 거부하면 에이전트가 스킬이 참조하는 파일을 읽지 못할 수 있기 때문입니다(실측 전, `docs/next-steps.md`).
-- 코어는 `state/` 밖에는 쓰지 않습니다. `ops`는 인터프리터를 띄우기 전에 `PYTHONDONTWRITEBYTECODE=1`을 설정하므로 코어 폴더에도 인터프리터의 사용자 캐시에도 바이트코드를 쓰지 않습니다(`sm-*`와 `gen-skill-links`를 직접 실행할 때는 아래 "세션 인계 도구와 스킬" 절 끝의 설명을 보십시오). `state/`가 없으면 원장과 로그 쓰기는 `E_INTERNAL`로 막힙니다.
+- 코어의 실행 상태(원장, 로그, 백업, 등록부 보고서, 세팅 상태)는 `state/`에만 씁니다. 그 밖에 쓰는 곳은 정해져 있습니다. `init`은 허브를 만들고(위 "설치"), `ops add-unit`은 등록부와(`--scaffold`일 때) 그 unit 폴더에, `sm-*` 쓰기 도구는 선언된 인계 문서에, `gen-skill-links`는 스킬 링크 폴더에, `ops gen-deny`는 설정에 적힌 에이전트 설정 파일에 씁니다. `ops`는 인터프리터를 띄우기 전에 `PYTHONDONTWRITEBYTECODE=1`을 설정하므로 코어 폴더에도 인터프리터의 사용자 캐시에도 바이트코드를 쓰지 않습니다(`sm-*`와 `gen-skill-links`를 직접 실행할 때는 아래 "세션 인계 도구와 스킬" 절 끝의 설명을 보십시오). `state/`가 없으면 원장과 로그 쓰기는 `E_INTERNAL`로 막힙니다.
 - 허브 폴더를 옮기면 `gen-deny`가 만든 규칙이 낡습니다(아래 참고).
 
 ## 에이전트를 여는 위치
@@ -108,14 +139,16 @@ done
 
 ## 막혔을 때
 
-- `E_INTERNAL executor or dependencies unavailable`(종료 코드 70): 실행기 파일(`state/executor`)이나 PyYAML 문제입니다. 실행기 파일이 없거나, 한 줄이 아니거나, 심링크이거나, 실행할 수 없거나, 그 Python이 `import yaml, hashlib, json, fcntl`을 못 하는 경우입니다. 설치 절차의 4단계(venv와 PyYAML)와 5단계(실행기 파일)를 다시 확인하고, `state/venv/bin/python -c 'import yaml'`이 되는지 보십시오. `sm-*`가 같은 문구를 stderr 한 줄로 내는 것도 같은 원인입니다. 다만 `sm-*`와 `gen-skill-links`는 PyYAML 없는 Python으로 시작했을 때 `.ops-layout` 오류나 허브 루트를 정하지 못한 경우에도 같은 문구와 70을 내므로, 실행기가 멀쩡하면 `ops bootstrap --json`으로 배치 오류인지 확인하십시오.
+- `E_INTERNAL executor or dependencies unavailable`(종료 코드 70): 실행기 파일(`state/executor`)이나 PyYAML 문제입니다. 실행기 파일이 없거나, 한 줄이 아니거나, 심링크이거나, 실행할 수 없거나, 그 Python이 `import yaml, hashlib, json, fcntl`을 못 하는 경우입니다. `init`으로 설치했다면 `core/bin/init`을 다시 실행하면 빠진 것만 만들고, 반쯤 만들어진 기본 venv(pip 없음)는 다시 만듭니다. 실행기 파일이 이미 있는데 가리키는 Python이 없어졌거나 PyYAML을 불러오지 못하면(venv를 지웠거나 Python을 바꾼 경우), `init`은 옵션 없이는 그 파일을 덮어쓰지 않고 멈춥니다. 이때 `core/bin/init --executor <python 경로>`로 PyYAML이 있는 Python을 주면 실행기 파일을 그 경로로 바꿉니다. 손으로 설치했다면 수동 절차의 4단계(venv와 PyYAML)와 5단계(실행기 파일)를 다시 확인하고, `state/venv/bin/python -c 'import yaml'`이 되는지 보십시오. `sm-*`가 같은 문구를 stderr 한 줄로 내는 것도 같은 원인입니다. 다만 `sm-*`와 `gen-skill-links`는 PyYAML 없는 Python으로 시작했을 때 `.ops-layout` 오류나 허브 루트를 정하지 못한 경우에도 같은 문구와 70을 내므로, 실행기가 멀쩡하면 `ops bootstrap --json`으로 배치 오류인지 확인하십시오.
 - `hub root cannot be determined` 또는 `OPS_HUB_ROOT has no registry`(`E_REGISTRY_INVALID`, 종료 코드 4): 허브 루트를 정하지 못했거나 그 루트에 등록부(`workspace/registry.yaml`)가 없습니다. 허브 루트는 `OPS_HUB_ROOT`(절대 경로)이거나 코어 폴더의 부모이므로, 코어를 허브 폴더 안에 clone 했는지, 등록부를 복사했는지 확인하십시오.
 - `registry YAML or schema is invalid`(`E_REGISTRY_INVALID`, 종료 코드 4): 등록부가 닫힌 스키마를 통과하지 못했습니다. 모르는 키, YAML 앵커·별칭·태그, 따옴표 없는 날짜, 예약 경로와 겹치는 `primary_path`가 흔한 원인입니다. `workspace/registry.yaml`을 `templates/registry.example.yaml`과 견주어 고치십시오.
 - `hub layout is invalid`(`E_REGISTRY_INVALID`, 종료 코드 4): 허브 루트의 `.ops-layout` 파일(배치 덮어쓰기)이 올바르지 않습니다. 모르는 키, 형식 오류, 예약 경로끼리 겹치는 값이 원인입니다. 파일을 지우면 기본 배치로 돌아가고, 쓰려면 `docs/layout.md`의 키와 규칙을 따르십시오.
 
 ## 명령
 
-`ops <명령>`은 모두 JSON 한 줄을 stdout에 냅니다. 등록부를 읽는 명령은 모두 닫힌 스키마(모르는 키, YAML 앵커·별칭·태그 거부)로 검증합니다.
+아래 `ops`는 허브 루트의 진입 링크 `./ops`입니다. 허브 루트에서 `./ops <명령>`으로 부르십시오. PATH에 다른 `ops`가 있으면 그것은 다른 허브를 읽을 수 있습니다. `ops <명령>`은 모두 JSON 한 줄을 stdout에 냅니다. 등록부를 읽는 명령은 모두 닫힌 스키마(모르는 키, YAML 앵커·별칭·태그 거부)로 검증합니다.
+
+`--json`은 명령 이름(`context`·`read`·`status show`는 그 위치 인자) 바로 뒤, 다른 옵션보다 앞에 둡니다. `./ops setup --json --later …`는 되고 `./ops setup --later --json …`은 `E_USAGE`(`unknown or misplaced option`)입니다.
 
 | 명령 | 하는 일 |
 |---|---|
@@ -127,6 +160,8 @@ done
 | `ops gen-deny` | 등록부의 거부 규칙을 에이전트 설정 파일에 생성(소유 원장과 복구 저널 포함) |
 | `ops self-check [--record-policy-snapshot HUB-D-NNNN]` | 점검 목록과 정책 스냅샷 대조 |
 | `ops verify <모드>` | `--core`, `--all`(시험 묶음), `--env-contract [--policy-file <파일>]`(실행기·정책 문구), `--project <unit> --confirmed "<대상·목적>"`(등록된 검증 명령 실행), `--scan --confirmed "<대상·목적>"`(`scan` 두 번 실행 비교) |
+| `ops setup [--json]` | 세팅 상태 조회. `--complete --confirmed "<요약>"`은 완료, `--later --confirmed "<사유>"`는 보류로 기록(아래 "세팅 상태") |
+| `ops add-unit [--json] [--dry-run] [--scaffold] --confirmed "<대상·목적>"` | stdin의 JSON 객체 하나로 unit 하나를 등록부에 더함. 등록부에 쓰는 유일한 명령(아래 "프로젝트 등록") |
 
 응답 봉투입니다.
 
@@ -144,6 +179,48 @@ done
 | `E_INTERNAL` | 70 | 실행기·의존성 없음, 예상 밖 실패 |
 
 `verify`의 모드는 하나만 고를 수 있고, `--project`는 unit 이름을, `--policy-file`은 파일 경로를, `--confirmed`는 비어 있지 않은 문자열을 값으로 받습니다. `--confirmed`는 `--project`와 `--scan`에서만 쓰며, 그 두 모드는 `--confirmed` 없이 실행하면 사용법 오류(2)입니다. 오류 우선순위는 사용법(2), 배치·등록부(4), 실행기·의존성(70) 순입니다. 민감도가 high인 unit은 `--confirm-high "<대상·목적·범위>"` 없이는 `confirmation_required`로 돌아오고, 확인 내용은 원장(`state/ledger/high-confirm.log`)에 남습니다.
+
+## 프로젝트 등록(add-unit)
+
+`ops add-unit`은 unit 하나를 등록부에 더합니다. 등록 내용은 stdin의 JSON 객체 하나(64 KiB 이하)입니다. 필수 키는 `name`, `primary_path`, `purpose`, `kind`, `lifecycle`, `sensitivity`이고, 그 밖에는 등록부 스키마의 unit 키(`handoff_docs`, `do_not_read`, `keywords` 등)만 받습니다. 모르는 키, JSON이 아닌 입력, 빈 입력은 `E_USAGE`(2)입니다. 먼저 `--dry-run`으로 검사하고, 사람이 확인한 뒤 `--confirmed`를 붙여 씁니다.
+
+```bash
+unit='{"name":"alpha","primary_path":"workspace/project/alpha","purpose":"합성 예시 프로젝트","kind":"project","lifecycle":"active","sensitivity":"low","handoff_docs":["CONTEXT.md","DECISIONS.md","SESSION_LOG.md"]}'
+printf '%s\n' "$unit" | ./ops add-unit --json --dry-run --scaffold
+printf '%s\n' "$unit" | ./ops add-unit --json --scaffold --confirmed "alpha 등록: 요약 확인함"
+```
+
+응답 `data`입니다.
+
+```json
+{"unit":{"name":"alpha","primary_path":"workspace/project/alpha",…},"written":true,"entry":"<등록부에 끼운 YAML 텍스트>","registry_revision_after":"sha256:…","backup":"state/backups/registry.prev.yaml","scaffold":{"created":[…],"skipped":[…]}}
+```
+
+`--dry-run --scaffold`이면 `scaffold`에 `would_create`(만들게 될 폴더와 문서)가 더해집니다.
+
+- **검사.** 지금 등록부에 새 항목을 끼운 등록부를, 등록부를 읽을 때와 같은 닫힌 스키마와 예약 경로로 검사합니다. 같은 이름, 같은 정규화 경로, 예약 경로(코어, 상태 폴더, 등록부, 허브 인계 폴더 등)와의 겹침, 거부 영역 안의 경로, 등록부 `meta`의 목록에 없는 종류·수명 단계·민감도는 `E_REGISTRY_INVALID`(4)입니다.
+- **경로 보호 판정.** `--scaffold`가 없어도 `primary_path`와 선언한 인계 문서를 읽기·쓰기와 같은 보호 판정에 통과시킵니다. 경로가 심링크로 허브 밖이나 예약 경로, 다른 unit 안을 가리키거나, 경로가 폴더가 아닌 파일이거나, 선언한 인계 문서가 그 unit의 `do_not_read`(읽으면 안 되는 경로)에 덮이면 쓰지 않고 `E_POLICY_BLOCKED`(3)입니다. 앞의 둘은 다른 경로를 쓰고, 마지막은 글롭을 하위 폴더(예: `workspace/project/alpha/secrets/**`)로 좁히거나 그 문서를 선언하지 않습니다.
+- **`--dry-run`.** 검사까지만 하고 쓰지 않습니다(`written`은 `false`, `registry_revision_after`와 `backup`은 `null`). `--confirmed` 없이도 됩니다. `--scaffold`와 함께 쓰면 `data.scaffold.would_create`에 만들게 될 폴더와 문서가 실립니다.
+- **`--confirmed`.** `--dry-run`이 아니면 필요하고, 1~200자 한 줄이어야 합니다(줄바꿈·제어 문자 없음). 어기면 쓰기 전에 `E_USAGE`(2)입니다. `ops setup`의 `--confirmed`도 같은 규칙입니다.
+- **쓰기.** 등록부 잠금(`state/ledger/registry.lock`)을 잡고, 등록부가 그사이 바뀌지 않았는지 확인하고, `--scaffold`이면 폴더와 문서를 만든 뒤, 이전 등록부를 `state/backups/registry.prev.yaml`에 남기고, 같은 폴더의 임시 파일에 써서 원자 교체합니다(권한 유지). 교체한 등록부를 다시 읽어 확인하고 변경 원장(`state/ledger/registry-changes.log`)에 한 줄(`ts`, `action`, `name`, `primary_path`, `confirmed`, 앞뒤 sha256)을 더합니다.
+- **실패했을 때.** 교체 전에 실패하면 등록부는 바뀌지 않습니다. 교체 뒤에 실패하면(다시 읽기, 원장 쓰기 등) 이전 등록부로 되돌립니다. 되돌리지 못하면 오류 메시지가 그 사실을 알립니다. 이때 이전 등록부는 백업 파일에 있으니 등록부를 손으로 고치기 전에 사람이 확인하십시오. 어느 경우든 `--scaffold`로 만든 폴더와 문서는 남습니다(등록 전에 만들기 때문입니다). 새 unit 때문에 bootstrap 응답이 크기 상한을 넘게 되면 쓰지 않고 `E_BOUNDS_EXCEEDED`(5)입니다.
+- **등록부 텍스트.** 다시 직렬화하지 않고 텍스트로 끼우므로 주석과 기존 줄이 남습니다. 문자열 값은 항상 따옴표로 감쌉니다. `meta.updated`가 있으면 오늘 날짜로 바꿉니다. 텍스트로 끼울 수 있는 등록부 모양은 LF 줄 끝, 최상위 블록 매핑(최상위 키가 0열에서 시작), `units`는 블록 목록이거나 빈 `[]`입니다. 읽기는 되지만 이 모양이 아닌 등록부(CRLF 줄 끝, 항목이 있는 흐름 목록 `units: [...]` 등)는 쓰기 전에 `E_REGISTRY_INVALID`로 거절되고 메시지가 `registry text shape is not editable`로 시작합니다. 이 오류는 unit 값과 무관하므로 값을 바꿔 다시 시도하지 말고 사용자에게 알리십시오. 등록부 모양을 위와 같이 바꾸는 것은 사람이 합니다.
+- **`--scaffold`.** `primary_path` 폴더가 없으면 만들고, 선언한 `handoff_docs` 가운데 `templates/project-handoff/`에 같은 이름의 템플릿이 있는 것만 없을 때 복사합니다. 있는 파일은 덮어쓰지 않고, 심링크를 따라 허브 밖이나 예약 경로에 쓰지 않습니다. 민감도 high인 unit은 폴더만 만듭니다(이 코어는 high 인계 문서 쓰기를 막습니다).
+- 경고 `W_MISSING_ROOT`는 폴더가 없고 `--scaffold`도 없을 때만 냅니다. 이때 등록은 합니다.
+
+## 세팅 상태
+
+세팅 진행 상태는 `state/ledger/setup.json`(JSON 객체 하나: `version`, `state`, `updated`, `note`)에 있고, `ops setup`으로 보고 바꿉니다. 응답 `data`에는 `state`, 있으면 `updated`와 `note`, 그리고 `hub_root`(허브 루트 절대 경로)와 `projects_dir`(프로젝트 폴더의 허브 상대 경로)가 들어갑니다.
+
+| 상태 | 언제 | bootstrap과 에이전트 |
+|---|---|---|
+| `pending` | `init`이 등록부를 새로 만들 때 씀 | `data.setup`이 `{"state":"pending","skill":"session-manager-setup"}`. 에이전트는 요청을 처리하기 전에 세팅 세션을 제안 |
+| `deferred` | `ops setup --later --confirmed "<사유>"` | `data.setup.state`가 `deferred`. 에이전트는 먼저 권하지 않고 사용자가 요청할 때만 엶 |
+| `done` | `ops setup --complete --confirmed "<요약>"` | 신호 없음 |
+
+- 파일이 없으면 상태는 `absent`이고 신호도 없습니다. 손으로 설치한 허브와 이전 허브가 여기에 해당합니다.
+- `--complete`는 어느 상태에서나 됩니다. `--later`는 `done`이면 `E_USAGE`입니다. `--complete`와 `--later`는 함께 쓸 수 없고, 조회에는 `--confirmed`를 쓰지 않습니다.
+- 파일을 읽을 수 없으면 bootstrap은 실패하지 않고 경고 `W_SETUP_STATE_INVALID`만 냅니다. 이때 `ops setup` 조회의 `data.state`는 `invalid`입니다. `--complete`와 `--later`는 내용이 깨진 일반 파일을 새 내용으로 바꿉니다. 심링크나 특수 파일이면 아무것도 쓰지 않고 `E_INTERNAL`입니다.
 
 ## 정책 문구는 한국어 고정
 
@@ -199,9 +276,9 @@ deny_targets:
 - `sm-registry-sync`의 git 관측은 `/usr/bin/git`을 씁니다. 그 경로에 git이 없는 시스템에서는 관측 결과가 `unknown`(종료 코드 2)입니다.
 - 쓰기 도구는 인계 문서마다 잠금 파일을 씁니다. 비정상 종료로 잠금이 남으면 잠금 파일에 적힌 pid와 호스트가 더는 살아 있지 않은지 확인한 뒤 손으로 지웁니다.
 
-**세션 라벨 규칙.** `sm-logblock`이 SESSION_LOG 블록 헤더(`### 날짜 | 라벨`)에 쓰는 에이전트 라벨은 `lib/agent_label.py`가 `--agent`로 받은 자유 텍스트를 `계열` 또는 `계열/모델`(소문자, 슬래시 최대 1개)로 줄인 것입니다. 인식하는 계열은 `claude`, `codex`, `hermes`, `antigravity`, `grok`, `openai`뿐이고, 모르는 표기는 `unknown`이 되어 기록이 거부됩니다(새 에이전트면 `--force-unknown`으로 허용하거나 `lib/agent_label.py`의 별칭 목록에 계열을 더합니다). `antigravity`는 허용 모델 하나만 새로 기록하고 다른 모델 표기는 거부합니다. 이 계열 목록과 거부 규칙은 현재 저자의 운영 규칙에서 온 기본값이므로, 다른 에이전트 구성을 쓰는 허브는 `lib/agent_label.py`와 `bin/sm-logblock`의 상수를 자기 규칙에 맞게 고쳐 쓰십시오. 검사(`sm-logblock --check`)는 새로 기록하는 블록과 같은 규칙으로 헤더를 봅니다.
+**세션 라벨 규칙.** `sm-logblock`이 SESSION_LOG 블록 헤더(`### 날짜 | 라벨`)에 쓰는 에이전트 라벨은 `lib/agent_label.py`가 `--agent`로 받은 자유 텍스트를 `계열` 또는 `계열/모델`(소문자, 슬래시 최대 1개)로 줄인 것입니다. 인식하는 계열은 `claude`, `codex`, `hermes`, `antigravity`, `grok`, `openai`뿐이고, 모르는 표기는 `unknown`이 되어 기록이 거부됩니다. 곧 인계 기록 도구(`sm-context-write`, `sm-logblock`)는 지금 정해진 에이전트 계열만 받으며, 다른 에이전트는 세팅 세션의 첫 기록과 closer 기록을 쓰지 못합니다. 계열을 더하면 됩니다(`lib/agent_label.py`의 별칭 목록). 자기 이름이 받아들여지는지는 `sm-label --strict '<AI명>'`의 종료 코드(0 받음, 3 모르는 계열)로 미리 볼 수 있습니다. `sm-logblock`의 `--force-unknown`은 기록만 허용하고 그 블록은 이후 검사(`--check`)에서 실패하므로 계열을 더하는 대신 쓰는 방법이 아닙니다. `antigravity`는 허용 모델 하나만 새로 기록하고 다른 모델 표기는 거부합니다. 이 계열 목록과 거부 규칙은 현재 저자의 운영 규칙에서 온 기본값이므로, 다른 에이전트 구성을 쓰는 허브는 `lib/agent_label.py`와 `bin/sm-logblock`의 상수를 자기 규칙에 맞게 고쳐 쓰십시오. 검사(`sm-logblock --check`)는 새로 기록하는 블록과 같은 규칙으로 헤더를 봅니다.
 
-스킬은 `skills/opener/SKILL.md`, `skills/closer/SKILL.md`입니다. 스킬 안의 명령은 `ops`와 `sm-*`를 스킬 디렉터리의 실제 경로 기준 `../../bin/`으로 부릅니다. 그래서 스킬은 링크로만 노출해야 하고, 에이전트의 플러그인 캐시처럼 다른 곳에 복사해 설치하면 코어와의 상대 위치가 끊겨 동작하지 않습니다. 허브 인계 문서의 위치는 `sm-handoff-target <허브 루트> --hub`의 출력을 따릅니다. closer의 커밋은 선택 단계이고 git 저장소 밖이면 하지 않습니다.
+스킬은 `skills/opener/SKILL.md`, `skills/closer/SKILL.md`, `skills/setup/SKILL.md`(세팅 세션)입니다. 스킬 안의 명령은 `ops`와 `sm-*`를 스킬 디렉터리의 실제 경로 기준 `../../bin/`으로 부릅니다. 그래서 스킬은 링크로만 노출해야 하고, 에이전트의 플러그인 캐시처럼 다른 곳에 복사해 설치하면 코어와의 상대 위치가 끊겨 동작하지 않습니다. 허브 인계 문서의 위치는 `sm-handoff-target <허브 루트> --hub`의 출력을 따릅니다. closer의 커밋은 선택 단계이고 git 저장소 밖이면 하지 않습니다.
 
 에이전트가 찾게 하려면 허브 루트에서 `core/bin/gen-skill-links`를 실행합니다(`--dry-run`으로 먼저 확인). 링크는 `.claude/skills/`와 `.agents/skills/`에 상대 심링크로 만들어지고, 소유 원장(`state/ledger/skill-links.json`)에 적힌 링크만 교체·제거합니다. 허브 루트에서 연 Claude Code와 Codex가 이 링크의 스킬을 찾는 것은 확인했습니다(위 "에이전트를 여는 위치"). 그 밖의 조합은 `docs/next-steps.md`에 적었습니다.
 
@@ -234,11 +311,11 @@ python3 -B tools/leak_check.py --git . --blocklist <차단 목록> --require-blo
 
 ## 문서
 
-- `docs/layout.md`: 배치 키와 파일 문법, 예약 경로와 보호 판정, 기존 허브식 배치를 쓰는 덮어쓰기 예시.
-- `docs/next-steps.md`: 아직 없는 명령(`init`, `doctor`, `add-unit`, `index`, `update`, `link`), 스케줄 정의 사양, PyYAML를 묶을 때 바뀌는 곳, 기존 배치에서 옮길 때의 변화.
+- `docs/layout.md`: 배치 키와 파일 문법, 상태 폴더의 파일, 예약 경로와 보호 판정, 기존 허브식 배치를 쓰는 덮어쓰기 예시.
+- `docs/next-steps.md`: 구현된 `init`·`add-unit`의 위치, 아직 없는 명령(`doctor`, `index`, `update`, `link`), 스케줄 정의 사양, PyYAML를 묶을 때 바뀌는 곳, 기존 배치에서 옮길 때의 변화.
 
 ## 라이선스와 미정 사항
 
 - 라이선스: **미정**입니다. 라이선스 파일이 없으므로 정해지기 전에는 재사용 권한이 없습니다.
 - PyYAML 묶음: 미정입니다. 지금은 `requirements.txt`로 직접 설치합니다(시험·개발용 고정 버전은 `requirements-dev.txt`).
-- 범위 밖: 전역 스킬 링크(`--global`), 스케줄 파일 생성, 새 명령(`init` 등).
+- 범위 밖: 전역 스킬 링크(`--global`), 스케줄 파일 생성, 남은 새 명령(`doctor`, `index`, `update`, `link`).

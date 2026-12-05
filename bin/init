@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""한 줄 설치: 허브 폴더, Python 환경(PyYAML), 정책, 포인터, 스킬 링크를 만든다. 로직은 lib/hub_init.py.
+
+사용: init [--executor <python 경로>] [--dry-run] [--json]
+exit: 0 성공 · 1 실패 · 2 사용법 오류
+"""
+import json
+import os
+import sys
+
+sys.dont_write_bytecode = True
+
+# Checked before the import, which an older interpreter may not get through; same floor as hub_init.MIN_PYTHON.
+MIN_PYTHON = (3, 9)
+if sys.version_info < MIN_PYTHON:
+    _message = 'Python %d.%d 이상이 필요합니다.' % MIN_PYTHON
+    sys.stderr.write('오류: %s\n' % _message)
+    if '--json' in sys.argv[1:]:
+        sys.stdout.write(json.dumps({'created': [], 'skipped': [], 'warnings': [], 'checks': [], 'error': _message,
+                                     'next': 'Python %d.%d 이상으로 다시 실행하십시오.' % MIN_PYTHON},
+                                    ensure_ascii=False, separators=(',', ':')) + '\n')
+    sys.exit(1)
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
+
+import hub_init  # noqa: E402
+
+sys.exit(hub_init.main(sys.argv[1:], entrypoint=os.path.abspath(__file__)))

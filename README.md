@@ -22,6 +22,7 @@
 <허브>/
 ├── ops                          core/bin/ops 로 가는 상대 심링크(허브 루트의 진입점)
 ├── AGENTS.md                    허브 정책(templates/hub/AGENTS.md 에서 복사)
+├── CLAUDE.md                    AGENTS.md 로 가는 상대 심링크(Claude Code용 포인터)
 ├── core/                        이 저장소를 clone 한 폴더(이름은 정해져 있지 않음)
 ├── workspace/                   사람이 관리하는 것
 │   ├── registry.yaml            등록부(templates/registry.example.yaml 에서 복사)
@@ -64,9 +65,10 @@ state/venv/bin/python -m pip install -r core/requirements.txt
 # 5. 실행기 파일: 허브 루트 기준 Python 경로 한 줄.
 printf '%s\n' state/venv/bin/python > state/executor
 
-# 6. 예시 등록부, 허브 정책, 인계 문서 템플릿을 복사합니다.
+# 6. 예시 등록부, 허브 정책, 인계 문서 템플릿을 복사합니다. CLAUDE.md 는 정책으로 가는 상대 심링크입니다.
 cp core/templates/registry.example.yaml workspace/registry.yaml
 cp core/templates/hub/AGENTS.md AGENTS.md
+ln -s AGENTS.md CLAUDE.md
 for name in CONTEXT DECISIONS SESSION_LOG; do
   cp "core/templates/project-handoff/$name.md" "workspace/hub/$name.md"
   cp "core/templates/project-handoff/$name.md" "workspace/project/alpha/$name.md"
@@ -88,6 +90,21 @@ done
 - **`state/`와 `tmp/`는 읽기 거부 영역**으로 등록부의 `default_deny`에 넣습니다(예시 등록부에 들어 있습니다). 코어 폴더는 일부러 넣지 않았습니다. 스킬 링크가 코어 안의 스킬 파일을 가리키는데, 코어 전체를 거부하면 에이전트가 스킬이 참조하는 파일을 읽지 못할 수 있기 때문입니다(실측 전, `docs/next-steps.md`).
 - 코어는 `state/` 밖에는 쓰지 않습니다. `ops`는 인터프리터를 띄우기 전에 `PYTHONDONTWRITEBYTECODE=1`을 설정하므로 코어 폴더에도 인터프리터의 사용자 캐시에도 바이트코드를 쓰지 않습니다(`sm-*`와 `gen-skill-links`를 직접 실행할 때는 아래 "세션 인계 도구와 스킬" 절 끝의 설명을 보십시오). `state/`가 없으면 원장과 로그 쓰기는 `E_INTERNAL`로 막힙니다.
 - 허브 폴더를 옮기면 `gen-deny`가 만든 규칙이 낡습니다(아래 참고).
+
+## 에이전트를 여는 위치
+
+에이전트는 **허브 루트에서** 여십시오. 정책(`AGENTS.md`)과 스킬 링크가 허브 루트에 있고, 위쪽 폴더를 얼마나 찾아 올라가는지는 에이전트마다 다릅니다. 아래는 Claude Code 2.1.337과 Codex CLI 0.173.0에서 잰 결과입니다(허브 루트는 git 저장소가 아닌 폴더).
+
+| 여는 위치 | Claude Code 정책 | Claude Code 스킬 | Codex 정책 | Codex 스킬 |
+|---|---|---|---|---|
+| 허브 루트 | 읽음 | 보임 | 읽음 | 보임 |
+| unit 폴더(일반 폴더) | 읽음 | 보임 | 읽지 않음 | 보이지 않음 |
+| unit 폴더(자체 git 저장소) | 읽음 | 보이지 않음 | 읽지 않음 | 보이지 않음 |
+
+- `CLAUDE.md`는 `AGENTS.md`로 가는 상대 심링크로 둡니다(설치 6단계). 잰 버전의 Claude Code는 `CLAUDE.md`가 없어도 `AGENTS.md`를 읽지만, 심링크가 있으면 `CLAUDE.md`만 읽는 버전에도 같은 정책이 들어갑니다.
+- `CLAUDE.md`를 "AGENTS.md를 읽어라" 같은 문장이나 `@AGENTS.md` 불러오기 줄로 쓰지 마십시오. 그런 `CLAUDE.md`가 있으면 Claude Code는 `AGENTS.md`를 자동으로 읽지 않았습니다. 불러오기 줄은 허브 루트에서 열 때만 풀리고 unit 폴더에서 열면 풀리지 않았습니다.
+- unit 폴더에서 연 Codex는 허브 정책과 스킬을 받지 못합니다. 자체 git 저장소인 unit에서 연 Claude Code는 정책은 받지만 스킬을 보지 못합니다.
+- 다른 버전과 다른 에이전트는 재지 않았습니다. 직접 확인하려면 `AGENTS.md`에 임의의 표식 한 줄을 넣고, 에이전트에게 도구를 쓰지 말고 그 값을 답하라고 물어보십시오. 스킬은 목록에 `session-manager-opener`가 있는지 물어보면 됩니다.
 
 ## 막혔을 때
 
@@ -186,7 +203,7 @@ deny_targets:
 
 스킬은 `skills/opener/SKILL.md`, `skills/closer/SKILL.md`입니다. 스킬 안의 명령은 `ops`와 `sm-*`를 스킬 디렉터리의 실제 경로 기준 `../../bin/`으로 부릅니다. 그래서 스킬은 링크로만 노출해야 하고, 에이전트의 플러그인 캐시처럼 다른 곳에 복사해 설치하면 코어와의 상대 위치가 끊겨 동작하지 않습니다. 허브 인계 문서의 위치는 `sm-handoff-target <허브 루트> --hub`의 출력을 따릅니다. closer의 커밋은 선택 단계이고 git 저장소 밖이면 하지 않습니다.
 
-에이전트가 찾게 하려면 허브 루트에서 `core/bin/gen-skill-links`를 실행합니다(`--dry-run`으로 먼저 확인). 링크는 `.claude/skills/`와 `.agents/skills/`에 상대 심링크로 만들어지고, 소유 원장(`state/ledger/skill-links.json`)에 적힌 링크만 교체·제거합니다. 에이전트가 이 위치에서 스킬을 실제로 발견하는지는 실측하지 않았습니다(`docs/next-steps.md`).
+에이전트가 찾게 하려면 허브 루트에서 `core/bin/gen-skill-links`를 실행합니다(`--dry-run`으로 먼저 확인). 링크는 `.claude/skills/`와 `.agents/skills/`에 상대 심링크로 만들어지고, 소유 원장(`state/ledger/skill-links.json`)에 적힌 링크만 교체·제거합니다. 허브 루트에서 연 Claude Code와 Codex가 이 링크의 스킬을 찾는 것은 확인했습니다(위 "에이전트를 여는 위치"). 그 밖의 조합은 `docs/next-steps.md`에 적었습니다.
 
 macOS 기본 Python(`/usr/bin/python3`)으로 `sm-*`나 `gen-skill-links`를 직접 실행하면, 인터프리터가 시작할 때 표준 라이브러리 바이트코드를 사용자 폴더의 `Library/Caches` 아래에 둘 수 있습니다. 이것은 인터프리터 자체의 캐시이고 코어나 허브에 쓰는 파일이 아닙니다. 막으려면 `PYTHONDONTWRITEBYTECODE=1`을 설정합니다.
 

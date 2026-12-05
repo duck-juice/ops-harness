@@ -18,7 +18,7 @@
 
 허브 폴더를 처음 만드는 명령입니다. 지금의 수동 설치 절차(README)를 대신합니다.
 
-- 만드는 것: `state/`와 그 하위(`ledger`, `logs`, `backups`, `policy-snapshot`), `workspace/hub`, `workspace/project`, `executor` 파일 한 줄, 템플릿 복사(`templates/registry.example.yaml` → 등록부, `templates/hub/AGENTS.md` → 허브 정책, 인계 문서 템플릿 → `hub_handoff_dir`).
+- 만드는 것: `state/`와 그 하위(`ledger`, `logs`, `backups`, `policy-snapshot`), `workspace/hub`, `workspace/project`, `executor` 파일 한 줄, 템플릿 복사(`templates/registry.example.yaml` → 등록부, `templates/hub/AGENTS.md` → 허브 정책, 인계 문서 템플릿 → `hub_handoff_dir`), 허브 정책으로 가는 `CLAUDE.md` 상대 심링크.
 - 이미 있는 파일은 덮어쓰지 않고 건너뛴다고 보고합니다. 멱등이어야 합니다.
 - 실행기: `--executor <경로>`로 받아 검사(`find-python.sh`의 `harness_select_executor`와 같은 규칙)한 뒤 씁니다. 패키지 설치는 하지 않습니다. venv 생성은 `--venv` 선택 사항으로 둘 수 있습니다.
 - 허브 루트는 `OPS_HUB_ROOT` 또는 코어의 부모입니다. `.ops-layout`이 있으면 그 배치의 경로를 씁니다. 코어 폴더 안에는 쓰지 않습니다.
@@ -130,7 +130,7 @@
 ## 실측하지 않은 것
 
 - **플랫폼 Read 거부 규칙이 심링크를 거친 스킬 파일 읽기에 미치는 영향.** 예시 등록부는 코어 폴더를 `default_deny`에 넣지 않습니다. 스킬 링크(`.claude/skills/…`, `.agents/skills/…`)가 `core/skills/…`를 가리키므로, `gen-deny`가 `Read(<허브>/core/**)` 규칙을 만들면 에이전트가 스킬이 참조하는 파일을 읽지 못할 수 있습니다. 코어 폴더를 거부 영역에 넣은 허브에서 스킬 파일을 읽을 수 있는지 에이전트별로 확인하지 않았습니다.
-- **에이전트별 스킬 발견.** 허브 루트의 `.agents/skills`를 Codex가 읽는지(허브 루트가 git 저장소가 아닐 때 포함), Claude Code가 하위 폴더에서 일할 때 상위 폴더의 `.claude/skills`를 읽는지는 실측하지 않았습니다. `gen-skill-links`는 두 폴더에 링크를 만들 뿐 발견 여부를 보장하지 않습니다. 실측하려면 각 에이전트를 허브 루트와 unit 폴더에서 띄워 스킬 목록에 `session-manager-opener`와 `session-manager-closer`가 보이는지 확인하십시오.
+- **에이전트별 정책·스킬 발견(일부만 실측).** Claude Code 2.1.337과 Codex CLI 0.173.0에서 잰 결과는 README의 "에이전트를 여는 위치"에 있습니다. 재지 않은 것은 다른 버전, 다른 에이전트(사용자 전역 폴더만 읽는 에이전트 포함), Linux입니다. unit이 자체 git 저장소이면 두 에이전트 모두 허브의 스킬 링크를 보지 못했는데, 이를 푸는 방법(전역 링크 `--global`, unit별 링크)은 정하지 않았습니다. `gen-skill-links`는 두 폴더에 링크를 만들 뿐 발견 여부를 보장하지 않습니다.
 - bash 3.2 외의 bash로 `bin/ops` 패리티를 실측하지 않았습니다.
 - 다른 에이전트·운영체제 조합(Linux 등)에서 전체 시험을 돌려 보지 않았습니다.
 

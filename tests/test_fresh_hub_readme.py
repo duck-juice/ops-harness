@@ -56,7 +56,8 @@ class FreshHubReadmeTests(unittest.TestCase):
         self.assertEqual(sum(bool(CLONE.match(line)) for line in lines), 1)
         self.assertEqual(sum(bool(PIP.match(line)) for line in lines), 1)
         self.assertEqual(lines[-4:], list(FIRST_COMMANDS))
-        for needed in ('python3 -m venv state/venv', 'core/templates/registry.example.yaml', 'core/templates/hub/AGENTS.md'):
+        for needed in ('python3 -m venv state/venv', 'core/templates/registry.example.yaml', 'core/templates/hub/AGENTS.md',
+                       'ln -s AGENTS.md CLAUDE.md'):
             self.assertIn(needed, block)
 
     def test_readme_install_block_on_an_empty_hub(self):
@@ -96,6 +97,12 @@ class FreshHubReadmeTests(unittest.TestCase):
             self.assertEqual([c for c in outputs[2]['data']['checks'] if c['level'] == 'fail'], [])
             self.assertEqual({r['id']: r['status'] for r in outputs[3]['data']['results']}, {'AT-31': 'pass', 'AT-32': 'pass'})
             hub = home / 'ops-harness'
+            # The pointer is a relative symlink to the policy, so both names carry the same bytes.
+            pointer = hub / 'CLAUDE.md'
+            self.assertTrue(pointer.is_symlink())
+            self.assertEqual(os.readlink(pointer), 'AGENTS.md')
+            self.assertEqual(pointer.read_bytes(), (hub / 'AGENTS.md').read_bytes())
+            self.assertEqual(outputs[1]['data']['root_stray'], [])
             # The executor is the venv; its yaml comes only from the replaced PyYAML step.
             python = str(hub / 'state/venv/bin/python')
             probe = 'import yaml, sys; sys.stdout.write(yaml.__file__)'

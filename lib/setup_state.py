@@ -2,7 +2,8 @@
 
 The file lives at the layout's 'setup_state' output (JSON object, UTF-8, LF): version, state
 (pending, deferred, done), updated (ISO time with offset) and note (one line). A missing file is
-'absent'; a file that cannot be trusted is 'invalid'. Reads and writes use the fixed harness tools only.
+'absent'; a file that cannot be trusted is 'invalid'. Reads and writes use the fixed harness tools only;
+writes hold the layout's 'setup_lock' output.
 """
 import sys
 sys.dont_write_bytecode = True
@@ -16,6 +17,7 @@ from setup_format import (MAX_STATE_BYTES, StateUnreadable, one_line as _one_lin
                           payload as _payload)
 
 KIND = 'setup_state'
+LOCK = 'setup_lock'
 SKILL = 'session-manager-setup'
 INVALID_WARNING = {'code': 'W_SETUP_STATE_INVALID', 'message': 'setup state is unreadable'}
 
@@ -62,19 +64,24 @@ def check_confirmed(value, missing='this setup mode requires --confirmed'):
 
 def _write(hub_root, mode, note):
     state = 'done' if mode == 'complete' else 'deferred'
-    # The tool does not create the state or ledger folders: init owns them.
-    # Concurrent runs: there is no lock. FixedHarnessOutput notes the file's identity on entry and atomic()
-    # refuses to replace a file that changed since (twice, the last check just before the rename), so a racing
-    # writer makes this one fail. The gap left is the few system calls between that last check and the rename.
-    with FixedHarnessOutput(hub_root, KIND, create_parents=False) as output:
-        try:
-            current = read_state(hub_root)
-        except StateUnreadable:
-            current = None  # an unreadable file is replaced
-        if mode == 'later' and current is not None and current['state'] == 'done':
-            raise UsageError('setup is already done')
-        updated = _now()
-        output.atomic(_payload(state, updated, note))
+    # Missing parent folders are made like the other ledger outputs, all but the first path segment (the
+    # FixedHarnessOutput rule): a hub installed by hand has no ledger folder yet, and a missing state folder fails.
+    # Read, decision and replace run under the setup lock (a kernel lock the kernel drops when this process ends,
+    # however it ends), so concurrent runs apply one after another and --later never replaces a done it did not
+    # see. A run that finds the lock taken fails and leaves the state file alone. Writers that skip this lock
+    # (init's pending marker, which never replaces an existing file) still make atomic() refuse a file that
+    # changed since it was read.
+    with FixedHarnessOutput(hub_root, LOCK) as lock, \
+            lock.held('setup state is being written by another run'):
+        with FixedHarnessOutput(hub_root, KIND) as output:
+            try:
+                current = read_state(hub_root)
+            except StateUnreadable:
+                current = None  # an unreadable file is replaced
+            if mode == 'later' and current is not None and current['state'] == 'done':
+                raise UsageError('setup is already done')
+            updated = _now()
+            output.atomic(_payload(state, updated, note))
     return {'state': state, 'updated': updated, 'note': note}
 
 

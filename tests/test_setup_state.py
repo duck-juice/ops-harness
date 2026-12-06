@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import layout_fixture as lf  # noqa: E402  (also puts lib/ on sys.path)
+import lock_support  # noqa: E402
 import sm_support  # noqa: E402
 from v2_fixture import HARNESS, child_env, create_hub, run_ops, unit  # noqa: E402
 import setup_state  # noqa: E402
@@ -326,23 +328,36 @@ class WriteTests(SetupBase):
                 self.assertEqual(self.state_file.read_bytes(), before)
 
     def test_write_keeps_the_hub_otherwise_unchanged(self):
+        # The only other file a write leaves is its empty setup lock file, which stays for the next run.
         self.put(record('pending'))
         before = self.tree()
+        lock = lf.output_path(self.root, 'setup_lock')
+        self.assertFalse(os.path.lexists(lock))
         self.ok('setup', '--complete', '--confirmed', NOTE)
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self.tree(), sorted(before + [str(lock.relative_to(self.root))]))
+        self.assertEqual(lock.read_bytes(), b'')
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(lock_support.is_free(lock))
+        self.ok('setup', '--complete', '--confirmed', 'checked again')
+        self.assertEqual(self.tree(), sorted(before + [str(lock.relative_to(self.root))]))
 
 
 class MissingFolderTests(SetupBase):
     def test_missing_ledger_folder(self):
-        shutil.rmtree(self.state_file.parent)
-        value = self.bootstrap()
-        self.assertNotIn('setup', value['data'])
-        self.assertEqual(value['warnings'], [])
-        self.assertEqual(setup_state.bootstrap_signal(self.root), (None, []))
-        self.assertEqual(self.ok('setup')['state'], 'absent')
-        for args in (('setup', '--complete', '--confirmed', NOTE), ('setup', '--later', '--confirmed', 'x')):
-            self.refuse(args, 'E_INTERNAL', 70)
-        self.assertFalse(self.state_file.parent.exists())
+        # A hub installed by hand (README) has the state folder but no ledger folder: reads see 'absent', and
+        # both writes make the ledger folder and record the state (Q7).
+        for mode, state in (('--later', 'deferred'), ('--complete', 'done')):
+            with self.subTest(mode=mode):
+                shutil.rmtree(self.state_file.parent)
+                value = self.bootstrap()
+                self.assertNotIn('setup', value['data'])
+                self.assertEqual(value['warnings'], [])
+                self.assertEqual(setup_state.bootstrap_signal(self.root), (None, []))
+                self.assertEqual(self.ok('setup')['state'], 'absent')
+                self.assertEqual(self.ok('setup', mode, '--confirmed', NOTE)['state'], state)
+                self.assertEqual(self.ok('setup')['state'], state)
+                self.assertTrue(stat.S_ISDIR(os.lstat(self.state_file.parent).st_mode))
+                self.assertTrue(lock_support.is_free(lf.output_path(self.root, 'setup_lock')))
 
     def state_dir_removable(self):
         state = self.layout.rel('state_dir')
@@ -461,15 +476,90 @@ class ConfirmedParityTests(SetupBase):
                         self.assertEqual(self.outcome(full, True, {'LC_ALL': locale}), expected, locale)
 
     def test_same_error_kind_without_a_hub(self):
+        # An ASCII-blank value is a usage error from both entries before the hub is looked for. A value blank
+        # only by Unicode whitespace is judged by the Python parser, before it reads the hub (2); bin/ops cannot
+        # judge it in the shell, so its hub check (4) comes first there.
         missing = Path(self.temp.name) / 'no-hub'
         missing.mkdir()
-        for blank, expected in ((' ', (2, 'E_USAGE')), ('\xa0', (4, 'E_REGISTRY_INVALID'))):
-            for dispatcher in (False, True):
+        for blank, by_python, by_dispatcher in ((' ', (2, 'E_USAGE'), (2, 'E_USAGE')),
+                                                ('\xa0', (2, 'E_USAGE'), (4, 'E_REGISTRY_INVALID'))):
+            for dispatcher, expected in ((False, by_python), (True, by_dispatcher)):
                 with self.subTest(value=blank, dispatcher=dispatcher):
                     r = self.run_entry(missing, ('setup', '--complete', '--confirmed', blank), dispatcher,
                                        {'LC_ALL': 'en_US.UTF-8'})
                     value = json.loads(r.stdout)
                     self.assertEqual((r.returncode, value['error']['code']), expected)
+
+
+class ConfirmedOrderTests(SetupBase):
+    """Q6: a bad --confirmed is a usage error (2) before the hub, registry or executor is read. The Python
+    parser applies the whole rule; bin/ops filters in the shell only what it can judge for certain."""
+
+    # Judged by both entries before anything else.
+    SURE = (b'two\nlines', b'bell\x07', b'tab\tinside', b'del\x7f', b'x' * 801, b'\x01lead', b'a' + b' ' * 900 + b'b')
+    # Empty or ASCII whitespace only: refused by both, with or without --dry-run.
+    BLANK = (b'', b' ', b'\t', b' \t\r\n ')
+    # Judged by the Python parser only (bin/ops cannot be sure in bytes): bin/ops reaches the hub checks first.
+    PYTHON_ONLY = (b'x' * 201, '한'.encode('utf-8') * 201, b'ok\xff', '　'.encode('utf-8'),
+                   '한\n글'.encode('utf-8'), 'a\u2028b'.encode('utf-8'))
+    # Accepted by both: Python strips them first.
+    ACCEPTED = (b'x' * 200, b'trailing newline\n', b'\n\tlead and trail \x1f', ' '.encode('utf-8') * 700 + b'x',
+                '　\n앞뒤 공백　'.encode('utf-8'), b'x' * 200 + b' ' * 700)
+
+    def run_bytes(self, root, args, dispatcher, env=None):
+        argv = ([b'bash', str(HARNESS / 'bin' / 'ops').encode()] if dispatcher
+                else [sys.executable.encode(), b'-B', str(HARNESS / 'lib' / 'ops_runtime_cli.py').encode()])
+        r = subprocess.run(argv + list(args), env=child_env(root, env), stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=60, check=False)
+        value = json.loads(r.stdout)
+        return r.returncode, (value.get('error') or {}).get('code')
+
+    def broken_hubs(self):
+        missing = Path(self.temp.name) / 'no-hub'
+        missing.mkdir(exist_ok=True)
+        broken = create_hub(Path(self.temp.name) / 'broken')
+        lf.registry_path(broken).write_text('meta: [\n', encoding='utf-8')
+        no_executor = create_hub(Path(self.temp.name) / 'no-executor')
+        lf.hub_layout(no_executor).path('executor').write_text('/nonexistent/python\n', encoding='utf-8')
+        # What bin/ops checks in the shell (hub root, registry file present, executor) comes before the parser;
+        # the registry's content is read only after the parser.
+        return {'missing hub': (missing, 4), 'broken registry': (broken, None), 'no executor': (no_executor, 70)}
+
+    def commands(self, value):
+        return ((b'setup', b'--json', b'--complete', b'--confirmed', value),
+                (b'add-unit', b'--json', b'--confirmed', value),
+                (b'add-unit', b'--json', b'--dry-run', b'--confirmed', value))
+
+    def test_usage_error_comes_before_hub_registry_and_executor(self):
+        for label, (root, hub_code) in self.broken_hubs().items():
+            for value in self.SURE + self.BLANK + self.PYTHON_ONLY:
+                for args in self.commands(value):
+                    with self.subTest(hub=label, command=args[0:3], value=value[:12]):
+                        self.assertEqual(self.run_bytes(root, args, False), (2, 'E_USAGE'))
+                        expected = (2, 'E_USAGE') if value in self.SURE + self.BLANK or hub_code is None else (
+                            hub_code, 'E_INTERNAL' if hub_code == 70 else 'E_REGISTRY_INVALID')
+                        for locale in ('C', 'en_US.UTF-8'):
+                            self.assertEqual(self.run_bytes(root, args, True, {'LC_ALL': locale}), expected, locale)
+
+    def test_both_entries_agree_on_a_working_hub(self):
+        # The shell never refuses a value the Python parser accepts.
+        for value in self.SURE + self.BLANK + self.PYTHON_ONLY + self.ACCEPTED:
+            args = (b'setup', b'--json', b'--complete', b'--confirmed', value)
+            with self.subTest(value=value[:16]):
+                expected = (0, None) if value in self.ACCEPTED else (2, 'E_USAGE')
+                self.assertEqual(self.run_bytes(self.root, args, False), expected)
+                for locale in ('C', 'en_US.UTF-8'):
+                    self.assertEqual(self.run_bytes(self.root, args, True, {'LC_ALL': locale}), expected, locale)
+
+    def test_parser_applies_the_whole_rule(self):
+        import ops_runtime_cli
+        for args in (['setup', '--complete', '--confirmed', 'x' * 201], ['add-unit', '--confirmed', 'a\u2028b'],
+                     ['add-unit', '--dry-run', '--confirmed', 'ok\udcff'], ['setup', '--later', '--confirmed', '　']):
+            with self.subTest(args=args[:3]):
+                with self.assertRaises(Exception) as caught:
+                    ops_runtime_cli.parse_args(args)
+                self.assertEqual(type(caught.exception).__name__, 'UsageError')
+        self.assertEqual(ops_runtime_cli.parse_args(['setup', '--complete', '--confirmed', '  ok  '])[1]['confirmed'], 'ok')
 
 
 class SharedConfirmedRuleTests(SetupBase):
@@ -504,6 +594,131 @@ class SharedConfirmedRuleTests(SetupBase):
         with self.assertRaises(Exception) as caught:
             setup_state.check_confirmed('ok\udcff')
         self.assertEqual(type(caught.exception).__name__, 'UsageError')
+
+
+# Runs one setup write (argv[2]: complete or later) in this child and pauses inside the setup lock, after the
+# state was read and before it is replaced, printing READY; it goes on when stdin closes.
+_PAUSED_WRITE = r'''
+import setup_state
+
+def pause():
+    print('ready', flush=True)
+    sys.stdin.read()
+    return '2030-01-01T09:00:00+00:00'
+
+setup_state._now = pause
+setup_state._write(sys.argv[1], sys.argv[2], 'paused run')
+'''
+
+
+class SetupLockTests(SetupBase):
+    """Writes hold the setup lock (a kernel lock): a live holder makes a write fail (70) and leave the file;
+    a left lock file or a killed holder does not block."""
+    BUSY = 'setup state is being written by another run'
+
+    def setUp(self):
+        super().setUp()
+        self.lock = lf.output_path(self.root, 'setup_lock')
+        self.put(record('pending'))
+
+    def refuse_busy(self):
+        before = self.state_file.read_bytes()
+        for args in (('setup', '--complete', '--confirmed', NOTE), ('setup', '--later', '--confirmed', 'x')):
+            with self.subTest(args=args):
+                value = self.refuse(args, 'E_INTERNAL', 70)
+                self.assertIn(self.BUSY, value['error']['message'])
+                self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_live_holder_blocks_then_release_lets_it_through(self):
+        with lock_support.hold(self.lock) as holder:
+            self.refuse_busy()
+            holder.release()
+        self.assertEqual(self.ok('setup', '--complete', '--confirmed', NOTE)['state'], 'done')
+        self.assertTrue(lock_support.is_free(self.lock))
+
+    def test_left_lock_file_without_holder_lets_it_through(self):
+        for content in (b'', b'{"pid":1}\n'):
+            with self.subTest(content=content):
+                self.put(record('pending'))
+                self.lock.write_bytes(content)
+                self.assertEqual(self.ok('setup', '--later', '--confirmed', 'x')['state'], 'deferred')
+                self.assertEqual(self.lock.read_bytes(), content)
+                self.assertTrue(lock_support.is_free(self.lock))
+
+    def test_killed_writer_does_not_block_the_next_run(self):
+        writer = lock_support.run_holding(_PAUSED_WRITE, self.root, 'complete', env=child_env(self.root))
+        self.assertFalse(lock_support.is_free(self.lock))
+        self.assertEqual(writer.kill(), -9)
+        self.assertEqual(self.state_file.read_bytes(), record('pending'))
+        self.assertTrue(lock_support.is_free(self.lock))
+        self.assertEqual(self.ok('setup', '--complete', '--confirmed', NOTE)['state'], 'done')
+
+    def test_a_paused_later_makes_a_racing_complete_fail_not_vanish(self):
+        # --later read 'pending' and holds the lock: --complete fails loudly instead of being overwritten after.
+        writer = lock_support.run_holding(_PAUSED_WRITE, self.root, 'later', env=child_env(self.root))
+        try:
+            self.refuse_busy()
+        finally:
+            writer.release()
+        self.assertEqual(writer.process.returncode, 0)
+        self.assertEqual(json.loads(self.state_file.read_bytes())['state'], 'deferred')
+        self.assertEqual(self.ok('setup', '--complete', '--confirmed', NOTE)['state'], 'done')
+        self.refuse(('setup', '--later', '--confirmed', 'x'), 'E_USAGE', 2)
+
+    def test_concurrent_complete_and_later_never_silently_overwrite(self):
+        argv = ['bash', str(HARNESS / 'bin/ops'), 'setup', '--json', '--confirmed']
+        for round_ in range(8):
+            with self.subTest(round=round_):
+                self.put(record('pending'))
+                runs = {mode: subprocess.Popen(argv + [NOTE, '--' + mode], env=child_env(self.root),
+                                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        for mode in ('complete', 'later')}
+                codes = {}
+                for mode, process in runs.items():
+                    process.communicate(timeout=60)
+                    codes[mode] = process.returncode
+                final = json.loads(self.state_file.read_bytes())['state']
+                self.assertIn(codes['complete'], (0, 70), codes)
+                self.assertIn(codes['later'], (0, 2, 70), codes)
+                if codes['complete'] == 0:
+                    # Applied in some order: a later that ran after done was refused (2), never written over it.
+                    self.assertEqual(final, 'done', codes)
+                else:
+                    self.assertEqual((codes['later'], final), (0, 'deferred'), codes)
+                self.assertTrue(lock_support.is_free(self.lock))
+
+    def test_lock_file_shapes_are_refused(self):
+        outside = Path(self.temp.name) / 'outside.lock'
+        other = self.lock.with_name('other.lock')
+
+        def symlink():
+            outside.write_bytes(b'')
+            self.lock.symlink_to(outside)
+
+        def dangling():
+            self.lock.symlink_to(Path(self.temp.name) / 'missing.lock')
+
+        def hardlink():
+            other.write_bytes(b'')
+            os.link(other, self.lock)
+
+        for label, make in (('symlink', symlink), ('dangling symlink', dangling), ('hardlink', hardlink),
+                            ('directory', self.lock.mkdir), ('fifo', lambda: os.mkfifo(self.lock))):
+            with self.subTest(shape=label):
+                make()
+                tree = self.tree()
+                for args in (('setup', '--complete', '--confirmed', NOTE), ('setup', '--later', '--confirmed', 'x')):
+                    self.refuse(args, 'E_INTERNAL', 70)
+                self.assertEqual(self.state_file.read_bytes(), record('pending'))
+                self.assertEqual(self.tree(), tree)
+                self.assertFalse((Path(self.temp.name) / 'missing.lock').exists())
+                if outside.exists():
+                    self.assertEqual(outside.read_bytes(), b'')
+                for path in (self.lock, outside, other):
+                    if path.is_dir() and not path.is_symlink():
+                        path.rmdir()
+                    elif os.path.lexists(path):
+                        path.unlink()
 
 
 class ConsumerTests(unittest.TestCase):

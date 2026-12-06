@@ -43,6 +43,20 @@ verify_all=false
 confirmed_nonblank=false
 # Blank --confirmed means ASCII whitespace only, whatever the locale: the same rule as the Python parser.
 ascii_space=$' \t\n\v\f\r'
+# The part of the --confirmed rule (setup_state.check_confirmed: stripped, 1 to 200 characters, one printable
+# line) the shell can judge for certain, in bytes (LC_ALL=C): a control byte Python never strips, a control
+# byte Python would strip but with ASCII text on both sides of it, or more than 800 bytes (200 characters of at
+# most 4 bytes) between the first and last ASCII text character. Anything else goes to the Python parser.
+confirmed_unsure() {
+  local LC_ALL=C value="$1" core
+  local strippable=$'\t\n\v\f\r\x1c\x1d\x1e\x1f'
+  local hard="${value//[$strippable]/}"
+  [[ "$hard" == *[[:cntrl:]]* ]] && { printf '%s' 'confirmed must be a single printable line'; return; }
+  [[ "$value" == *[[:graph:]]*[$strippable]*[[:graph:]]* ]] && { printf '%s' 'confirmed must be a single printable line'; return; }
+  core="${value#"${value%%[[:graph:]]*}"}"
+  core="${core%"${core##*[[:graph:]]}"}"
+  (( ${#core} <= 800 )) || printf '%s' 'confirmed must be 1 to 200 characters'
+}
 while [[ $# -gt 0 ]]; do
   opt="$1"; shift
   [[ "$seen" != *" $opt "* ]] || fail E_USAGE 2 'repeated option'
@@ -57,6 +71,10 @@ while [[ $# -gt 0 ]]; do
     [[ $# -gt 0 && "$1" != --* ]] || fail E_USAGE 2 'option requires value'
     if [[ "$cmd:$opt" == verify:--confirmed && -n "${1//[$ascii_space]/}" ]]; then verify_confirmed=true; fi
     if [[ "$opt" == --confirmed && -n "${1//[$ascii_space]/}" ]]; then confirmed_nonblank=true; fi
+    if [[ "$cmd" != verify && "$opt" == --confirmed ]]; then
+      confirmed_error=$(confirmed_unsure "$1")
+      [[ -z "$confirmed_error" ]] || fail E_USAGE 2 "$confirmed_error"
+    fi
     shift
   fi
   case "$cmd:$opt" in
@@ -87,6 +105,8 @@ if [[ "$cmd" == setup ]]; then
   if [[ "$seen" == *' --confirmed '* ]] && ! { $setup_complete || $setup_later; }; then fail E_USAGE 2 'confirmed requires complete or later'; fi
 fi
 if [[ "$cmd" == add-unit && "$seen" != *' --dry-run '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'add-unit requires confirmed'; fi
+# A given --confirmed that is empty or ASCII whitespace only is refused with or without --dry-run, as the Python parser does.
+if [[ ( "$cmd" == setup || "$cmd" == add-unit ) && "$seen" == *' --confirmed '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'confirmed must be 1 to 200 characters'; fi
 # Before any interpreter starts (the executor dependency probe included): no bytecode in the core or the
 # interpreter's own cache (S3).
 export PYTHONDONTWRITEBYTECODE=1

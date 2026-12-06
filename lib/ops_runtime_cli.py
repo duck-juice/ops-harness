@@ -117,6 +117,11 @@ def parse_args(argv):
         result['mode'] = mode
     if command == 'add-unit' and not result.get('dry_run') and _confirmed_blank(result):
         raise UsageError('add-unit requires --confirmed')
+    # The whole --confirmed rule (setup_state.check_confirmed) runs here, before the hub or registry is read,
+    # so a bad value is a usage error (2) whatever else is wrong. bin/ops filters only part of it first.
+    if command in ('setup', 'add-unit') and 'confirmed' in result:
+        from setup_state import check_confirmed  # only these two commands load the setup modules
+        result['confirmed'] = check_confirmed(result['confirmed'])
     return command, result
 
 

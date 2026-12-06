@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from entry_guard import ensure_runtime  # noqa: E402
 
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
-from agent_label import label_of, is_valid
+from agent_label import agents_policy, label_for, is_valid_for
 from handoff_writer import ManagedTarget
 from handoff_transform import merge_context, rollover_context, format_warnings
 from harness_bridge import cli_error
@@ -23,14 +23,18 @@ args = ap.parse_args()
 try:
     if Path(args.path).name != 'CONTEXT.md':
         raise ValueError('CONTEXT.md required')
-    agent = label_of(args.agent)
-    if not is_valid(agent):
-        raise ValueError('unknown agent')
+    target = ManagedTarget(args.path)
+    # The hub's agent policy (handoff.agents), the same judgment as sm-logblock.
+    policy = agents_policy(target.config['handoff']['agents'])
+    agent = label_for(args.agent, policy)
+    if not is_valid_for(agent, policy):
+        raise ValueError('unknown agent %r: ' % agent + (
+            'pass a lowercase `<tool>` or `<tool>/<model>` as --agent' if policy.open
+            else 'add the family to handoff.agents.families in the hub configuration'))
     raw = sys.stdin.buffer.read(20001)
     if len(raw) > 20000:
         raise ValueError('patch too large')
     patch = json.loads(raw)
-    target = ManagedTarget(args.path)
     def transform():
         original = target.read(target.path)
         if original is None and not args.init:

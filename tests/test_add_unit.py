@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -17,10 +18,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import layout_fixture as lf  # noqa: E402
+import lock_support  # noqa: E402
 from v2_fixture import HARNESS, child_env, run_ops  # noqa: E402
 import harness_layout  # noqa: E402
 import registry_add  # noqa: E402
-from ops_runtime_core import (BoundsExceeded, MAX_BOOTSTRAP_BYTES, PolicyBlocked, RegistryInvalid,  # noqa: E402
+from ops_runtime_core import (BoundsExceeded, MAX_BOOTSTRAP_BYTES, PolicyBlocked, PolicyGuard, RegistryInvalid,  # noqa: E402
     RoutingProjection, RuntimeFailure, UsageError, load_hub_registry)
 from registry_schema import closed_yaml  # noqa: E402
 
@@ -97,8 +99,20 @@ class AddUnitBase(unittest.TestCase):
         return [p for p in self.root.rglob('.*') if any(p.name.startswith('.' + n + '.') for n in names)]
 
     def assert_untouched(self, before):
-        self.assertEqual(self.snapshot(), before)
+        after = self.snapshot()
+        lock = self.lock_path.relative_to(self.root).as_posix()
+        if lock not in before and lock in after:
+            # A run that reached the lock leaves its empty lock file behind, nothing else.
+            self.assertEqual(after.pop(lock), b'')
+        self.assertEqual(after, before)
         self.assertEqual(self.leftovers(), [])
+        self.assert_lock_released()
+
+    def assert_lock_released(self):
+        """No lock is left held: the lock file, when present, is a plain file another process can lock now."""
+        if os.path.lexists(self.lock_path):
+            self.assertTrue(stat.S_ISREG(os.lstat(self.lock_path).st_mode))
+            self.assertTrue(lock_support.is_free(self.lock_path))
 
 
 class SpliceTests(AddUnitBase):
@@ -326,7 +340,10 @@ class WriteTests(AddUnitBase):
         self.assertEqual(row['before_sha256'], hashlib.sha256(original).hexdigest())
         self.assertEqual('sha256:' + row['after_sha256'], data['registry_revision_after'])
         self.assertIsNotNone(datetime.datetime.fromisoformat(row['ts']).tzinfo)
-        self.assertFalse(self.lock_path.exists())
+        # The lock file stays (empty, owner only) and is no longer held.
+        self.assertEqual(self.lock_path.read_bytes(), b'')
+        self.assertEqual(stat.S_IMODE(self.lock_path.stat().st_mode), 0o600)
+        self.assert_lock_released()
         self.assertEqual(self.leftovers(), [])
 
     def test_mode_is_kept(self):
@@ -342,7 +359,7 @@ class WriteTests(AddUnitBase):
         self.assertEqual(self.registry_path.read_text(encoding='utf-8'), changed)
         self.assertFalse(self.backup_path.exists())
         self.assertFalse(self.changes_path.exists())
-        self.assertFalse(self.lock_path.exists())
+        self.assert_lock_released()
         self.assertEqual(self.leftovers(), [])
 
     def test_registry_changed_during_write(self):
@@ -356,18 +373,17 @@ class WriteTests(AddUnitBase):
                     self.add(new_unit(), _before_replace=hook)
                 self.assertEqual(self.registry_path.read_text(encoding='utf-8'), changed)
                 self.assertFalse(self.changes_path.exists())
-                self.assertFalse(self.lock_path.exists())
+                self.assert_lock_released()
                 self.assertEqual(self.leftovers(), [])
 
-    def test_existing_lock_is_not_broken(self):
+    def test_left_lock_file_does_not_block(self):
+        # A lock file left by an earlier run (here with the old format's pid line) is reused as it is.
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         self.lock_path.write_text('{"pid":1}\n')
-        before = self.snapshot()
-        with self.assertRaises(RuntimeFailure) as caught:
-            self.add(new_unit())
-        self.assertIn('lock', str(caught.exception))
-        self.assert_untouched(before)
+        data, _, _ = self.add(new_unit())
+        self.assertTrue(data['written'])
         self.assertEqual(self.lock_path.read_text(), '{"pid":1}\n')
+        self.assert_lock_released()
 
     def test_failed_reread_restores_previous_registry(self):
         original = self.registry_path.read_bytes()
@@ -377,7 +393,7 @@ class WriteTests(AddUnitBase):
         self.assertIn('restored', str(caught.exception))
         self.assertEqual(self.registry_path.read_bytes(), original)
         self.assertFalse(self.changes_path.exists())
-        self.assertFalse(self.lock_path.exists())
+        self.assert_lock_released()
         self.assertEqual(self.leftovers(), [])
 
     def test_failed_change_log_restores_previous_registry(self):
@@ -412,6 +428,22 @@ class ScaffoldTests(AddUnitBase):
             self.assertEqual((self.root / 'nest/beta' / name).read_bytes(), (self.templates() / name).read_bytes())
         self.assertFalse((self.root / 'nest/beta/NOTES.md').exists())
         self.assertFalse((self.root / 'nest/beta/DECISIONS.md').exists())
+
+    def test_documents_take_the_configured_section_labels(self):
+        # A hub that renames handoff.labels gets template documents its writers can find sections in.
+        import harness_config
+        config = harness_config.validate_config({'handoff': {'labels': {'goal': '지금 목표', 'updated': '고친 때:'}}})
+        options = {'confirmed': 'beta 등록 확인', '_today': TODAY, '_stdin': as_stdin(new_unit()), 'scaffold': True}
+        data, _, _ = registry_add.run(self.root, load_hub_registry(self.root), config, options)
+        self.assertEqual(data['scaffold']['created'], ['beta', 'beta/CONTEXT.md', 'beta/SESSION_LOG.md'])
+        text = (self.root / 'beta/CONTEXT.md').read_text(encoding='utf-8')
+        template = (self.templates() / 'CONTEXT.md').read_text(encoding='utf-8')
+        self.assertIn('\n## 지금 목표\n', text)
+        self.assertNotIn('## 현재 목표', text)
+        self.assertTrue(text.splitlines()[1].startswith('> 고친 때: '), text.splitlines()[1])
+        self.assertIn('\n## 다음 할 일\n', text)          # a label left alone keeps the default
+        self.assertEqual(text.replace('## 지금 목표', '## 현재 목표').replace('> 고친 때:', '> 마지막 업데이트:'), template)
+        self.assertEqual((self.root / 'beta/SESSION_LOG.md').read_bytes(), (self.templates() / 'SESSION_LOG.md').read_bytes())
 
     def test_existing_files_are_skipped_not_overwritten(self):
         (self.root / 'beta').mkdir()
@@ -475,15 +507,12 @@ class ScaffoldTests(AddUnitBase):
                         with self.assertRaises(PolicyBlocked, msg=repr(options)):
                             self.add(new_unit(primary_path=primary), **options)
                         self.assert_untouched(before)
-                    # Without --scaffold nothing is made: a document that is a folder is left to the writer, but
-                    # a root that is (or sits under) a file is refused all the same (A3: the unit could not be used).
-                    if label == 'doc-is-directory':
-                        self.assertFalse(self.add(new_unit(primary_path=primary), dry_run=True)[0]['written'])
-                    else:
-                        for options in ({'dry_run': True}, {}):
-                            with self.assertRaises(PolicyBlocked, msg=repr(options)):
-                                self.add(new_unit(primary_path=primary), **options)
-                            self.assert_untouched(before)
+                    # Without --scaffold nothing is made, but a declared document that is a folder and a root
+                    # that is (or sits under) a file are refused all the same (A3: the unit could not be used).
+                    for options in ({'dry_run': True}, {}):
+                        with self.assertRaises(PolicyBlocked, msg=repr(options)):
+                            self.add(new_unit(primary_path=primary), **options)
+                        self.assert_untouched(before)
                 finally:
                     if beta.is_dir():
                         shutil.rmtree(beta)
@@ -581,6 +610,180 @@ class RootCheckTests(AddUnitBase):
                     self.assertIn('denied', self.refuse(value, **options))
         lf.write_registry_text(self.root, COMMENTED)
         self.assertTrue(self.add(new_unit(do_not_read=['beta/secrets/**']))[0]['written'])
+
+
+class ExistingDocumentTests(AddUnitBase):
+    """Q2: a declared document that exists must be a regular file, with or without --scaffold."""
+    refuse = RootCheckTests.refuse
+
+    def test_folder_or_fifo_in_place_of_a_document_is_refused(self):
+        beta = self.root / 'beta'
+        for label, make in (('folder', lambda path: path.mkdir()), ('fifo', os.mkfifo)):
+            for doc in ('NOTES.md', 'CONTEXT.md'):
+                beta.mkdir()
+                make(beta / doc)
+                try:
+                    for options in ({'dry_run': True}, {}, {'dry_run': True, 'scaffold': True}, {'scaffold': True}):
+                        with self.subTest(kind=label, doc=doc, **options):
+                            message = self.refuse(new_unit(handoff_docs=['CONTEXT.md', 'NOTES.md']), **options)
+                            self.assertIn('regular file', message)
+                finally:
+                    shutil.rmtree(beta)
+
+    def test_missing_and_regular_documents_are_accepted(self):
+        (self.root / 'beta').mkdir()
+        (self.root / 'beta/NOTES.md').write_text('메모\n', encoding='utf-8')
+        data, _, _ = self.add(new_unit(handoff_docs=['CONTEXT.md', 'NOTES.md']))
+        self.assertTrue(data['written'])
+
+
+class ScaffoldLinkTests(AddUnitBase):
+    """Q3: --scaffold makes nothing through a symlink inside the hub; the sm-* writers would refuse the result."""
+    refuse = RootCheckTests.refuse
+
+    def test_links_on_the_scaffold_path_are_refused(self):
+        real = self.root / 'real'
+        cases = {
+            'dangling-doc': ('beta', lambda: ((self.root / 'beta').mkdir(), os.symlink('notes.md', self.root / 'beta/CONTEXT.md'))),
+            'doc-to-file': ('beta', lambda: ((self.root / 'beta').mkdir(), (self.root / 'beta/notes.md').write_text('n\n'),
+                                             os.symlink('notes.md', self.root / 'beta/CONTEXT.md'))),
+            'root': ('link', lambda: (real.mkdir(), os.symlink('real', self.root / 'link'))),
+            'parent': ('plink/beta', lambda: (real.mkdir(), os.symlink('real', self.root / 'plink'))),
+        }
+        for label, (primary, make) in cases.items():
+            make()
+            try:
+                for options in ({'dry_run': True, 'scaffold': True}, {'scaffold': True}):
+                    with self.subTest(case=label, **options):
+                        self.assertIn('symlink', self.refuse(new_unit(primary_path=primary), **options))
+                if label == 'dangling-doc':
+                    self.assertFalse(os.path.exists(self.root / 'beta/notes.md'))
+            finally:
+                for name in ('beta', 'real', 'link', 'plink'):
+                    path = self.root / name
+                    if path.is_symlink():
+                        path.unlink()
+                    elif path.exists():
+                        shutil.rmtree(path)
+
+    def test_root_moved_away_while_a_document_is_made_gets_nothing(self):
+        # The unit root is renamed out of the hub (same file system) after the document path was checked.
+        # Nothing may be written through the descriptor that still points at the moved folder.
+        away = Path(self.temp.name) / 'moved-away'
+        real_read = registry_add.read_regular_bytes
+
+        def read(path, *args):
+            if Path(path).parent.name == 'project-handoff' and not away.exists():
+                os.rename(self.root / 'beta', away)
+            return real_read(path, *args)
+        (self.root / 'beta').mkdir()
+        original = self.registry_path.read_bytes()
+        with patch.object(registry_add, 'read_regular_bytes', read):
+            with self.assertRaises(PolicyBlocked) as caught:
+                self.add(new_unit(handoff_docs=['CONTEXT.md']), scaffold=True)
+        self.assertIn('changed while it was made', str(caught.exception))
+        self.assertEqual(self.registry_path.read_bytes(), original)
+        self.assertTrue(away.is_dir())
+        self.assertEqual(list(away.iterdir()), [])
+        self.assertFalse((self.root / 'beta').exists())
+
+    def swap_parent_while_writing(self, edit=None):
+        """Runs add-unit --scaffold for nest/beta; while its document is written, the parent folder is moved out
+        of the hub and a link to it is left in its place. Returns (exception, the moved document's path)."""
+        away = Path(self.temp.name) / 'moved-parent'
+        doc = self.root / 'nest/beta/CONTEXT.md'
+        real_fsync = os.fsync
+
+        def fsync(fd):
+            real_fsync(fd)
+            if doc.exists() and not away.exists():
+                os.rename(self.root / 'nest', away)
+                os.symlink(away, self.root / 'nest')
+                if edit is not None:
+                    edit(away / 'beta/CONTEXT.md')
+        original = self.registry_path.read_bytes()
+        with patch.object(registry_add.os, 'fsync', fsync):
+            with self.assertRaises(PolicyBlocked) as caught:
+                self.add(new_unit(primary_path='nest/beta', handoff_docs=['CONTEXT.md']), scaffold=True)
+        self.assertTrue(away.is_dir(), 'the swap did not happen')
+        self.assertEqual(self.registry_path.read_bytes(), original)
+        return caught.exception, away / 'beta/CONTEXT.md'
+
+    def test_parent_swapped_for_a_link_while_writing_is_not_registered(self):
+        # The last path part still names the pinned folder, through the new link: only resolving every part
+        # again shows that the root left the hub. The document this run wrote there is taken back.
+        failure, moved = self.swap_parent_while_writing()
+        self.assertIn('changed while it was made', str(failure))
+        self.assertFalse(moved.exists())
+
+    def test_document_edited_during_that_swap_is_kept(self):
+        def edit(path):
+            with open(path, 'ab') as stream:
+                stream.write('사용자가 더한 줄\n'.encode('utf-8'))
+        failure, moved = self.swap_parent_while_writing(edit)
+        self.assertIn('changed while it was made', str(failure))
+        self.assertTrue(moved.read_bytes().endswith('사용자가 더한 줄\n'.encode('utf-8')))
+
+    def test_link_made_after_the_check_is_not_written_through(self):
+        # Q3: a document that turns into a link between the link check and the write gets no template, before
+        # or after its path is resolved.
+        doc = self.root / 'beta/CONTEXT.md'
+
+        def swap():
+            if not os.path.lexists(doc):
+                os.symlink('other.md', doc)
+        real_refuse, real_read = registry_add._refuse_links, registry_add.read_regular_bytes
+        calls = []
+
+        def refuse(guard, relative):
+            real_refuse(guard, relative)
+            if relative == 'beta/CONTEXT.md':
+                calls.append(relative)
+                if len(calls) == 2:          # the writer's own check, after check_unit's
+                    swap()
+
+        def read(path, *args):
+            if Path(path).name == 'CONTEXT.md' and Path(path).parent.name == 'project-handoff':
+                swap()
+            return real_read(path, *args)
+        for name, hook in (('resolved', patch.object(registry_add, '_refuse_links', refuse)),
+                           ('opened', patch.object(registry_add, 'read_regular_bytes', read))):
+            with self.subTest(window=name):
+                (self.root / 'beta').mkdir()
+                try:
+                    calls.clear()
+                    original = self.registry_path.read_bytes()
+                    with hook:
+                        if name == 'resolved':
+                            with self.assertRaises(PolicyBlocked) as caught:
+                                self.add(new_unit(handoff_docs=['CONTEXT.md']), scaffold=True)
+                            self.assertIn('changed', str(caught.exception))
+                            self.assertEqual(self.registry_path.read_bytes(), original)
+                        else:
+                            data, _, _ = self.add(new_unit(handoff_docs=['CONTEXT.md']), scaffold=True)
+                            self.assertIn('beta/CONTEXT.md', data['scaffold']['skipped'])
+                            self.registry_path.write_bytes(original)
+                    self.assertTrue(doc.is_symlink())
+                    self.assertFalse(os.path.lexists(self.root / 'beta/other.md'))
+                finally:
+                    shutil.rmtree(self.root / 'beta')
+
+    def test_without_scaffold_a_root_link_inside_the_hub_still_registers(self):
+        # Nothing is made, and the read commands follow the link (writers refuse it, as before).
+        (self.root / 'real').mkdir()
+        (self.root / 'real/CONTEXT.md').write_text('문서\n', encoding='utf-8')
+        os.symlink('real', self.root / 'link')
+        self.assertTrue(self.add(new_unit(primary_path='link'))[0]['written'])
+        result = PolicyGuard(self.root, load_hub_registry(self.root)).context('beta')
+        self.assertEqual(result.manifest[0]['exists'], True)
+
+    def test_high_unit_with_template_doc_link_is_not_checked_for_links(self):
+        # A high unit gets its folder only, so its documents are never made and not checked for links.
+        (self.root / 'beta').mkdir()
+        os.symlink('notes.md', self.root / 'beta/CONTEXT.md')
+        data, _, _ = self.add(new_unit(sensitivity='high'), scaffold=True)
+        self.assertEqual(data['scaffold']['created'], [])
+        self.assertFalse((self.root / 'beta/notes.md').exists())
 
 
 class WouldCreateTests(AddUnitBase):
@@ -739,6 +942,23 @@ class UnrelatedUnitTests(AddUnitBase):
                     (self.root / 'alpha').unlink()
                     shutil.rmtree(self.root / 'beta')
 
+    def test_unresolvable_other_unit_blocks_reads_too_and_is_named(self):
+        # Q4: the guard resolves every unit, so reads of a third unit fail on a link loop as well; add-unit
+        # does the same and names the unit to fix.
+        lf.write_registry_text(self.root, COMMENTED + '  - name: gamma\n    primary_path: gamma\n    purpose: 셋째\n'
+                               '    kind: project\n    lifecycle: active\n    sensitivity: low\n')
+        os.symlink('alpha', self.root / 'alpha')
+        (self.root / 'gamma').mkdir()
+        with self.assertRaises(PolicyBlocked):
+            PolicyGuard(self.root, load_hub_registry(self.root)).context('gamma')
+        for options in ({'dry_run': True}, {}, {'scaffold': True}):
+            with self.subTest(**options):
+                before = self.snapshot()
+                with self.assertRaises(PolicyBlocked) as caught:
+                    self.add(new_unit(), **options)
+                self.assertIn('unit alpha cannot be resolved', str(caught.exception))
+                self.assert_untouched(before)
+
     def test_real_overlap_names_the_unit(self):
         (self.root / 'alpha').mkdir()
         os.symlink(self.root / 'alpha', self.root / 'link')
@@ -836,7 +1056,7 @@ class RecoveryTests(AddUnitBase):
         self.assertIn('restored', str(caught.exception))
         self.assertEqual(self.registry_path.read_bytes(), original)
         self.assertEqual([u.name for u in load_hub_registry(self.root).units], ['alpha'])
-        self.assertFalse(self.lock_path.exists())
+        self.assert_lock_released()
         self.assertEqual(self.leftovers(), [])
 
     def test_failure_after_the_replace_restores_previous_registry(self):
@@ -859,7 +1079,7 @@ class RecoveryTests(AddUnitBase):
         self.assertEqual([u.name for u in load_hub_registry(self.root).units], ['alpha', 'beta'])
         self.assertEqual(self.backup_path.read_bytes(), original)
         self.assertEqual(self.change_lines(), [])
-        self.assertFalse(self.lock_path.exists())
+        self.assert_lock_released()
         self.assertEqual(self.leftovers(), [])
 
     def test_short_change_log_write_leaves_no_partial_line(self):
@@ -908,6 +1128,198 @@ class RecoveryTests(AddUnitBase):
         self.assertTrue(raw.startswith(b'{"ts":"2030-01-01T00\n{'))
         self.assertTrue(raw.endswith(b'\n'))
         self.assertEqual(json.loads(raw.splitlines()[-1])['name'], 'beta')
+
+
+class InterruptTests(AddUnitBase):
+    """Q1: an interrupt (Ctrl+C, SystemExit) after the replace takes the same recovery as a failure."""
+    change_lines = RecoveryTests.change_lines
+    assert_restored = RecoveryTests.assert_restored
+
+    def interrupted(self, **options):
+        with self.assertRaises(RuntimeFailure) as caught:
+            self.add(new_unit(primary_path='nest/beta'), scaffold=True, **options)
+        self.assertIn('interrupted', str(caught.exception))
+        return caught
+
+    def test_interrupt_after_the_replace_restores_and_takes_back(self):
+        for kind in (KeyboardInterrupt, SystemExit):
+            with self.subTest(interrupt=kind.__name__):
+                self.lock_path.parent.mkdir(parents=True, exist_ok=True)  # the harness's own folder
+                self.backup_path.parent.mkdir(parents=True, exist_ok=True)
+                self.backup_path.write_bytes(b'PREVIOUS-GOOD-BACKUP\n')
+                original = self.registry_path.read_bytes()
+                before = self.snapshot()
+
+                def interrupt():
+                    raise kind()
+                caught = self.interrupted(_after_replace=interrupt)
+                self.assert_restored(original, caught)
+                self.assertIsInstance(caught.exception.__cause__, kind)
+                self.assertEqual(self.change_lines(), [])
+                self.assert_untouched(before)
+                self.assertFalse((self.root / 'nest').exists())
+
+    def test_interrupt_before_the_replace_leaves_the_registry(self):
+        original = self.registry_path.read_bytes()
+
+        def interrupt():
+            raise KeyboardInterrupt()
+        caught = self.interrupted(_before_replace=interrupt)
+        self.assertIn('unchanged', str(caught.exception))
+        self.assertEqual(self.registry_path.read_bytes(), original)
+        self.assertEqual(self.change_lines(), [])
+        self.assertFalse((self.root / 'nest').exists())
+        self.assert_lock_released()
+
+    def test_real_sigint_after_the_replace(self):
+        if signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
+            self.skipTest('SIGINT is not routed to KeyboardInterrupt in this runner')
+        original = self.registry_path.read_bytes()
+        caught = self.interrupted(_after_replace=lambda: signal.raise_signal(signal.SIGINT))
+        self.assert_restored(original, caught)
+        self.assertEqual(self.change_lines(), [])
+
+    def test_sigint_during_the_recovery_waits_for_it(self):
+        # Q1: a second Ctrl+C while the recovery runs is held until the recovery ends, then handled as before.
+        if signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
+            self.skipTest('SIGINT is not routed to KeyboardInterrupt in this runner')
+        KeptScaffoldTests.break_change_log(self)
+        original = self.registry_path.read_bytes()
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            self.add(new_unit(), scaffold=True, _during_recover=lambda: signal.raise_signal(signal.SIGINT))
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+        self.assertIsInstance(caught.exception.__context__, RuntimeFailure)
+        self.assertIn('restored', str(caught.exception.__context__))
+        self.assertEqual(self.registry_path.read_bytes(), original)
+        self.assertEqual([u.name for u in load_hub_registry(self.root).units], ['alpha'])
+        self.assertFalse((self.root / 'beta').exists())
+        self.assert_lock_released()
+        self.assertEqual(self.leftovers(), [])
+
+    def test_recovery_off_the_main_thread_leaves_the_handler(self):
+        import threading
+        KeptScaffoldTests.break_change_log(self)
+        original = self.registry_path.read_bytes()
+        handler = signal.getsignal(signal.SIGINT)
+        seen = []
+
+        def work():
+            try:
+                self.add(new_unit(), _during_recover=lambda: seen.append(signal.getsignal(signal.SIGINT)))
+            except BaseException as exc:  # noqa: B902 - the thread hands its result back
+                seen.append(exc)
+        thread = threading.Thread(target=work)
+        thread.start()
+        thread.join()
+        self.assertIs(seen[0], handler)
+        self.assertIsInstance(seen[1], RuntimeFailure)
+        self.assertIn('restored', str(seen[1]))
+        self.assertEqual(self.registry_path.read_bytes(), original)
+
+    def test_interrupt_after_the_change_line_was_written(self):
+        # The write landed but the interrupt came before its result was kept: the line is taken back.
+        original = self.registry_path.read_bytes()
+        real = os.write
+
+        def write(fd, payload):
+            done = real(fd, payload)
+            if b'"action":"add-unit"' in payload:
+                raise KeyboardInterrupt()
+            return done
+        with patch.object(os, 'write', write):
+            caught = self.interrupted()
+        self.assert_restored(original, caught)
+        self.assertEqual(self.change_lines(), [])
+
+    def test_interrupt_after_the_change_line_is_kept_adds_a_revert_line(self):
+        original = self.registry_path.read_bytes()
+        real = registry_add.ChangeLog.append_line
+
+        def append_line(log, payload):
+            real(log, payload)
+            if b'"action":"add-unit"' in payload:
+                raise KeyboardInterrupt()
+        with patch.object(registry_add.ChangeLog, 'append_line', append_line):
+            caught = self.interrupted()
+        self.assert_restored(original, caught)
+        rows = self.change_lines()
+        self.assertEqual([row['action'] for row in rows], ['add-unit', 'revert-add-unit'])
+        self.assertEqual(rows[1]['after_sha256'], hashlib.sha256(original).hexdigest())
+
+
+class KeptScaffoldTests(AddUnitBase):
+    """Q5: a rollback removes only what still holds what this run made, and names what it keeps."""
+
+    def break_change_log(self):
+        self.changes_path.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(self.root / 'elsewhere.log', self.changes_path)
+
+    def test_document_edited_in_place_is_kept_and_named(self):
+        self.break_change_log()
+
+        def edit():
+            with open(self.root / 'beta/CONTEXT.md', 'r+b') as stream:  # same inode, new content
+                stream.write(b'USER EDIT\n')
+                stream.truncate()
+        with self.assertRaises(RuntimeFailure) as caught:
+            self.add(new_unit(), scaffold=True, _after_replace=edit)
+        message = str(caught.exception)
+        self.assertIn('restored', message)
+        self.assertIn('kept what changed since this run made it: beta/CONTEXT.md, beta', message)
+        self.assertEqual((self.root / 'beta/CONTEXT.md').read_bytes(), b'USER EDIT\n')
+        self.assertEqual(sorted(p.name for p in (self.root / 'beta').iterdir()), ['CONTEXT.md'])
+
+    def test_unchanged_run_names_nothing(self):
+        self.break_change_log()
+        with self.assertRaises(RuntimeFailure) as caught:
+            self.add(new_unit(), scaffold=True)
+        self.assertNotIn('kept', str(caught.exception))
+        self.assertFalse((self.root / 'beta').exists())
+
+    def test_undo_compares_content_not_only_identity(self):
+        # A write cut short may have left the start of the body; a finished write left all of it, so after one
+        # only the whole body is this run's (Q5: a user who kept the start of a finished document keeps it).
+        body = b'template body\n'
+        cases = {'same': (body, False, False), 'cut short': (body[:5], False, False), 'empty': (b'', False, False),
+                 'edited': (b'template body\nmore\n', False, True), 'other': (b'other\n', False, True),
+                 'finished same': (body, True, False), 'finished cut': (body[:5], True, True),
+                 'finished empty': (b'', True, True), 'finished edited': (b'template body\nmore\n', True, True)}
+        for label, (content, finished, kept) in cases.items():
+            with self.subTest(case=label):
+                path = self.root / 'made.md'
+                path.write_bytes(content)
+                info = os.lstat(path)
+                left = registry_add._undo([('file', path, (info.st_dev, info.st_ino), body, finished)])
+                self.assertEqual(left, [path] if kept else [])
+                self.assertEqual(path.exists(), kept)
+                if kept:
+                    path.unlink()
+
+    def test_finished_document_cut_by_the_user_is_kept(self):
+        self.break_change_log()
+
+        def cut():
+            with open(self.root / 'beta/CONTEXT.md', 'r+b') as stream:  # same inode, the start kept
+                stream.truncate(10)
+        with self.assertRaises(RuntimeFailure) as caught:
+            self.add(new_unit(), scaffold=True, _after_replace=cut)
+        message = str(caught.exception)
+        self.assertIn('restored', message)
+        self.assertIn('kept what changed since this run made it: beta/CONTEXT.md, beta', message)
+        self.assertEqual(len((self.root / 'beta/CONTEXT.md').read_bytes()), 10)
+        self.assertEqual(sorted(p.name for p in (self.root / 'beta').iterdir()), ['CONTEXT.md'])
+
+    def test_write_cut_short_is_taken_back(self):
+        # The run stops inside the write: what it left is still this run's and goes.
+        real = os.fsync
+
+        def fsync(fd):
+            raise OSError(errno.EIO, 'synthetic fsync failure')
+        with patch.object(registry_add.os, 'fsync', fsync):
+            with self.assertRaises(PolicyBlocked):
+                self.add(new_unit(), scaffold=True)
+        self.assertFalse((self.root / 'beta').exists())
+        self.assertIs(os.fsync, real)
 
 
 class BootstrapRoomTests(AddUnitBase):
@@ -981,6 +1393,27 @@ class DispatchTests(AddUnitBase):
         self.assertEqual(context['data']['context_status'], 'available')
         self.assertEqual([m['relative_path'] for m in context['data']['handoff_manifest'] if m['exists']], ['CONTEXT.md', 'SESSION_LOG.md'])
 
+    def test_label_spanning_lines_is_a_config_error_before_anything(self):
+        # A handoff label is one line: the configuration refuses every break str.splitlines() sees, so the
+        # preview and the write both stop with E_CONFIG_INVALID instead of the write alone failing later.
+        import harness_config
+        for mark in ('\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\x85', ' ', ' '):
+            for value in ('a' + mark + 'b', 'ab' + mark):
+                with self.subTest(mark=hex(ord(mark)), value=value):
+                    with self.assertRaises(ValueError):
+                        harness_config.validate_config({'handoff': {'labels': {'summary': value}}})
+        harness_config.validate_config({'handoff': {'labels': {'summary': '**한 줄\t요약:**'}}})
+        config = self.layout.path('config')
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('handoff:\n  labels:\n    summary: "**요약\\u2028:**"\n', encoding='utf-8')
+        value = new_unit(handoff_docs=['AGENTS.md'])
+        before = self.snapshot()
+        for args in (('--dry-run', '--scaffold'), ('--scaffold', '--confirmed', 'beta 등록')):
+            with self.subTest(args=args):
+                failed = self.result(ops(self.root, 'add-unit', '--json', *args, stdin=as_stdin(value)), 4)
+                self.assertEqual(failed['error']['code'], 'E_CONFIG_INVALID')
+                self.assert_untouched(before)
+
     def test_dispatch_errors(self):
         before = self.snapshot()
         cases = (
@@ -997,6 +1430,108 @@ class DispatchTests(AddUnitBase):
         self.assert_untouched(before)
         # The runtime parser alone (no dispatcher) gives the same usage error.
         self.assertEqual(run_ops(self.root, 'add-unit', '--json', dispatcher=False).returncode, 2)
+
+
+# Runs add-unit in this child and stops for good inside the registry lock (before anything is written),
+# printing READY, so the test can SIGKILL a real writer that holds the lock.
+_STOP_INSIDE_LOCK = r'''
+import json, time
+import registry_add
+from ops_runtime_core import load_hub_registry
+
+def stop(hub_root):
+    print('ready', flush=True)
+    time.sleep(600)
+
+registry_add.read_backup = stop
+root, raw = sys.argv[1], sys.argv[2].encode('utf-8')
+registry_add.run(root, load_hub_registry(root), None, {'confirmed': 'killed run', '_today': '2030-01-02', '_stdin': raw})
+'''
+
+
+class LockTests(AddUnitBase):
+    """The registry lock is a kernel lock: only a live holder blocks; a left file or a killed holder does not."""
+
+    def setUp(self):
+        super().setUp()
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def add_cli(self, value=None):
+        return ops(self.root, 'add-unit', '--json', '--confirmed', 'beta 등록', stdin=as_stdin(value or new_unit()))
+
+    def assert_refused(self, completed, message=None):
+        self.assertEqual(completed.returncode, 70, completed.stdout + completed.stderr)
+        error = json.loads(completed.stdout)['error']
+        self.assertEqual(error['code'], 'E_INTERNAL')
+        if message is not None:
+            self.assertIn(message, error['message'])
+
+    def assert_added(self, completed, name='beta'):
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertTrue(json.loads(completed.stdout)['data']['written'])
+        self.assertIn(name, [u.name for u in load_hub_registry(self.root).units])
+
+    def test_live_holder_blocks_then_release_lets_it_through(self):
+        with lock_support.hold(self.lock_path) as holder:
+            before = self.snapshot()
+            self.assert_refused(self.add_cli(), 'registry lock is held by another writer')
+            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(self.leftovers(), [])
+            self.assertFalse(lock_support.is_free(self.lock_path))
+            holder.release()
+        self.assert_added(self.add_cli())
+        self.assert_lock_released()
+
+    def test_left_lock_file_without_holder_lets_it_through(self):
+        for content in (b'', b'{"pid":1}\n'):
+            with self.subTest(content=content):
+                lf.write_registry_text(self.root, COMMENTED)
+                self.lock_path.write_bytes(content)
+                self.assert_added(self.add_cli())
+                self.assertEqual(self.lock_path.read_bytes(), content)
+                self.assert_lock_released()
+
+    def test_killed_holder_does_not_block_the_next_run(self):
+        original = self.registry_path.read_bytes()
+        writer = lock_support.run_holding(_STOP_INSIDE_LOCK, self.root, json.dumps(new_unit('gamma')),
+                                          env=child_env(self.root))
+        self.assertFalse(lock_support.is_free(self.lock_path))
+        self.assertEqual(writer.kill(), -9)
+        self.assertEqual(self.registry_path.read_bytes(), original)
+        self.assertTrue(self.lock_path.exists())
+        self.assert_lock_released()
+        self.assert_added(self.add_cli())
+
+    def test_lock_file_shapes_are_refused(self):
+        outside = self.root / 'outside.lock'
+        other = self.lock_path.with_name('other.lock')
+
+        def symlink():
+            outside.write_bytes(b'')
+            self.lock_path.symlink_to(outside)
+
+        def dangling():
+            self.lock_path.symlink_to(self.root / 'missing.lock')
+
+        def hardlink():
+            other.write_bytes(b'')
+            os.link(other, self.lock_path)
+
+        for label, make in (('symlink', symlink), ('dangling symlink', dangling), ('hardlink', hardlink),
+                            ('directory', self.lock_path.mkdir), ('fifo', lambda: os.mkfifo(self.lock_path))):
+            with self.subTest(shape=label):
+                make()
+                before = self.snapshot()
+                self.assert_refused(self.add_cli())
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.leftovers(), [])
+                self.assertFalse((self.root / 'missing.lock').exists())
+                self.assertEqual([u.name for u in load_hub_registry(self.root).units], ['alpha'])
+                for path in (self.lock_path, outside, other):
+                    if path.is_dir() and not path.is_symlink():
+                        path.rmdir()
+                    elif os.path.lexists(path):
+                        path.unlink()
 
 
 if __name__ == '__main__':

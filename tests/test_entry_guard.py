@@ -190,6 +190,28 @@ class EntryGuardTests(unittest.TestCase):
             parent.symlink_to(real)
         self.assert_unavailable(self.run_probe())
 
+    def old_site(self, first_start_only):
+        """A sitecustomize that makes the interpreter report Python 3.8 (PyYAML still imports); with
+        first_start_only, a re-executed start (the guard's marker set) reports its real version."""
+        site = self.base / ('old-site-first' if first_start_only else 'old-site-all')
+        site.mkdir()
+        guard = 'if os.environ.get("OPS_ENTRY_REEXEC") != "1":\n    ' if first_start_only else ''
+        (site / 'sitecustomize.py').write_text('import os, sys\n' + guard + 'sys.version_info = (3, 8, 18, "final", 0)\n')
+        return site
+
+    def test_interpreter_below_the_floor_reexecs_even_with_yaml(self):
+        self.executor.write_text(str(self.wrapper('')) + '\n')
+        proc = self.run_probe('x', flags=('-B',), env=self.env(PYTHONPATH=str(self.old_site(True))))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.starts(), 1)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data['argv'], ['x'])
+        self.assertIsNone(data['marker'])
+        # An executor below the floor as well: one re-exec, then 70.
+        self.counter.unlink()
+        self.assert_unavailable(self.run_probe(flags=('-B',), env=self.env(PYTHONPATH=str(self.old_site(False)))))
+        self.assertEqual(self.starts(), 1)
+
     def test_reexec_happens_at_most_once(self):
         self.executor.write_text(str(self.wrapper('-S')) + '\n')
         self.assert_unavailable(self.run_probe())

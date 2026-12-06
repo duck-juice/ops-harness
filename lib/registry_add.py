@@ -4,24 +4,29 @@ The new entry is spliced into the current registry text (comments, blank lines a
 their bytes). The spliced document must pass the same closed schema and bounds as the standard loader and
 read back as the old registry plus exactly the new unit before anything is written. The write runs under
 the registry lock, keeps a backup, replaces the file atomically (mode kept), rereads it through the
-standard entry and logs one whole change line. When any step from the replace on fails and the registry
-holds this run's bytes, the previous bytes are put back; an error that cannot do so says the registry
-still holds the new unit.
+standard entry and logs one whole change line. When any step from the replace on fails or is interrupted
+and the registry holds this run's bytes, the previous bytes are put back; an error that cannot do so says
+the registry still holds the new unit.
 """
 import sys
 sys.dont_write_bytecode = True
+import copy  # noqa: E402
 import datetime  # noqa: E402
 import errno  # noqa: E402
 import fcntl  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+import signal  # noqa: E402
 import stat  # noqa: E402
+import threading  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import yaml  # noqa: E402
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode  # noqa: E402
 
+import handoff_templates  # noqa: E402
+import harness_config  # noqa: E402
 import harness_layout  # noqa: E402
 from harness_paths import contains, overlaps  # noqa: E402
 from ops_runtime_core import (BoundsExceeded, FixedHarnessOutput, LoadedRegistry, MAX_BOOTSTRAP_BYTES,  # noqa: E402
@@ -361,8 +366,9 @@ def replace_registry(hub_root, registry_path, payload, expected_digest, hook=Non
 class ChangeLog(FixedHarnessOutput):
     """The registry change log: each line is written whole by one write and synced, or taken back.
 
-    A line never continues a partial line left by an earlier run. When a written line cannot be taken
-    back, `left` is set: a line of this run may remain in the log.
+    A line never continues a partial line left by an earlier run. `left` is set from the write on and
+    cleared only when the line was taken back: while it is set, a line of this run may be in the log
+    (written, or interrupted before it could be taken back).
     """
     def __init__(self, hub_root):
         super().__init__(hub_root, 'registry_changes')
@@ -387,23 +393,24 @@ class ChangeLog(FixedHarnessOutput):
             size = pinned.st_size
             if size and os.pread(fd, 1, size - 1) != b'\n':
                 payload = b'\n' + payload
-            written = 0
+            self.left = True
             try:
-                written = os.write(fd, payload)
-                if written != len(payload):
+                if os.write(fd, payload) != len(payload):
                     raise RuntimeFailure('short registry change log write')
                 os.fsync(fd)
             except BaseException:
-                if written:
-                    try:
+                # The file size, not the write's return value, says whether bytes landed: an interrupt can
+                # arrive after the write and before its result is kept.
+                try:
+                    if os.fstat(fd).st_size != size:
                         os.ftruncate(fd, size)
-                    except OSError:
-                        self.left = True
-                    else:
                         try:
                             os.fsync(fd)
                         except OSError:
                             pass
+                    self.left = False
+                except OSError:
+                    pass
                 raise
             self.before = self._target()
         except (OSError, ValueError) as exc:
@@ -452,7 +459,8 @@ def _overlapping_unit(guard, synthetic, unit, real_root):
     """The name of another unit the new root resolves into (or around) but does not nest with by name.
 
     Other units are compared by resolved path only: a unit whose own root is broken (a link out of the hub,
-    a file) is not this unit's problem, and one whose path cannot be resolved at all is skipped.
+    a file) is not this unit's problem. One whose path cannot be resolved at all (a link loop) is named in a
+    PolicyBlocked: the guard's checks of the new unit would fail on it anyway.
     """
     insensitive = guard.insensitive
     for other in synthetic.units:
@@ -460,13 +468,39 @@ def _overlapping_unit(guard, synthetic, unit, real_root):
             continue
         try:
             other_real = guard._resolve(guard.ops_root / other.primary_path)
-        except PolicyBlocked:
-            continue
+        except PolicyBlocked as exc:
+            # The guard resolves every unit for any path it judges, so reads fail the same way; the
+            # message names the unit to fix.
+            raise PolicyBlocked('path resolution failed: root of unit ' + other.name + ' cannot be resolved') from exc
         lexical = (contains(other.primary_path, unit['primary_path'], True), contains(unit['primary_path'], other.primary_path, True))
         real = (contains(other_real, real_root, insensitive), contains(real_root, other_real, insensitive))
         if (real[0] and not lexical[0]) or (real[1] and not lexical[1]):
             return other.name
     return None
+
+
+def _refuse_links(guard, relative):
+    """--scaffold never makes anything through a link: no part of the hub-relative path may be a symlink,
+    dangling or not (the sm-* writers refuse a document reached through one). Checking stops at the first
+    missing part."""
+    path = guard.ops_root
+    for part in relative.split('/'):
+        path = path / part
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if exc.errno == errno.ENOTDIR:
+                return  # a part that is not a directory is refused by the other checks
+            raise PolicyBlocked('scaffold path cannot be checked') from exc
+        if stat.S_ISLNK(info.st_mode):
+            raise PolicyBlocked('scaffold path is a symlink: ' + relative)
+
+
+def _check_existing_doc(guard, real_path):
+    """A declared document that exists must be a regular file, as the read commands require; missing is fine."""
+    guard._stat_target(real_path, missing_ok=True)
 
 
 class Plan:
@@ -480,7 +514,8 @@ class Plan:
 def check_unit(hub_root, synthetic, unit, scaffold):
     """The new unit's paths through the guard, with or without --scaffold; every check runs before anything
     is made. The root may not resolve out of the hub, onto a reserved path or into another unit, and may not
-    be (or sit under) a file; no declared document may be denied. --scaffold adds the writer's checks."""
+    be (or sit under) a file; no declared document may be denied or exist as anything but a regular file.
+    --scaffold adds the writer's checks and refuses a symlink on the root's path or a document it makes."""
     guard = PolicyGuard(hub_root, synthetic)
     name, primary = unit['name'], unit['primary_path']
     # Resolved first so a link into another unit is named before the guard's own (unnamed) refusal.
@@ -490,16 +525,20 @@ def check_unit(hub_root, synthetic, unit, scaffold):
         raise PolicyBlocked('unit root resolves into another unit: ' + other)
     real_root = guard.validate_path(name, '.', force_high=True)
     root_exists = _check_creatable(real_root)
+    if scaffold:
+        _refuse_links(guard, primary)
     high = requires_confirmation(synthetic.applied_sensitivity(name))
     templates = _templates() if scaffold else {}
     docs = []
     would_create = [] if root_exists else [primary]
     for doc in unit.get('handoff_docs', []):
-        # Denied, escaping or reserved documents are refused whether or not this run makes them.
-        guard.validate_path(name, doc, force_high=True)
+        # Denied, escaping or reserved documents are refused whether or not this run makes them, and so is
+        # one that exists but is not a regular file (a folder, a FIFO): the read commands would refuse it.
+        _check_existing_doc(guard, guard.validate_path(name, doc, force_high=True))
         if not scaffold or high or doc not in templates:
             docs.append((doc, None))
             continue
+        _refuse_links(guard, primary + '/' + doc)
         if root_exists:
             # The writer's check: the target can be (or already is) a regular file. A root still to be
             # made holds nothing yet.
@@ -542,35 +581,90 @@ def _open_real_dir(real_path, create, made=None):
         raise
 
 
+def _same_as_made(path, body, finished, dir_fd=None):
+    """The file still holds what this run wrote: all of it after a finished write, or the start of it for a
+    write cut short (a finished document cut back by its user is not this run's any more).
+    With dir_fd, path is a name under that open folder."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    try:
+        chunks, size = [], 0
+        while size <= len(body):
+            chunk = os.read(fd, len(body) + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        current = b''.join(chunks)
+    finally:
+        os.close(fd)
+    if finished:
+        return current == body
+    return len(current) <= len(body) and body.startswith(current)
+
+
 def _undo(made):
-    """Remove what this run made, newest first; anything replaced or filled since is left alone."""
-    for kind, path, identity in reversed(made):
+    """Remove what this run made, newest first. A file is removed only while it holds what this run wrote,
+    a folder only while it is empty; anything replaced since is not this run's. Returns the paths this run
+    made that stay (changed or filled since)."""
+    kept = []
+    for kind, path, identity, *written in reversed(made):
         try:
             info = os.lstat(path)
             if (info.st_dev, info.st_ino) != identity:
                 continue
             if kind == 'file':
+                if not _same_as_made(path, *written):
+                    kept.append(path)
+                    continue
                 os.unlink(path)
             else:
                 os.rmdir(path)
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError:
+            kept.append(path)
+    return kept
 
 
-def scaffold(hub_root, synthetic, unit, plan, made=None):
+def _with_note(failure, note):
+    """The same failure (class, code, fields) with note added to its message."""
+    noted = copy.copy(failure)
+    noted.args = (str(failure) + note,)
+    return noted
+
+
+def _kept_note(hub_root, kept):
+    """'; kept …' naming what _undo left, hub-relative where it can be; '' when nothing was left."""
+    if not kept:
+        return ''
+    real_hub = Path(hub_root).resolve()
+    names = []
+    for path in kept:
+        try:
+            names.append(Path(path).relative_to(real_hub).as_posix())
+        except ValueError:
+            names.append(str(path))
+    return '; kept what changed since this run made it: ' + ', '.join(names)
+
+
+def scaffold(hub_root, synthetic, unit, plan, made=None, labels=None):
     """Make the unit root and template documents; on failure, take back what this run made.
 
     made (a list) collects what was made, so a caller can take it back when a later step fails.
+    labels (the hub's handoff.labels) spells the template documents with the hub's own section labels,
+    so the writers that look sections up by label find them; None keeps the templates as they are.
     """
     made = [] if made is None else made
     try:
-        return _scaffold(hub_root, synthetic, unit, plan, made)
-    except BaseException:
-        _undo(made)
+        return _scaffold(hub_root, synthetic, unit, plan, made, labels)
+    except BaseException as exc:
+        note = _kept_note(hub_root, _undo(made))
+        if note and isinstance(exc, RuntimeFailure):
+            raise _with_note(exc, note) from exc
         raise
 
 
-def _scaffold(hub_root, synthetic, unit, plan, made):
+def _scaffold(hub_root, synthetic, unit, plan, made, labels=None):
     guard, real_root, docs = plan.guard, plan.real_root, plan.docs
     primary = unit['primary_path']
     created, skipped = [], []
@@ -584,35 +678,76 @@ def _scaffold(hub_root, synthetic, unit, plan, made):
         if guard.validate_path(unit['name'], '.', force_high=True) != real_root:
             raise PolicyBlocked('scaffold directory changed while it was made')
         pinned = os.fstat(fd)
-        current = os.stat(real_root, follow_symlinks=False)
-        if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (pinned.st_dev, pinned.st_ino):
+
+        def root_is_pinned():
+            # The open descriptor must still be the folder at the validated path: a root moved or replaced
+            # since would take the documents somewhere the registry does not name.
+            try:
+                current = os.stat(real_root, follow_symlinks=False)
+            except OSError:
+                return False
+            return stat.S_ISDIR(current.st_mode) and (current.st_dev, current.st_ino) == (pinned.st_dev, pinned.st_ino)
+
+        def root_is_validated():
+            # Every part of the path is resolved again: a parent swapped for a link changes the answer even
+            # when the last part still names the pinned folder.
+            try:
+                return root_is_pinned() and guard.validate_path(unit['name'], '.', force_high=True) == real_root
+            except PolicyBlocked:
+                return False
+
+        if not root_is_pinned():
             raise PolicyBlocked('scaffold directory changed while it was made')
         for doc, template in docs:
             label = primary + '/' + doc
             if template is None:
                 skipped.append(label)
                 continue
-            target = PolicyGuard(hub_root, synthetic).validate_write_path(unit['name'], doc)
+            writer = PolicyGuard(hub_root, synthetic)
+            _refuse_links(writer, label)
+            target = writer.validate_write_path(unit['name'], doc)
             if target.exists:
                 skipped.append(label)
                 continue
+            # A document that became a link after the check resolves elsewhere: nothing is made there.
+            if target.resolved_path != real_root / doc:
+                raise PolicyBlocked('scaffold path changed while it was made: ' + label)
             body = read_regular_bytes(template)
-            parent_fd, _ = _open_real_dir(target.resolved_path.parent, create=False)
-            try:
+            if labels is not None:
                 try:
-                    out = os.open(target.resolved_path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=parent_fd)
-                except FileExistsError:
-                    skipped.append(label)
-                    continue
-                info = os.fstat(out)
-                made.append(('file', target.resolved_path, (info.st_dev, info.st_ino)))
-                with os.fdopen(out, 'wb') as stream:
-                    stream.write(body)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                created.append(label)
-            finally:
-                os.close(parent_fd)
+                    body = handoff_templates.apply_labels(body.decode('utf-8'), harness_config.default_labels(),
+                                                          labels).encode('utf-8')
+                except ValueError as exc:  # UnicodeDecodeError included: the template is not usable text
+                    raise RuntimeFailure('handoff template cannot take the configured labels') from exc
+            # Made under the validated root's descriptor, by the declared name, never through a link.
+            # Checked just before and again once the file exists (below): the root is still where it was.
+            if not root_is_validated():
+                raise PolicyBlocked('scaffold directory changed while it was made')
+            try:
+                out = os.open(doc, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd)
+            except FileExistsError:
+                skipped.append(label)
+                continue
+            info = os.fstat(out)
+            entry = ('file', real_root / doc, (info.st_dev, info.st_ino), body)
+            index = len(made)
+            made.append(entry + (False,))
+            with os.fdopen(out, 'wb') as stream:
+                stream.write(body)
+                stream.flush()
+                os.fsync(stream.fileno())
+            made[index] = entry + (True,)          # written in full: from now on only the whole body is this run's
+            if not root_is_validated():
+                # The root went elsewhere while the document was written: take it back through the descriptor,
+                # but only while it is the same file and still holds exactly what this run wrote.
+                try:
+                    now = os.stat(doc, dir_fd=fd, follow_symlinks=False)
+                    if (now.st_dev, now.st_ino) == (info.st_dev, info.st_ino) and _same_as_made(doc, body, True, dir_fd=fd):
+                        os.unlink(doc, dir_fd=fd)
+                except OSError:
+                    pass
+                raise PolicyBlocked('scaffold directory changed while it was made')
+            created.append(label)
     except OSError as exc:
         raise PolicyBlocked('scaffold file cannot be created safely') from exc
     finally:
@@ -647,11 +782,36 @@ def _now(options):
     return options.get('_now') or datetime.datetime.now().astimezone().isoformat()
 
 
+class _HeldInterrupts:
+    """Hold SIGINT while the recovery runs; on leaving, the previous handler is back and a held SIGINT goes
+    to it. Off the main thread (where no handler can be set) the handler is left as it is."""
+
+    def __enter__(self):
+        self.previous, self.held = None, False
+        if threading.current_thread() is threading.main_thread():
+            previous = signal.getsignal(signal.SIGINT)
+            if previous is not None:            # None: a handler not set from Python, left as it is
+                self.previous = previous
+                signal.signal(signal.SIGINT, self._hold)
+        return self
+
+    def _hold(self, signum, frame):
+        self.held = True
+
+    def __exit__(self, *exc_info):
+        if self.previous is not None:
+            signal.signal(signal.SIGINT, self.previous)
+            if self.held:
+                signal.raise_signal(signal.SIGINT)
+        return False
+
+
 def _recover(hub_root, layout, registry_path, original, before_digest, after_digest, unit, confirmed, options, log):
     """After a failed update: put this run's registry bytes back, note it in the log, and say what is left.
 
     Returns (error, state): state is the registry's final state ('before' means this run left no unit).
     """
+    _hook(options, '_during_recover')
     backup = layout.output_rel('registry_backup')
     state = _registry_state(registry_path, before_digest, after_digest)
     if state == 'after':
@@ -769,16 +929,16 @@ def run(hub_root, registry, config, options):
     # Built and encoded before the lock: nothing in the write can fail on the line's text.
     line = _changes_line('add-unit', written, confirmed, before_digest, after_digest, _now(options))
     _hook(options, '_before_lock')
+    # A kernel lock: a lock file left by a killed run does not block; only a live writer holding it does.
     with FixedHarnessOutput(hub_root, 'registry_lock') as lock:
-        if lock.before is not None:
-            raise RuntimeFailure('registry lock is held by another writer')
-        with lock.exclusive(json.dumps({'pid': os.getpid()}).encode('utf-8')):
+        with lock.held('registry lock is held by another writer'):
             registry.assert_unchanged()
             previous_backup = read_backup(hub_root)
             made = []
-            if make:
-                data['scaffold'] = scaffold(hub_root, synthetic, written, plan, made)
             log = ChangeLog(hub_root)
+            if make:
+                data['scaffold'] = scaffold(hub_root, synthetic, written, plan, made,
+                                            labels=config['handoff']['labels'] if config else None)
             try:
                 # Inside the recovery block: the backup and the replace can each fail after their bytes landed.
                 write_harness_output(hub_root, 'registry_backup', original)
@@ -789,15 +949,22 @@ def run(hub_root, registry, config, options):
                     raise RuntimeFailure('registry reread does not show the new unit')
                 with log:
                     log.append_line(line)
-            except Exception as exc:
-                failure, state = _recover(hub_root, layout, registry_path, original, before_digest, after_digest,
-                                          written, confirmed, options, log)
-                if state == 'before':
-                    # No unit was added: the previous backup and the tree go back as they were.
-                    if not restore_backup(hub_root, previous_backup):
-                        failure = RuntimeFailure(str(failure) + '; the previous backup could not be put back')
-                    _undo(made)
-                raise failure from exc
+            except BaseException as exc:
+                # An interrupt (Ctrl+C, SystemExit) takes the same recovery as a failure; only a kill or a power
+                # loss can leave the registry replaced without its change line. A Ctrl+C during the recovery
+                # waits for it to end and then goes to the previous handler.
+                with _HeldInterrupts():
+                    failure, state = _recover(hub_root, layout, registry_path, original, before_digest,
+                                              after_digest, written, confirmed, options, log)
+                    if not isinstance(exc, Exception):
+                        failure = RuntimeFailure('registry update was interrupted; ' + str(failure))
+                    if state == 'before':
+                        # No unit was added: the previous backup and the tree go back as they were, except what
+                        # changed since this run made it.
+                        if not restore_backup(hub_root, previous_backup):
+                            failure = RuntimeFailure(str(failure) + '; the previous backup could not be put back')
+                        failure = _with_note(failure, _kept_note(hub_root, _undo(made)))
+                    raise failure from exc
     data.update(written=True, registry_revision_after='sha256:' + after_digest,
                 backup=layout.output_rel('registry_backup'))
     return data, warnings, 0

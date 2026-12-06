@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from registry_schema import closed_yaml, closed_keys, strings
 from harness_paths import validate_relative
+from agent_label import agents_policy
 import harness_layout
 
 POLICY_TOKEN_HUB_DIR = 'P7'
@@ -20,6 +21,8 @@ _BASE_DEFAULTS = {
     'handoff': {
         'labels': {'goal': '현재 목표', 'next': '다음 할 일', 'branches': '진행 중 브랜치', 'questions': '열린 질문', 'done': '완료된 것', 'last_session': '마지막 세션 요약', 'updated': '마지막 업데이트:', 'summary': '**요약:**', 'session_goal': '**목표:**', 'basis': '**기준:**'},
         'context_soft_bytes': 6144, 'context_hard_bytes': 12288, 'session_log_max_lines': 300, 'lock_timeout_seconds': 10,
+        # Agent labels the handoff writers accept (agent_label.agents_policy checks the value).
+        'agents': {'policy': 'open', 'families': []},
     },
     'verify': {'projects': {}},
 }
@@ -63,7 +66,7 @@ def validate_config(value, defaults=None):
     cfg = _merge(value, DEFAULTS if defaults is None else defaults)
     if cfg['version'] != 1:
         raise ValueError('config version must be integer 1')
-    for item in (cfg['stale_days'], cfg['observe']['git_timeout_seconds'], cfg['observe']['platform_timeout_seconds'], *(v for k,v in cfg['handoff'].items() if k != 'labels')):
+    for item in (cfg['stale_days'], cfg['observe']['git_timeout_seconds'], cfg['observe']['platform_timeout_seconds'], *(v for k,v in cfg['handoff'].items() if k not in ('labels', 'agents'))):
         if type(item) is not int or item < 0:
             raise ValueError('config counts must be nonnegative integers')
     if cfg['observe']['git_timeout_seconds'] == 0 or cfg['observe']['platform_timeout_seconds'] == 0 or cfg['handoff']['lock_timeout_seconds'] == 0:
@@ -85,6 +88,10 @@ def validate_config(value, defaults=None):
     for value in cfg['handoff']['labels'].values():
         if not value:
             raise ValueError('empty handoff label')
+        # One line: no break str.splitlines() sees (U+0085, U+2028 and the like included); a label marks a line.
+        if value.splitlines() != [value]:
+            raise ValueError('handoff label spans lines')
+    agents_policy(cfg['handoff']['agents'])
     for target in cfg['deny_targets']:
         closed_keys(target, {'runtime', 'settings_path', 'adapter'}, {'runtime', 'settings_path', 'adapter'})
         if any(type(v) is not str or not v or '\x00' in v for v in target.values()):

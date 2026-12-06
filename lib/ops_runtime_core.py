@@ -1001,6 +1001,41 @@ class FixedHarnessOutput:
                         os.unlink(self.parts[-1],dir_fd=self.parent_fd)
                 except (FileNotFoundError, RuntimeFailure): pass
 
+    def _pinned_entry(self, fd):
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+            raise RuntimeFailure('harness lock is not a single-link regular file')
+        current = self._target()
+        if current is None or (current.st_dev,current.st_ino) != (opened.st_dev,opened.st_ino):
+            raise RuntimeFailure('harness lock changed while it was opened')
+
+    @contextmanager
+    def held(self, busy='harness lock is held by another writer'):
+        """Kernel lock (flock) on the output file for the body of the with-block.
+
+        The file is created when absent (0o600) and never removed; its bytes mean nothing. The kernel drops the
+        lock when the descriptor closes, process death included, so a left file never blocks a later run.
+        A lock already taken raises RuntimeFailure(busy).
+        """
+        fd = None
+        try:
+            try:
+                self.validate_parents()
+                fd = os.open(self.parts[-1], os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600,
+                             dir_fd=self.parent_fd)
+                self._pinned_entry(fd)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise RuntimeFailure(busy) from None
+                self.validate_parents()
+                self._pinned_entry(fd)
+            except (OSError, ValueError) as exc:
+                raise RuntimeFailure('fixed harness lock unavailable') from exc
+            yield
+        finally:
+            if fd is not None: os.close(fd)
+
     def remove(self):
         self.validate_parents()
         self._unchanged_target()

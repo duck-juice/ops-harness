@@ -123,7 +123,7 @@ append는 next·branches·questions·done을 지원한다. complete와 resolve_q
 **요약:** 2–3문장
 ```
 
-필수 목표·요약 라벨은 설정을 따른다. 빠진 권장 필드는 형식 경고다. `--agent` 원문은 helper가 `lib/agent_label.py` 규칙으로 정규화하며, 결과는 `../../bin/sm-label`로 미리 확인할 수 있다. 본문에 헤더·구분자 주입, CRLF, unknown 라벨을 허용하지 않는다. `--force-unknown`은 명시적인 새 계열 온보딩용이며 checker 실패를 성공이라 표시하지 않는다.
+필수 목표·요약 라벨은 설정을 따른다. 빠진 권장 필드는 형식 경고다. `--agent` 원문은 helper가 허브 설정의 에이전트 정책(`handoff.agents`)과 `lib/agent_label.py` 규칙으로 판정한다. 내장 계열(`claude`, `codex`, `hermes`, `antigravity`, `grok`, `openai`)이 아닌 에이전트는 자유 표기 대신 소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`을 넘긴다(자유 표기에 내장 계열 이름이 들어 있으면 그 계열로 기록된다). 정책이 `closed`인 허브는 내장 계열과 설정의 `handoff.agents.families`에 있는 계열만 받으며, 설정은 사람이 고친다. 결과는 `../../bin/sm-label`로 미리 확인할 수 있다. 본문에 헤더·구분자 주입, CRLF, unknown 라벨을 허용하지 않는다. `--force-unknown`은 명시적인 새 계열 온보딩용이며 checker 실패를 성공이라 표시하지 않는다.
 
 허브 블록의 `**기준:** registry_revision=sha256:<hex>; policy=sha256:<hex>`는 현재 등록부 revision과 허브 정책 파일(허브 루트 AGENTS.md) 바이트로 자동 생성한다. 사용자가 준 임의 기준 줄은 거부한다. high 읽기 확인 사실은 `--high-confirmation '[{"unit":"exact-high","purpose":"확인된 목적","scope":"읽은 범위"}]'`로 입력한다. 이는 기록만 하며 쓰기 권한을 넓히지 않는다.
 

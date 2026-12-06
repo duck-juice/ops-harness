@@ -76,6 +76,10 @@ with tempfile.TemporaryDirectory() as td:
     check('label: 옵션 삼키기', run('sm-label', '--header', '--at', '--strict', 'x').returncode, 2)
     check('label: 개행 주입', run('sm-label', '--header', '--at', '2031-01-15 10:00\n### 위조',
           'Codex').returncode, 2)
+    # str.splitlines() 의 줄 경계(U+0085·U+2028·U+2029)도 개행이다
+    for mark in ('\u0085', '\u2028', '\u2029'):
+        check('label: 줄 경계 %r 주입' % mark, run('sm-label', '--header', '--at', '2031-01-15 10:00',
+              'Codex' + mark + '### 위조').returncode, 2)
     r = run('sm-label', '--header', '--at', '2031-01-15 10:00', 'Gemini 3.6 Flash')
     check('label: 헤더 출력', r.stdout.strip(),
           '### 2031-01-15 10:00 | antigravity/gemini-3.6-flash')
@@ -91,16 +95,17 @@ with tempfile.TemporaryDirectory() as td:
 
     # ── 정책 거부 (쓰기 전 — 파일 무변경) ─────────────────────
     before = log.read_bytes()
-    check('정책: unknown 거부', run('sm-logblock', str(log), '--agent', 'mystery', stdin=BODY).returncode, 3)
-    check('정책: agy 구형 거부', run('sm-logblock', str(log), '--agent',
-          'Antigravity (Gemini 3.1 Pro)', stdin=BODY).returncode, 3)
-    check('정책: agy Claude 거부', run('sm-logblock', str(log), '--agent',
-          'Antigravity (Claude Opus 4.6)', stdin=BODY).returncode, 3)
+    # 기본 정책(open)은 정규형이 아닌 미상 표기만 거부한다(`mystery` 같은 정규형은 그대로 받는다).
+    check('정책: unknown 거부', run('sm-logblock', str(log), '--agent', 'Mystery Tool (x)', stdin=BODY).returncode, 3)
     check('정책: 거부 시 파일 무변경', log.read_bytes(), before)
-    check('정책: agy 라이브 허용', run('sm-logblock', str(log), '--agent',
-          'agy (Gemini 3.6 Flash)', stdin=BODY).returncode, 0)
-    check('정책: --force-unknown', run('sm-logblock', str(log), '--agent', 'novel-agent',
+    # antigravity 는 모델 제한이 없다 — 어떤 모델 표기든 정규화한 라벨로 기록한다.
+    for agy in ('Antigravity (Gemini 3.1 Pro)', 'Antigravity (Claude Opus 4.6)', 'agy (Gemini 3.6 Flash)'):
+        check('정책: agy 모델 제한 없음 %r' % agy, run('sm-logblock', str(log), '--agent', agy,
+              stdin=BODY).returncode, 0)
+    check('정책: 정규형 다른 에이전트', run('sm-logblock', str(log), '--agent', 'mystery', stdin=BODY).returncode, 0)
+    check('정책: --force-unknown', run('sm-logblock', str(log), '--agent', 'Novel Agent (x)',
           '--force-unknown', stdin=BODY).returncode, 0)
+    check('정책: --force-unknown 블록은 검사 실패', run('sm-logblock', str(log), '--check', '--top', '1').returncode, 3)
 
     # ── 본문 주입 차단 ────────────────────────────────────────
     check('본문: ### 주입', run('sm-logblock', str(log), '--agent', 'Codex',
@@ -153,8 +158,10 @@ with tempfile.TemporaryDirectory() as td:
     d10 = td / 'j'; d10.mkdir(exist_ok=True); rlog = fresh_log(d10)
     check('r3: CRLF stdin 거부', run('sm-logblock', str(rlog), '--agent', 'Codex',
           stdin='**목표:** t\r\n**요약:** t\n').returncode, 2)
-    check('r3: agy 혼합 거부', run('sm-logblock', str(rlog), '--agent',
-          'Antigravity (Claude Opus 4.6) Gemini 3.6 Flash', stdin=BODY).returncode, 3)
+    r = run('sm-logblock', str(rlog), '--agent', 'Antigravity (Claude Opus 4.6) Gemini 3.6 Flash',
+            '--at', '2031-01-15 16:00', stdin=BODY)
+    check('r3: agy 혼합 표기는 정규화해 기록', (r.returncode, r.stdout.strip()),
+          (0, '### 2031-01-15 16:00 | antigravity/gemini-3.6-flash'))
     check('r3: --check+쓰기옵션 배타', run('sm-logblock', str(rlog), '--check',
           '--agent', 'mystery').returncode, 2)
     check('r3: 상대경로 거부', run('sm-logblock', 'SESSION_LOG.md', '--agent', 'Codex',

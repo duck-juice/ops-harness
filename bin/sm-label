@@ -7,7 +7,13 @@
   sm-label --header <AI명>       → `### {지금} | {라벨}` 한 줄 (조회용)
   sm-label --header --at "2031-01-15 14:05" <AI명>   → 시각 고정(테스트용)
 
-exit: 0 정상(미상 포함) · 2 사용법·입력 오류 · 3 --strict 에서 미상
+exit: 0 정상(미상 포함) · 2 사용법·입력 오류 · 3 --strict 에서 미상 · 70 실행기·의존성 없음(진입 규칙)
+
+진입 규칙이 먼저다: 다른 sm-* 처럼 PyYAML 을 import 할 수 없으면 배치의 실행기로 한 번 다시 실행하고,
+그것도 안 되면 판정 전에 `E_INTERNAL executor or dependencies unavailable` 한 줄과 exit 70 으로 끝난다.
+그 뒤 판정은 이 코어가 속한 허브(다른 sm-* 와 같은 허브 루트 규칙: OPS_HUB_ROOT 또는 코어의 부모)의
+설정 `handoff.agents` 정책을 따른다. 허브나 설정을 읽지 못하면 stderr 에 한 줄 알리고
+기본 정책(open, families 없음)으로 판정한다.
 
 인자 파싱을 손으로 짜지 않는다 — 손 파서는 `--at` 이 다음 옵션을 값으로 삼켜
 `--strict` 를 무효화하거나(`### --strict | unknown/mystery`), `--at` 에 개행을 넣으면
@@ -27,7 +33,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'lib'))
 from entry_guard import ensure_runtime  # noqa: E402
 
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
-from agent_label import normalize, format as fmt, is_valid  # noqa: E402
+from agent_label import agents_policy, label_for, is_valid_for  # noqa: E402
+from harness_bridge import ConsumerFailure, configuration  # noqa: E402
 
 MAX_RAW = 200        # AI명 길이 상한 — 세션 요약을 이 필드에 붓는 것을 막는다
 STAMP_RE = re.compile(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')
@@ -40,12 +47,24 @@ def die(msg, code=2):
 
 
 def clean(text, what):
-    """제어문자·개행을 거부한다. 헤더 줄에 들어가면 블록 구조가 깨진다."""
+    """제어문자·개행을 거부한다. 헤더 줄에 들어가면 블록 구조가 깨진다.
+    str.splitlines() 가 줄바꿈으로 보는 U+0085·U+2028·U+2029 도 개행이다."""
     text = unicodedata.normalize('NFKC', text)
-    bad = [c for c in text if c in '\n\r' or ord(c) < 32 or ord(c) == 0x7f]
+    bad = [c for c in text if c in '\n\r\x85\u2028\u2029' or ord(c) < 32 or ord(c) == 0x7f]
     if bad:
         die('%s 에 개행·제어문자가 있습니다 (%r)' % (what, bad[:3]))
     return text.strip()
+
+
+def hub_policy():
+    """The agent policy of this core's hub; the default policy when the hub or its config cannot be read."""
+    try:
+        return agents_policy(configuration()['handoff']['agents'])
+    except Exception as exc:  # noqa: BLE001 - a preview never fails on the hub; it says so and goes on
+        reason = str(exc) if isinstance(exc, ConsumerFailure) else getattr(exc, 'error_code', type(exc).__name__)
+        print('[label] 허브 설정을 읽지 못해 기본 정책(open)으로 판정합니다: %s' % ' '.join(str(reason).split()),
+              file=sys.stderr)
+        return agents_policy(None)
 
 
 def valid_stamp(s):
@@ -80,12 +99,17 @@ if len(raw) > MAX_RAW:
     die('AI명이 %d자를 넘습니다(%d자). 세션 요약은 **요약:** 필드에 씁니다.'
         % (MAX_RAW, len(raw)))
 
-label = fmt(*normalize(raw))
-valid = is_valid(label)
+policy = hub_policy()
+label = label_for(raw, policy)
+valid = is_valid_for(label, policy)
 
 if not valid:
-    print('[label] 미상 — %r → %r. lib/agent_label.py 의 _FAMILY_ALIASES 를 확인하십시오.'
-          % (raw[:80], label), file=sys.stderr)
+    if policy.open:
+        fix = '내장 계열이 아니면 소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`로 넘기십시오.'
+    else:
+        fix = ('이 허브는 에이전트 계열을 닫아 두었습니다(handoff.agents.policy: closed). '
+               '허브 설정의 `handoff.agents.families`에 계열을 더하십시오.')
+    print('[label] 미상 — %r → %r. %s' % (raw[:80], label, fix), file=sys.stderr)
     if args.strict:
         raise SystemExit(3)
 

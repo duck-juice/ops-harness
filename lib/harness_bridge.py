@@ -103,7 +103,11 @@ class OpsClient:
             raise ConsumerFailure('ops %s unavailable: %s' % (command, type(exc).__name__)) from exc
         try:
             # The producer owes exactly one JSON line. Never display failed stdout.
-            lines = result.stdout.splitlines()
+            # Only LF ends it: JSON strings may carry U+2028 and the other separators raw, and
+            # str.splitlines would cut the line there.
+            lines = result.stdout.split('\n')
+            if lines and lines[-1] == '':
+                lines.pop()
             if len(lines) != 1:
                 raise ValueError('not a single JSON line')
             envelope = json.loads(lines[0])

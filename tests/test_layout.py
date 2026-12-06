@@ -448,6 +448,49 @@ class OverlapTests(Hub):
         self.write('registry=%s\n' % (outputs['registry_backup'][:-1]))
         self.assertEqual(self.load().rel('registry'), outputs['registry_backup'][:-1])
 
+    def test_written_files_are_not_hub_files(self):
+        # A file key or fixed output equal to, inside or above a hub handoff document, the policy, its pointer or
+        # the entry link would be replaced by the harness (a scan would write its report over CONTEXT.md).
+        hub = DEFAULTS['hub_handoff_dir']
+        state = DEFAULTS['state_dir']
+        kept = [hub + '/' + name for name in hl.HUB_HANDOFF_DOCS] + [hl.POLICY_FILE, hl.POINTER_FILE, hl.ENTRY_NAME]
+        for item in kept:
+            for key in ('registry', 'config', 'schedule', 'registry_report'):
+                for value in (item, item.swapcase(), item + '/x'):
+                    with self.subTest(key=key, value=value):
+                        self.assert_invalid('%s=%s\n' % (key, value))
+        # The executor and the fixed outputs, with the hub handoff folder moved inside the state folder.
+        for name in hl.HUB_HANDOFF_DOCS:
+            with self.subTest(executor=name):
+                self.assert_invalid('hub_handoff_dir=%s/hub\nexecutor=%s/hub/%s\n' % (state, state, name))
+        for kind, (key, name) in hl.OUTPUTS.items():
+            if name is None:
+                continue
+            for doc in hl.HUB_HANDOFF_DOCS:
+                with self.subTest(kind=kind, doc=doc):
+                    self.assert_invalid('hub_handoff_dir=%s/hub\n%s=%s/hub/%s\n' % (state, key, state, doc))
+        # A fixed output placed where the hub file is a folder on its way (the pointer as a ledger folder).
+        self.assert_invalid('ledger_dir=%s\n' % hl.POINTER_FILE)
+        # The archives of the hub handoff documents (the rollover writes CONTEXT.archive.md; the hub document
+        # pattern reads the other archive names too) are hub files as well: a scan would replace the archive.
+        for name in ('CONTEXT.archive.md', 'SESSION_LOG.archive.md', 'DECISIONS-archive.md', 'SESSION_LOG-archive-2030.md'):
+            for key in ('registry', 'config', 'schedule', 'registry_report'):
+                for value in (hub + '/' + name, hub + '/' + name.swapcase(), hub + '/' + name + '/x'):
+                    with self.subTest(key=key, value=value):
+                        self.assert_invalid('%s=%s\n' % (key, value))
+            with self.subTest(executor=name):
+                self.assert_invalid('hub_handoff_dir=%s/hub\nexecutor=%s/hub/%s\n' % (state, state, name))
+            with self.subTest(ledger=name):
+                self.assert_invalid('hub_handoff_dir=%s/hub\nledger_dir=%s/hub/%s\n' % (state, state, name))
+        # Near names stay valid.
+        for name in ('CONTEXT.archive.md.report', 'CONTEXT.archived.md', 'NOTES.archive.md'):
+            self.write('registry_report=%s/%s\n' % (hub, name))
+            self.assertEqual(self.load().rel('registry_report'), hub + '/' + name)
+        self.write('registry_report=%s/CONTEXT.md.report\n' % hub)
+        self.assertEqual(self.load().rel('registry_report'), hub + '/CONTEXT.md.report')
+        self.write('registry_report=%s/AGENTS.md\n' % state)
+        self.assertEqual(self.load().rel('registry_report'), state + '/AGENTS.md')
+
     def test_default_and_legacy_layouts_pass_output_checks(self):
         self.assertEqual(self.load().rel('registry'), DEFAULTS['registry'])
         self.write(lf.LEGACY_OVERRIDE)
@@ -793,6 +836,11 @@ PYTHON_ONLY = (
     ('file-key-shared', ('config=%s\n' % DEFAULTS['registry']).encode()),
     # C1: the registry may not be a fixed output (the change log would be appended to it).
     ('registry-is-output', ('registry=%s/%s\n' % (DEFAULTS[hl.OUTPUTS['registry_changes'][0]], hl.OUTPUTS['registry_changes'][1])).encode()),
+    # The written files against the hub's own files (handoff documents, policy, pointer, entry link).
+    ('report-is-hub-context', ('registry_report=%s/CONTEXT.md\n' % DEFAULTS['hub_handoff_dir']).encode()),
+    ('report-is-hub-archive', ('registry_report=%s/CONTEXT.archive.md\n' % DEFAULTS['hub_handoff_dir']).encode()),
+    ('config-is-policy', ('config=%s\n' % hl.POLICY_FILE).encode()),
+    ('executor-is-hub-log', ('hub_handoff_dir=%s/hub\nexecutor=%s/hub/SESSION_LOG.md\n' % (STATE, STATE)).encode()),
     # bash folds ASCII case only; NFC/NFD (and non-ASCII case) variants of state_dir stay Python-only.
     ('state-nfd-variant', ('vault_dir=%s\nstate_dir=%s/s\n' % (
         unicodedata.normalize('NFC', '자료'), unicodedata.normalize('NFD', '자료'))).encode('utf-8')),

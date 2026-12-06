@@ -135,12 +135,32 @@ for phrase in ('`primary_path`는 스캔 후보의 `path` 그대로', '등록 �
     check('setup 등록 경로 %r' % phrase, phrase in step4)
 check('setup: 경로를 이름으로 만들라는 문장 없음', '경로는 `<projects_dir>/<이름>`이다' not in setup)
 
-# C11: 같은 디스크 확인, 목적지가 없을 때만 mv -n, 옮긴 뒤 확인.
+# C11: 원본이 실제 폴더인지, 같은 디스크인지 먼저 확인하고, 새 위치가 폴더여도 안으로 들어가지 않는
+# 이름 바꾸기로 옮기고, 옮긴 뒤 확인한다. 명령 블록에 mv가 없다(mv -n은 폴더 목적지 안으로 넣는다).
 step3 = setup[setup.index('### 3. 프로젝트 모으기'):setup.index('### 4. 등록')]
-for phrase in ('같은 디스크', 'stat -c %d', 'stat -f %d', 'mv -n', '복사 뒤 원본 삭제', '이번에는 옮기지 않',
-               '원래 위치가 없어지고 새 위치가 생겼는지'):
+for phrase in ('같은 디스크', 'stat -c %d', 'stat -f %d', '복사 뒤 원본 삭제', '이번에는 옮기지 않',
+               '원래 위치가 없어지고 새 위치가 생겼는지', '`mv`는 쓰지 않는다',
+               '`mv -n`은 새 위치가 이미 폴더이면 원본을 그 안에 넣고도 성공으로 끝난다',
+               "python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' \"<원래 위치>\" \"<새 위치>\"",
+               '새 위치가 비어 있지 않은 폴더나 파일이면, 다른 디스크이면 오류로 멈추고 원본은 그대로다',
+               '안으로 들어가지 않는다', '오류가 나면 4번을 하지 않고',
+               '끝의 `/`를 뗀다', '링크를 끊긴 채 남긴다', '끝의 `/`를 뗀 경로다',
+               '비어 있지 않은 폴더나 파일이 있으면 실패한다', '검사 뒤에 생긴 빈 폴더는 대신하지만 그 안으로 들어가지 않고 잃는 것이 없다'):
     check('setup 이동 %r' % phrase, phrase in step3)
-check('setup: 확인 없는 mv 없음', re.search(r'(?<![\w-])mv (?!-n)', setup) is None)
+check('setup 이동: 끝의 슬래시 제거 안내가 첫 명령보다 먼저', 0 <= step3.find('끝의 `/`를 뗀다') < step3.find('원래 위치가 실제 폴더인지'))
+check('setup 이동: 옛 "같은 이름이 있으면 멈춘다"만의 규칙 없음', '덮어쓰거나 합치지 않는다. 이름 바꾸기는' in step3)
+blocks = re.findall(r'^```bash\n(.*?)^```', step3, re.M | re.S)
+check('setup 이동: 명령 블록 4개', len(blocks) == 4, repr(len(blocks)))
+check('setup 이동: 명령 블록에 mv 없음', all(re.search(r'(?<![\w-])mv(?![\w-])', block) is None for block in blocks))
+check('setup 이동: 이름 바꾸기 전에 원본 확인과 새 위치 부재 확인',
+      len(blocks) == 4 and 'test -d "<원래 위치>" && test ! -L "<원래 위치>"' in blocks[0]
+      and 'test ! -e "<새 위치>" && test ! -L "<새 위치>" && python3 ' in blocks[2])
+check('setup 이동: 사후 확인은 원본 없음과 새 위치 폴더(링크 아님)',
+      len(blocks) == 4 and all(part in blocks[3] for part in (
+          'test ! -e "<원래 위치>"', 'test ! -L "<원래 위치>"', 'test -d "<새 위치>"', 'test ! -L "<새 위치>"', 'echo moved')))
+check('setup 이동: 확인 순서 폴더 확인, 디스크 확인, 이동, 사후 확인',
+      0 <= step3.find('원래 위치가 실제 폴더인지') < step3.find('같은 디스크인지 확인한다') < step3.find('이름을 바꿔 옮긴다')
+      < step3.find('옮긴 뒤 원래 위치가 없어지고'))
 
 # CF3: scan의 보고서 쓰기는 확인 없이 한다.
 rules = setup[setup.index('## 규칙'):setup.index('## 중간에 끊겼을 때')]
@@ -152,17 +172,29 @@ for phrase in ('`registry text shape is not editable`', 'LF 줄 끝', '최상위
                '값을 바꿔 다시 시도하지 않고 사용자에게 알린다', 'bootstrap 응답'):
     check('setup 등록 오류 %r' % phrase, phrase in step4)
 
-# A4: 기록 도구는 정해진 에이전트 계열만 받는다. 첫 기록 전에 라벨을 확인하고, 거부되면 알리고 건너뛴다.
+# A4: 기록 도구는 허브 설정의 에이전트 정책(handoff.agents)으로 --agent를 판정한다. 내장 계열이 아니면
+# 소문자 정규형을 넘기고, 첫 기록 전에 sm-logblock --dry-run으로 확인한다. 종료 코드 3(closed)이면 사용자에게
+# 설정의 families에 계열을 더해 달라고 알리고(설정은 사람이 고친다) 첫 기록을 건너뛴다.
 step5 = setup[setup.index('### 5. 첫 기록'):setup.index('### 6. 완료 표시')]
-label_check = step5.find(PREFIX + 'sm-label --strict')
-check('setup: 첫 기록 전 sm-label --strict 확인', 0 <= label_check < step5.find(PREFIX + 'sm-context-write'))
-for phrase in ('사실대로 알리', '첫 기록을 건너뛰고', '완료 표시', '첫 기록 없이도', '`--dry-run`'):
+dry_run = step5.find(PREFIX + "sm-logblock <SESSION_LOG.md 절대경로> --agent '<AI명>' --title '첫 세팅' --dry-run")
+check('setup: 첫 기록 전 sm-logblock --dry-run 확인', 0 <= dry_run < step5.find(PREFIX + 'sm-context-write'))
+check('setup: sm-label --strict 선확인 없음', 'sm-label --strict' not in setup)
+for phrase in ('`handoff.agents`', '소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`', '종료 코드 3',
+               '`handoff.agents.policy: closed`', '`handoff.agents.families`에 이 계열을 더해 달라고',
+               '설정 파일은 사람이 고친다. 에이전트가 고치지 않는다.', '사실대로 알리', '첫 기록을 건너뛰고',
+               '완료 표시', '첫 기록 없이도'):
     check('setup 첫 기록 라벨 %r' % phrase, phrase in step5)
 force = [line for line in setup.splitlines() if '--force-unknown' in line]
 check('setup: --force-unknown은 쓰지 않는다고만 적음', all('쓰지 않는다' in line for line in force), repr(force[:2]))
 report = setup[setup.index('## 완료 보고'):]
-for phrase in ('첫 기록은 남기지 못했고', '계열을 더해야 한다', '세션 라벨 규칙'):
+for phrase in ('첫 기록은 남기지 못했고', '`handoff.agents.families`에 계열을 더해야 한다', '세션 라벨 규칙'):
     check('setup 완료 보고 %r' % phrase, phrase in report)
+closer_agent = next((line for line in closer.splitlines() if '`--agent` 원문은' in line), '')
+for phrase in ('`handoff.agents`', '소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`', '`closed`',
+               '`handoff.agents.families`', '사람이 고친다'):
+    check('closer --agent 규칙 %r' % phrase, phrase in closer_agent)
+check('스킬: 코어 상수를 고치라는 안내 없음',
+      not any('_FAMILY_ALIASES' in text or 'AGY_LIVE_MODELS' in text for text in (setup, closer)))
 
 # AF4: 등록으로 등록부가 바뀌므로 완료 표시 전에 보고서를 다시 만든다.
 step6 = setup[setup.index('### 6. 완료 표시'):setup.index('### 7. 매일 쓰는 법')]
@@ -173,8 +205,26 @@ check('setup: 완료 표시 전 scan 재실행', 0 <= rescan < step6.find(PREFIX
 blocked = next((line for line in step4.splitlines() if line.startswith('| `E_POLICY_BLOCKED`')), '')
 for phrase in ('`do_not_read`', '폴더가 아닌 파일', '하위 폴더로 좁히', '다른 경로'):
     check('setup E_POLICY_BLOCKED %r' % phrase, phrase in blocked)
+# AF5: 문서만 막힌 경우와 폴더 전체가 막힌 경우는 오류 문구(handoff path is denied)가 같다. handoff_docs를 빈 목록으로
+# 바꿔 다시 검사해 가르고, 폴더가 막혔으면 문서를 빼도 소용없다고 적는다.
+for phrase in ('`handoff path is denied`로 같으므로 문구로 가르지 못한다', '`handoff_docs`만 `[]`로 바꿔 `--dry-run`을 다시',
+               '통과하면 문서만 막힌 것이다', '프로젝트 폴더 자체가 거부 범위', '문서를 빼도 소용없다'):
+    check('setup E_POLICY_BLOCKED 구분 %r' % phrase, phrase in blocked)
+# W3: 기본 거부 목록이 프로젝트 폴더 자체를 덮으면 E_REGISTRY_INVALID(unit primary path is default denied)로 끝난다.
+for phrase in ('`E_REGISTRY_INVALID`(`unit primary path is default denied`)', '기본 거부 목록이 문서만 덮음'):
+    check('setup 기본 거부 오류 구분 %r' % phrase, phrase in blocked)
+invalid = next((line for line in step4.splitlines() if line.startswith('| `E_REGISTRY_INVALID`(그 밖)')), '')
+check('setup E_REGISTRY_INVALID: 기본 거부 목록이 폴더를 덮는 경우', '`unit primary path is default denied`' in invalid)
 usage = next((line for line in step4.splitlines() if line.startswith('| `E_USAGE`')), '')
 check('setup E_USAGE: --confirmed 길이·한 줄', '200자' in usage and '한 줄' in usage)
+
+# S5: 새 프로젝트의 기본 길은 --dry-run --scaffold로 본 뒤 --scaffold로 등록한다. 폴더 없이 등록된 뒤에는 같은 이름으로
+# 다시 등록할 수 없고(duplicate), 폴더가 생기기 전에는 기록 도구가 막히며, 폴더가 생기면 없는 문서는 --init으로만 만든다.
+for phrase in ('먼저 `--dry-run --scaffold`로 무엇이 만들어질지 보여 주고, 확인을 받아 `--scaffold`로 등록한다',
+               '`E_POLICY_BLOCKED`로 거부한다', '`add-unit --scaffold`를 다시 실행할 수 없다(`duplicate normalized name`)',
+               '할 수 있는 일:', '하지 않는 일:', '--agent \'<AI명>\' --init`', '에이전트가 폴더를 대신 만들지 않고',
+               '다른 이름으로 다시 등록하지 않는다'):
+    check('setup 폴더 없이 등록 %r' % phrase, phrase in step4)
 
 # CF4 후속: dry-run이 만들 것은 data.scaffold.would_create로 본다. W_MISSING_ROOT는 --scaffold가 없을 때만.
 would = [line for line in step4.splitlines() if '`data.scaffold.would_create`' in line]
@@ -185,10 +235,31 @@ check('setup: W_MISSING_ROOT는 --scaffold가 없을 때만',
       bool(missing) and all('`--scaffold`를 뺀' in line or '`--scaffold`도 없' in line for line in missing),
       repr([line[:60] for line in missing]))
 
-# AF3: 실행기 오류 안내는 init의 반쯤 만든 venv 재생성과 --executor 교체를 따른다.
+# AF3: 실행기 오류 안내는 init의 못 쓰는 기본 venv 처리(지우지 않고 옆으로 옮긴 뒤 새로 만든다)와 외부 Python의
+# --executor 교체를 따른다. 기본 venv는 init 재실행으로 복구되므로 --executor는 외부 Python 경로일 때만 필요하다.
 executor = next((line for line in setup.splitlines() if line.startswith('| `E_INTERNAL executor')), '')
-for phrase in ('pip', '덮어쓰지 않고 멈춘다', PREFIX + 'init --executor <python 경로>', '바꾼다'):
+for phrase in ('pip', '덮어쓰지 않고 멈춘다', PREFIX + 'init --executor <python 경로>', '바꾼다',
+               '그 폴더를 지우지 않고 같은 폴더 안의 다른 이름으로 옮겨 두고 새로 만든다', '옮긴 폴더는 `init` 출력에 나오므로',
+               '시간 초과이면 `init`은 기존 venv를 건드리지 않고 오류로 끝나니', '그 전에 빠진 폴더와 진입 링크는 만들었을 수 있다',
+               '실행기 파일이 외부 Python 경로를 가리키는데'):
     check('setup 실행기 안내 %r' % phrase, phrase in executor)
+check('setup 실행기 안내: 외부 Python일 때만 --executor 문장', 0 <= executor.find('외부 Python 경로를 가리키는데') < executor.find('--executor'))
+check('setup 실행기 안내: 옛 재생성 문구 없음', '반쯤 만들어진' not in executor)
+check('setup 실행기 안내: 시간 초과에 아무것도 바꾸지 않는다는 문구 없음', '아무것도 바꾸지 않고 오류로' not in executor)
+
+# S3: 스캔은 파일 내용을 에이전트에게 전하지 않지만 등록된 git 프로젝트는 git이 작업 트리 상태를 확인한다.
+for phrase in ('`../../bin/ops scan`도 파일 내용을 에이전트에게 전하지 않는다', '등록된 git 프로젝트의 변경 여부만 본다',
+               '(`git status`)', '`high` 프로젝트는 허브 설정으로 켠 경우에만'):
+    check('setup 스캔 관측 범위 %r' % phrase, phrase in rules)
+check('setup: 스캔 설명이 프로젝트 파일을 건드리지 않는다고만 하지 않음', '프로젝트 파일은 건드리지 않고' not in step3
+      and '프로젝트 파일을 바꾸지 않고 내용도 에이전트에게 전하지 않는다' in step3)
+
+# S4: Claude Code·Codex 밖의 에이전트에는 정책 확인법(README와 같다)과 소문자 정규형 --agent를 알린다.
+step2 = setup[setup.index('### 2. 쓰는 에이전트와 여는 위치'):setup.index('### 3. 프로젝트 모으기')]
+for phrase in ('Claude Code와 Codex 말고 다른 에이전트', '임의의 표식 한 줄', '도구를 쓰지 말고 그 값을 답하라고',
+               '`session-manager-opener`가 있는지', '에이전트가 정책 파일을 고치지 않는다',
+               '소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`', '(5단계)'):
+    check('setup 다른 에이전트 안내 %r' % phrase, phrase in step2)
 
 print('skill_contract: PASS %d / FAIL %d' % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

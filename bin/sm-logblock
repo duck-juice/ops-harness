@@ -13,12 +13,12 @@
   - 쓰기는 같은 디렉토리 임시 파일 + fsync + os.replace — 중간 실패가 원본을 절단하지 않는다.
   - O_EXCL JSON lock, E1 timeout; lock -> reread -> merge -> atomic replace.
   - 심링크·다른 파일명 거부, 헤더 없는 비어 있지 않은 파일 거부, CRLF 파일 거부.
-  - unknown 라벨은 **쓰기 전에** 거부한다(exit 3) — 자기 checker 가 거부할 블록을
-    만들지 않는다. 정말 새 에이전트면 `--force-unknown` 으로 명시 우회.
-  - agy 라이브 정책: antigravity 계열은 AGY_LIVE_MODELS 의 모델만 새로 기록한다.
-    그 밖의 모델(Claude·구형 Gemini)은 역사 기록 파싱용이며 새로 쓰지 않는다.
+  - 라벨은 허브 설정 `handoff.agents` 의 정책으로 판정한다(lib/agent_label.py 의 label_for).
+    미상 라벨은 **쓰기 전에** 거부한다(exit 3) — 자기 checker 가 거부할 블록을
+    만들지 않는다. `--force-unknown` 은 미상 기록을 명시 허용하며 그 블록은 검사에서 실패한다.
+  - `--check` 의 헤더 계열도 같은 정책으로 본다.
 
-exit: 0 정상 · 2 사용법·입력·IO 오류 · 3 정책 거부(unknown·agy)·검사 불합격
+exit: 0 정상 · 2 사용법·입력·IO 오류 · 3 정책 거부(미상 라벨)·검사 불합격
 """
 import sys
 import os
@@ -37,7 +37,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'lib'))
 from entry_guard import ensure_runtime  # noqa: E402
 
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
-from agent_label import normalize, format as fmt, is_valid, FAMILIES
+from agent_label import agents_policy, family_pattern, label_for, is_valid_for
 from handoff_writer import ManagedTarget
 from handoff_io import LockTimeout
 from handoff_transform import format_warnings, rollover_log
@@ -54,12 +54,14 @@ def _is_log_header(line):
     # 새 파일은 suffix 없이 생성한다(closer 표준).
     s = line.strip()
     return s == LOG_HEADER or s.startswith(LOG_HEADER + ' ') or s.startswith(LOG_HEADER + ' —')
-CANON_RE = re.compile(
-    r'^### (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) \| (' + '|'.join(FAMILIES) +
-    r')(?:/[a-z0-9][a-z0-9.\-]*)?(?: — [^\r\n]+)?$'
-)
-# 라이브 agy 허용 모델 — 역사 파싱(lib)과 달리 writer 는 이것만 새로 쓴다
-AGY_LIVE_MODELS = frozenset(('gemini-3.6-flash',))
+
+
+def canon_re(policy):
+    """Block header pattern; the family part follows the hub's agent policy."""
+    return re.compile(
+        r'^### (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) \| ' + family_pattern(policy) +
+        r'(?:/[a-z0-9][a-z0-9.\-]*)?(?: — [^\r\n]+)?$'
+    )
 
 
 def die(msg, code=2):
@@ -68,8 +70,9 @@ def die(msg, code=2):
 
 
 def clean(text, what):
+    # str.splitlines() 가 줄바꿈으로 보는 U+0085·U+2028·U+2029 도 거부한다 — 헤더가 두 줄로 읽힌다.
     text = unicodedata.normalize('NFKC', text)
-    bad = [c for c in text if c in '\n\r' or ord(c) < 32 or ord(c) == 0x7f]
+    bad = [c for c in text if c in '\n\r\x85\u2028\u2029' or ord(c) < 32 or ord(c) == 0x7f]
     if bad:
         die('%s 에 개행·제어문자가 있습니다 (%r)' % (what, bad[:3]))
     return text.strip()
@@ -174,6 +177,7 @@ try:
 except Exception as exc:
     raise SystemExit(cli_error(exc))
 REQUIRED_FIELDS = (managed.config['handoff']['labels']['session_goal'], managed.config['handoff']['labels']['summary'])
+POLICY = agents_policy(managed.config['handoff']['agents'])
 
 # ── --check : 블록 단위 검사 ──────────────────────────────────
 if args.check:
@@ -188,9 +192,10 @@ if args.check:
         print('[logblock] 블록 %d개뿐 — --top %d 요구 미달' % (len(blocks), args.top))
         raise SystemExit(3)
     bad = []
+    header_re = canon_re(POLICY)
     for lines, start in scope:
         head = lines[0] if lines else ''
-        m = CANON_RE.match(head)
+        m = header_re.match(head)
         if not m:
             bad.append((start, head or '(빈 블록)'))
             continue
@@ -219,25 +224,19 @@ if not raw:
 if len(raw) > 200:
     die('AI명이 200자를 넘습니다(%d자). 세션 요약은 **요약:** 필드에 씁니다.' % len(raw))
 
-family, model = normalize(raw)
-label = fmt(family, model)
-if not is_valid(label) and not args.force_unknown:
-    die('미상 라벨 %r (원문 %r). 기록하면 검사가 거부하는 블록이 됩니다. '
-        'lib/agent_label.py 의 _FAMILY_ALIASES 에 계열을 추가하거나, 정말 새 '
-        '에이전트면 --force-unknown 을 쓰십시오.' % (label, raw[:60]), 3)
-if not is_valid(label) and args.force_unknown:
-    print('[logblock] 경고: unknown 라벨 %r 을 기록합니다. _FAMILY_ALIASES 에 계열을 '
-          '추가하기 전까지 `--check --top` 전방 게이트는 이 블록에서 실패합니다(의도된 '
-          '마찰 — 방치 방지).' % label, file=sys.stderr)
-if family == 'antigravity':
-    low_raw = raw.lower()
-    if re.search(r'(?<!\w)claude(?!\w)|gemini[\s\-]*3\.[15]', low_raw):
-        die('agy 라이브 정책 위반: 원문 %r 에 금지 토큰(claude 또는 구형 gemini)이 있습니다. '
-            '허용 모델만 단독 표기하십시오.' % raw[:60], 3)
-if family == 'antigravity' and model not in AGY_LIVE_MODELS:
-    die('agy 라이브 정책 위반: %r. antigravity 는 %s 만 새로 기록합니다 — '
-        'Claude·구형 Gemini 는 역사 기록 전용입니다.'
-        % (label, ', '.join(sorted(AGY_LIVE_MODELS))), 3)
+label = label_for(raw, POLICY)
+if POLICY.open:
+    FIX = ('내장 계열이 아니면 --agent 에 소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`로 '
+           '넘기십시오(예: example-tool/gpt-9.1).')
+else:
+    FIX = ('이 허브는 에이전트 계열을 닫아 두었습니다(handoff.agents.policy: closed). '
+           '허브 설정의 `handoff.agents.families`에 계열을 더하십시오.')
+if not is_valid_for(label, POLICY) and not args.force_unknown:
+    die('미상 라벨 %r (원문 %r). 기록하면 검사가 거부하는 블록이 됩니다. %s'
+        % (label, raw[:60], FIX), 3)
+if not is_valid_for(label, POLICY) and args.force_unknown:
+    print('[logblock] 경고: 미상 라벨 %r 을 기록합니다. `--check --top` 전방 게이트는 이 블록에서 '
+          '실패합니다(의도된 마찰 — 방치 방지). %s' % (label, FIX), file=sys.stderr)
 
 stamp = valid_stamp(clean(args.at[0], '--at')) if args.at else \
     datetime.datetime.now().strftime('%Y-%m-%d %H:%M')

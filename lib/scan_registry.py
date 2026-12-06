@@ -1,13 +1,15 @@
 """Metadata-only registry observations and deterministic E4 generation."""
 import datetime
 import json
+import os
+import stat
 from pathlib import Path
 import subprocess  # compatibility: existing isolated mocks patch this shared module
 import unicodedata
 
 from hub_observations import observe_git, observe_platform, GitObservation
 from ops_runtime_core import RuntimeFailure, PolicyGuard, requires_confirmation, FixedHarnessOutput, hub_layout
-from harness_layout import PATH_KEYS
+from harness_layout import PATH_KEYS, REPORT_HEADER
 from harness_paths import GlobMatcher, canonical, case_insensitive_fs
 
 HANDOFF_NAMES = ['AGENTS.md', 'CONTEXT.md', 'DECISIONS.md', 'README.md', 'SESSION_LOG.md']
@@ -175,6 +177,28 @@ def render(registry, data, rows, layout):
     return ('\n'.join(out).rstrip() + '\n').encode('utf-8')
 
 
+def require_generated_report(output):
+    """A file already at the report path is replaced only when it is a report a scan wrote: its first bytes are
+    the generated header. Anything else there (a hub document, a file someone keeps) fails the scan unwritten."""
+    if output.before is None:
+        return
+    marker = REPORT_HEADER.encode('utf-8')
+    fd = None
+    try:
+        fd = os.open(output.parts[-1], os.O_RDONLY | os.O_NOFOLLOW | getattr(os, 'O_NONBLOCK', 0), dir_fd=output.parent_fd)
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (output.before.st_dev, output.before.st_ino):
+            raise RuntimeFailure('registry report changed while it was checked')
+        head = os.read(fd, len(marker))
+    except OSError as exc:
+        raise RuntimeFailure('registry report cannot be checked') from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if head != marker:
+        raise RuntimeFailure('registry report path holds a file that is not a generated report')
+
+
 def run(hub_root, registry, config, options):
     data, rows, warnings, missing = collect(hub_root, registry, config)
     payload = render(registry, data, rows, hub_layout(hub_root))
@@ -183,6 +207,7 @@ def run(hub_root, registry, config, options):
         hook()
     registry.assert_unchanged()
     with FixedHarnessOutput(hub_root, 'registry_report') as report_output:
+        require_generated_report(report_output)
         if options.get('log'):
             with FixedHarnessOutput(hub_root, 'scan_log') as log_output:
                 record = dict(ts=datetime.datetime.now().astimezone().isoformat(), exit=0,

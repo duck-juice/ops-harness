@@ -17,6 +17,8 @@ OVERRIDE_NAME = '.ops-layout'
 DEFAULTS_NAME = 'layout.defaults'
 ENTRY_NAME = 'ops'
 POLICY_FILE = 'AGENTS.md'
+POINTER_FILE = 'CLAUDE.md'
+HUB_HANDOFF_DOCS = ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
 ROOT_FILES = ('AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
 HUB_HANDOFF_NAMES = r'(?:CONTEXT|DECISIONS|SESSION_LOG)(?:\.archive|-archive(?:-[A-Za-z0-9_-]+)?)?\.md'
 MAX_LAYOUT_BYTES = 8192
@@ -45,6 +47,7 @@ OUTPUTS = {
     'deny_lock': ('ledger_dir', 'gen-deny.lock'),
     'skill_links': ('ledger_dir', 'skill-links.json'),
     'setup_state': ('ledger_dir', 'setup.json'),
+    'setup_lock': ('ledger_dir', 'setup.lock'),
     'registry_lock': ('ledger_dir', 'registry.lock'),
     'registry_changes': ('ledger_dir', 'registry-changes.log'),
     'registry_backup': ('backups_dir', 'registry.prev.yaml'),
@@ -285,6 +288,26 @@ def _validate(values, allow_core_writes, core_rel):
             target = canonical(values[key])
             if target == output or target.startswith(output + '/') or output.startswith(target + '/'):
                 raise LayoutError(key + ': file path is shared with or contains fixed output ' + kind)
+    # Files the harness writes must not be, hold or sit inside a hub file that people and agents keep: the hub
+    # handoff documents, the policy, its pointer and the entry link (a scan would replace the document).
+    kept = [values['hub_handoff_dir'] + '/' + name for name in HUB_HANDOFF_DOCS] + [POLICY_FILE, POINTER_FILE, ENTRY_NAME]
+    written = [(key, values[key]) for key in FILE_KEYS]
+    written += [('fixed output ' + kind, values[key] + '/' + name) for kind, (key, name) in OUTPUTS.items() if name]
+    for what, value in written:
+        first = canonical(value)
+        for item in kept:
+            second = canonical(item)
+            if first == second or first.startswith(second + '/') or second.startswith(first + '/'):
+                raise LayoutError(what + ': path is shared with or contains hub file ' + item)
+    # The hub handoff folder also keeps the archives of those documents (CONTEXT.archive.md and every other name
+    # the hub document pattern reads): a written path must not be such a name or lie inside one.
+    archive = re.compile(re.escape(canonical(values['hub_handoff_dir'])) + '/' + HUB_HANDOFF_NAMES, re.IGNORECASE)
+    for what, value in written:
+        parts = canonical(value).split('/')
+        for index in range(1, len(parts) + 1):
+            if archive.fullmatch('/'.join(parts[:index])):
+                raise LayoutError(what + ': path is shared with or sits inside hub document '
+                                  + '/'.join(value.split('/')[:index]))
 
 
 def _remember(key, layout):

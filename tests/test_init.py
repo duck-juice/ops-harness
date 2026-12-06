@@ -145,7 +145,10 @@ class InstallTests(InitCase):
         # Hub handoff documents are copies of the templates.
         for name in HANDOFF:
             self.assertEqual((self.hub / layout.hub_doc_rel(name)).read_bytes(),
-                             (REPO / 'templates' / 'project-handoff' / name).read_bytes())
+                             (REPO / 'templates' / 'hub' / name).read_bytes())
+            if name != 'SESSION_LOG.md':  # the empty log is the same in both templates
+                self.assertNotEqual((self.hub / layout.hub_doc_rel(name)).read_bytes(),
+                                    (REPO / 'templates' / 'project-handoff' / name).read_bytes())
         # Executor: this interpreter lies outside the hub, so the line is absolute.
         self.assertEqual(self.path('executor').read_text(encoding='utf-8'), sys.executable + '\n')
         # Registry: passes the closed loader through the standard entry and holds no unit.
@@ -178,6 +181,35 @@ class InstallTests(InitCase):
         # Nothing was written into the core code and no bytecode appeared anywhere.
         self.assertEqual(self.core_digest(), before_core)
         self.assertEqual(bytecode(self.hub), [])
+
+    def test_session_tools_work_on_the_fresh_hub_documents(self):
+        self.init_json()
+        env = dict(os.environ, OPS_HUB_ROOT=str(self.hub), PYTHONDONTWRITEBYTECODE='1',
+                   GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+        env.pop('OPS_ENTRY_REEXEC', None)
+        folder = self.hub / self.layout.rel('hub_handoff_dir')
+
+        def run(tool, *args, stdin=''):
+            return subprocess.run([sys.executable, '-B', str(self.core / 'bin' / tool)] + [str(a) for a in args],
+                                  input=stdin, capture_output=True, text=True, env=env, timeout=60)
+
+        payload = json.dumps(dict(title='first', date='2030-01-02', agreement='합성', decision='x', rejected='없음', reason='y'))
+        done = run('sm-decision-write', folder / 'DECISIONS.md', stdin=payload)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, 'HUB-D-0001'), done.stderr)
+        body = '**목표:** 합성 목표.\n**완료:** 합성.\n**요약:** 합성 요약.\n'
+        done = run('sm-logblock', folder / 'SESSION_LOG.md', '--agent', 'Codex', '--title', 'first session', stdin=body)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done = run('sm-logblock', '--check', folder / 'SESSION_LOG.md')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('블록 1개', done.stderr)
+        done = run('sm-context-write', folder / 'CONTEXT.md', '--agent', 'Codex',
+                   stdin=json.dumps({'append': {'next': ['- [ ] synthetic next']}}))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('synthetic next', (folder / 'CONTEXT.md').read_text(encoding='utf-8'))
+        for command in (('bootstrap', '--json'), ('self-check',), ('verify', '--env-contract')):
+            done = subprocess.run([str(self.hub / harness_layout.ENTRY_NAME)] + list(command), capture_output=True,
+                                  text=True, env=env, timeout=120, stdin=subprocess.DEVNULL)
+            self.assertEqual(done.returncode, 0, ' '.join(command) + done.stdout + done.stderr)
 
     def test_human_output_and_direct_execution(self):
         done = self.run_init('--executor', sys.executable, direct=True)
@@ -260,7 +292,10 @@ class InstallTests(InitCase):
         elsewhere.write_text('x\n', encoding='utf-8')
         entry = self.hub / harness_layout.ENTRY_NAME
         entry.symlink_to(elsewhere)
-        value = self.init_json()
+        # Another ops at the hub root is kept too, but the run fails (the policy has agents call ./ops).
+        done = self.run_init('--json', '--executor', sys.executable)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        value = json.loads(done.stdout)
         for path, data in keep.items():
             self.assertEqual(path.read_bytes(), data, str(path))
         self.assertTrue(pointer.is_file() and not pointer.is_symlink())
@@ -270,10 +305,43 @@ class InstallTests(InitCase):
             self.assertNotIn(rel, value['created'])
         text = '\n'.join(value['warnings'])
         self.assertIn('CLAUDE.md', text)
-        self.assertIn(harness_layout.ENTRY_NAME, text)
-        self.assertEqual(len(value['warnings']), 2)
+        self.assertEqual(len(value['warnings']), 1)
+        self.assertIn(harness_layout.ENTRY_NAME, value['error'])
         # The other hub documents were still created.
         self.assertIn(layout.hub_doc_rel('DECISIONS.md'), value['created'])
+
+    def test_foreign_entry_at_the_hub_root_fails_and_names_what_to_clear(self):
+        entry = self.hub / harness_layout.ENTRY_NAME
+        for kind in ('file', 'link'):
+            with self.subTest(kind=kind):
+                if kind == 'file':
+                    entry.write_text('#!/bin/sh\necho other\n', encoding='utf-8')
+                    entry.chmod(0o755)
+                else:
+                    entry.symlink_to(self.base / 'other-ops')
+                before = os.readlink(entry) if entry.is_symlink() else entry.read_bytes()
+                dry = self.run_init('--dry-run', '--json', '--executor', sys.executable)
+                self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+                self.assertTrue(any('실패' in w for w in json.loads(dry.stdout)['warnings']), dry.stdout)
+                for extra in (('--json',), ()):
+                    done = self.run_init('--executor', sys.executable, *extra)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    self.assertNotIn('에이전트를 여십시오', done.stdout)
+                    if extra:
+                        value = json.loads(done.stdout)
+                        self.assertIn('./ops', value['error'])
+                        for needle in ('옮기거나 지운 뒤', '다시 실행'):
+                            self.assertIn(needle, value['next'])
+                        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+                    else:
+                        self.assertIn('조치: 허브 루트의 ops', done.stdout)
+                self.assertEqual(os.readlink(entry) if entry.is_symlink() else entry.read_bytes(), before)
+                entry.unlink()
+        # Once cleared, a rerun makes the entry link and tells people to open an agent.
+        value = self.init_json()
+        self.assertIn(harness_layout.ENTRY_NAME, value['created'])
+        self.assertEqual(entry.resolve(), (self.core / 'bin' / 'ops').resolve())
+        self.assertIn('에이전트를 여십시오', value['next'])
 
     def test_executor_only_hub_is_completed(self):
         self.path('executor').parent.mkdir(parents=True, exist_ok=True)
@@ -500,6 +568,36 @@ class RefusalTests(InitCase):
         self.assertIn('Python 99.0', err.getvalue())
 
 
+    def old_python_wrapper(self):
+        """An interpreter that reports Python 3.8 (a sitecustomize sets sys.version_info) and still imports PyYAML."""
+        site = self.base / 'old-site'
+        site.mkdir()
+        (site / 'sitecustomize.py').write_text('import sys\nsys.version_info = (3, 8, 18, "final", 0)\n', encoding='utf-8')
+        wrapper = self.base / 'old-python'
+        wrapper.write_text('#!/bin/sh\nPYTHONPATH=%s exec %s "$@"\n' % (site, sys.executable), encoding='utf-8')
+        wrapper.chmod(0o755)
+        return wrapper
+
+    def test_executor_older_than_the_floor_is_refused_by_both_checks(self):
+        wrapper = self.old_python_wrapper()
+        floor = 'Python %d.%d' % hub_init.MIN_PYTHON
+        self.assertEqual(hub_init.import_probe(wrapper), 'fail')
+        self.assertEqual(hub_init.import_probe(sys.executable), 'ok')
+        done = self.run_init('--json', '--executor', str(wrapper))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(floor, json.loads(done.stdout)['error'])
+        self.assertFalse(self.path('executor').exists())
+        # The shell check bin/ops uses refuses the same interpreter.
+        executor = self.base / 'executor-line'
+        for program, expected in ((wrapper, '1'), (sys.executable, '0')):
+            with self.subTest(program=str(program)):
+                executor.write_text('%s\n' % program, encoding='utf-8')
+                probe = subprocess.run(['/bin/bash', '-c', '. "$1"; harness_select_executor "$2" "$3"; echo $?', 'probe',
+                                        str(self.core / 'lib' / 'find-python.sh'), str(executor), str(self.base)],
+                                       capture_output=True, text=True, timeout=60)
+                self.assertEqual(probe.stdout.strip(), expected, probe.stderr)
+
+
 class StepTests(InitCase):
     """venv and install steps with injected functions (no network, no pip).
 
@@ -617,6 +715,14 @@ class StepTests(InitCase):
     def test_default_steps_fail_cleanly_without_requirements(self):
         with self.assertRaises(hub_init.InstallFailure):
             hub_init.install_requirements(sys.executable, self.base / 'missing-requirements.txt')
+
+    def test_default_venv_step_builds_a_venv_offline(self):
+        # The real venv step (ensurepip uses its bundled wheels, so no network) with the module's own limits.
+        target = self.base / 'real-venv'
+        hub_init.make_venv(target)
+        python = target / 'bin' / 'python'
+        self.assertTrue(python.exists())
+        self.assertTrue(hub_init.pip_available(python))
 
     def test_dry_run_calls_no_step(self):
         digest = tree_digest(self.hub)
@@ -795,8 +901,9 @@ class StepTests(InitCase):
         self.assertIn('pip', value['error'])
         self.assert_venv_fix_named(value)
 
-    def test_half_made_venv_of_this_hub_is_rebuilt(self):
+    def test_half_made_venv_of_this_hub_is_moved_aside_and_rebuilt(self):
         self.drive_venv(self.venv_path())
+        (self.venv_path() / 'user-note.txt').write_text('keep\n', encoding='utf-8')
         digest = tree_digest(self.hub)
         dry = self.drive('kwargs = dict(dry_run=True, make_venv=fake_venv, install=online)\n')
         self.assertEqual((dry['code'], dry['calls']), (0, []), dry['value'])
@@ -807,23 +914,306 @@ class StepTests(InitCase):
         value = result['value']
         self.assertEqual((result['code'], result['calls']), (0, ['venv', 'install']), value)
         self.assertEqual([row['path'] for row in value['replaced']], [self.venv_rel()])
+        self.assertIn(self.aside().name, value['replaced'][0]['previous'])
         self.assertNotIn(self.venv_rel(), value['skipped'])
         self.assertEqual(self.path('executor').read_text(encoding='utf-8'), self.venv_rel() + '/bin/python\n')
         self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+        # Nothing was deleted: the old venv stands beside the new one.
+        self.assertEqual((self.aside() / 'user-note.txt').read_text(encoding='utf-8'), 'keep\n')
+        self.assertTrue((self.aside() / 'bin' / 'python').exists())
 
-    def test_half_made_venv_whose_rebuild_fails_is_removed(self):
+    def test_half_made_venv_whose_rebuild_fails_stays_aside(self):
         self.drive_venv(self.venv_path())
+        (self.venv_path() / 'user-note.txt').write_text('keep\n', encoding='utf-8')
         result = self.drive('kwargs = dict(make_venv=half_venv, install=online)\n')
         value = result['value']
         self.assertEqual((result['code'], result['calls']), (1, ['venv']), value)
         self.assertIn('ensurepip', value['error'])
+        self.assertIn(self.aside().name, value['error'])
         self.assert_venv_fix_named(value)
+        self.assertEqual((self.aside() / 'user-note.txt').read_text(encoding='utf-8'), 'keep\n')
+        # A second failing run leaves the moved venv alone and moves nothing else.
+        again = self.drive('kwargs = dict(make_venv=half_venv, install=online)\n')
+        self.assertEqual(again['code'], 1, again['value'])
+        self.assertFalse(os.path.lexists(self.aside(2)))
+        self.assertTrue((self.aside() / 'user-note.txt').is_file())
 
     def test_venv_with_pip_whose_install_fails_is_kept(self):
         result = self.drive('kwargs = dict(make_venv=fake_venv, install=offline)\n')
         self.assertEqual((result['code'], result['calls']), (1, ['venv', 'install']), result['value'])
         self.assertIn('네트워크', result['value']['error'])
         self.assertTrue((self.venv_path() / 'bin' / 'python').exists())
+
+    # ---- R4: an existing venv is never deleted; one that cannot be used is moved aside and built again
+
+    def aside(self, number=1):
+        return self.hub / ('%s.broken-%d' % (self.venv_rel(), number))
+
+    def test_venv_without_a_usable_python_is_moved_aside_and_rebuilt(self):
+        for case in ('dangling', 'no-python', 'no-bin'):
+            with self.subTest(case=case):
+                venv = self.venv_path()
+                (venv / 'bin').mkdir(parents=True) if case != 'no-bin' else venv.mkdir(parents=True)
+                (venv / hub_init.VENV_MARK).write_text('home = %s\n' % (self.base / 'gone'), encoding='utf-8')
+                if case == 'dangling':
+                    (venv / 'bin' / 'python').symlink_to(self.base / 'gone' / 'python3')
+                (venv / 'user-note.txt').write_text('keep\n', encoding='utf-8')
+                digest = tree_digest(self.hub)
+                dry = self.drive('kwargs = dict(dry_run=True, make_venv=fake_venv, install=online)\n')
+                self.assertEqual((dry['code'], dry['calls']), (0, []), dry['value'])
+                row = dry['value']['would_replace'][0]
+                self.assertEqual(row['path'], self.venv_rel())
+                self.assertIn(self.aside().name, row['previous'])
+                self.assertEqual(tree_digest(self.hub), digest)
+                result = self.drive('kwargs = dict(make_venv=fake_venv, install=online)\n')
+                value = result['value']
+                self.assertEqual((result['code'], result['calls']), (0, ['venv', 'install']), value)
+                self.assertEqual([r['path'] for r in value['replaced']], [self.venv_rel()])
+                self.assertIn(self.aside().name, value['replaced'][0]['previous'])
+                self.assertEqual((self.aside() / 'user-note.txt').read_text(encoding='utf-8'), 'keep\n')
+                if case == 'dangling':
+                    self.assertTrue((self.aside() / 'bin' / 'python').is_symlink())
+                self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+                self.assertEqual(self.path('executor').read_text(encoding='utf-8'), self.venv_rel() + '/bin/python\n')
+                shutil.rmtree(str(self.aside()))
+                shutil.rmtree(str(self.venv_path()))
+
+    def test_folder_without_pyvenv_cfg_is_never_moved_aside(self):
+        # Only a venv is moved: a folder at the venv place without pyvenv.cfg as a regular file stays where it is.
+        venv = self.venv_path()
+        (venv / 'bin').mkdir(parents=True)
+        (venv / 'user-note.txt').write_text('keep\n', encoding='utf-8')
+        mark = venv / hub_init.VENV_MARK
+        other = self.base / 'pyvenv-elsewhere.cfg'
+        other.write_text('home = /\n', encoding='utf-8')
+        for case in ('missing', 'folder', 'symlink'):
+            with self.subTest(case=case):
+                if case == 'folder':
+                    mark.mkdir()
+                elif case == 'symlink':
+                    mark.rmdir()
+                    mark.symlink_to(other)
+                before = tree_digest(venv)
+                digest = tree_digest(self.hub)
+                dry = self.drive('kwargs = dict(dry_run=True, make_venv=fake_venv, install=online)\n')
+                self.assertEqual((dry['code'], dry['calls']), (1, []), dry['value'])
+                self.assertIn(hub_init.VENV_MARK, dry['value']['error'])
+                self.assertEqual(tree_digest(self.hub), digest)
+                result = self.drive('kwargs = dict(make_venv=fake_venv, install=online)\n')
+                value = result['value']
+                self.assertEqual((result['code'], result['calls']), (1, []), value)
+                self.assertIn(hub_init.VENV_MARK, value['error'])
+                self.assertIn('옮기지 않았습니다', value['error'])
+                self.assertNotIn('replaced', value)
+                self.assertFalse(os.path.lexists(self.aside()))
+                self.assertEqual(tree_digest(venv), before)
+                self.assertFalse(self.path('executor').exists())
+
+    def relayout(self, **values):
+        base = dict(lf.LEGACY_OVERRIDE) if self.mode == 'legacy' else {}
+        base.update(values)
+        lf.write_override(self.hub, base)
+        harness_layout.clear_cache()
+        self.layout = harness_layout.load_layout(self.hub)
+
+    def test_layout_path_at_or_inside_the_venv_place_is_refused_before_anything(self):
+        venv = self.venv_rel()
+        cases = (('hub_handoff_dir', venv), ('hub_handoff_dir', venv.swapcase()), ('hub_handoff_dir', venv + '/hub'),
+                 ('ledger_dir', venv + '/ledger'))
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                self.relayout(**{key: value})
+                folder = self.hub / value
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / 'CONTEXT.md').write_text('사용자 문서\n', encoding='utf-8')
+                digest = tree_digest(self.hub)
+                for dry in (True, False):
+                    result = self.drive('kwargs = dict(dry_run=%r, make_venv=fake_venv, install=online)\n' % dry)
+                    self.assertEqual((result['code'], result['calls']), (1, []), result['value'])
+                    self.assertIn(key, result['value']['error'])
+                    self.assertIn(venv, result['value']['error'])
+                    if not dry:
+                        self.assertIn(harness_layout.OVERRIDE_NAME, result['value']['next'])
+                    self.assertEqual(tree_digest(self.hub), digest)
+
+    def test_venv_probe_answer_is_read_from_its_marked_line(self):
+        mark = hub_init.VENV_PROBE_MARK
+        read = hub_init.venv_probe_answer
+        self.assertEqual(read('\n%s 3 11 "/hub/state/venv"\n' % mark), ('3 11', '/hub/state/venv'))
+        self.assertEqual(read('notice\n\n%s 3 9 "/a b/venv"\r\ntrailer\n' % mark), ('3 9', '/a b/venv'))
+        # A hub path with a line break in it arrives whole.
+        self.assertEqual(read('%s 3 12 "/odd\\nname/venv"\n' % mark), ('3 12', '/odd\nname/venv'))
+        for text in ('', '3 11\n/hub/venv', mark + ' 3 11 /hub/venv\n', mark + ' x y "/hub/venv"\n', mark + ' 3 11 "open\n'):
+            with self.subTest(text=text):
+                self.assertIsNone(read(text))
+        # The real probe, run by this interpreter, answers in that shape.
+        done = subprocess.run([sys.executable, '-B', '-c', hub_init.VENV_PROBE_CODE], capture_output=True, text=True,
+                              timeout=60, check=True)
+        self.assertEqual(read(done.stdout), ('%d %d' % sys.version_info[:2], sys.prefix))
+
+    def test_venv_whose_python_prints_at_startup_is_not_moved_aside(self):
+        # A startup hook of the environment prints lines of its own; the check reads its own marked line.
+        self.drive_venv(self.venv_path())
+        site = next(self.venv_path().glob('lib/python*/site-packages'))
+        (site / 'pip').mkdir()
+        (site / 'pip' / '__init__.py').write_text('', encoding='utf-8')
+        (site / 'pip' / '__main__.py').write_text("print('pip stub')\n", encoding='utf-8')
+        (site / 'sitecustomize.py').write_text("print()\nprint('startup notice')\n", encoding='utf-8')
+        result = self.drive('kwargs = dict(make_venv=fake_venv, install=online)\n')
+        value = result['value']
+        self.assertEqual(result['calls'], ['install'], value)
+        self.assertEqual(value.get('replaced', []), [], value)
+        self.assertFalse(self.aside().exists())
+        self.assertTrue((site / 'sitecustomize.py').is_file())
+
+    # ---- V3: a venv whose Python is older than the floor is moved aside, not installed into
+
+    def old_venv(self):
+        """This hub's venv with pip, whose Python reports a version below the floor (a sitecustomize there)."""
+        self.drive_venv(self.venv_path())
+        site = next(self.venv_path().glob('lib/python*/site-packages'))
+        (site / 'pip').mkdir()
+        (site / 'pip' / '__init__.py').write_text('', encoding='utf-8')
+        (site / 'pip' / '__main__.py').write_text("print('pip stub')\n", encoding='utf-8')
+        (site / 'sitecustomize.py').write_text('import sys\nsys.version_info = (3, 8, 18, "final", 0)\n', encoding='utf-8')
+        return self.venv_path() / 'bin' / 'python'
+
+    def test_venv_older_than_the_floor_is_moved_aside_and_rebuilt(self):
+        python = self.old_venv()
+        # What made the earlier runs install into it: the import check fails and pip runs.
+        self.assertEqual((hub_init.import_probe(python), hub_init.pip_probe(python)), ('fail', 'ok'))
+        digest = tree_digest(self.hub)
+        dry = self.drive('kwargs = dict(dry_run=True, make_venv=fake_venv, install=online)\n')
+        self.assertEqual((dry['code'], dry['calls']), (0, []), dry['value'])
+        row = dry['value']['would_replace'][0]
+        self.assertEqual(row['path'], self.venv_rel())
+        self.assertIn(hub_init.VENV_OLD_PYTHON, row['previous'])
+        self.assertEqual(tree_digest(self.hub), digest)
+        result = self.drive('kwargs = dict(make_venv=fake_venv, install=online)\n')
+        value = result['value']
+        self.assertEqual((result['code'], result['calls']), (0, ['venv', 'install']), value)
+        self.assertEqual([r['path'] for r in value['replaced']], [self.venv_rel()])
+        self.assertIn(hub_init.VENV_OLD_PYTHON, value['replaced'][0]['previous'])
+        self.assertIn(self.aside().name, value['replaced'][0]['previous'])
+        self.assertTrue(next(self.aside().glob('lib/python*/site-packages/sitecustomize.py')).is_file())
+        self.assertEqual(hub_init.import_probe(python), 'ok')
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+        # The next run finds a working venv and calls neither step.
+        again = self.drive('kwargs = dict(make_venv=fake_venv, install=online)\n')
+        self.assertEqual((again['code'], again['calls'], again['value']['created']), (0, [], []), again['value'])
+
+    def test_probe_that_does_not_finish_changes_nothing(self):
+        self.drive_venv(self.venv_path())
+        (self.venv_path() / 'user-note.txt').write_text('keep\n', encoding='utf-8')
+        for patch in ('hub_init.import_probe = lambda python: "timeout"\n',
+                      'hub_init.import_probe = lambda python: "fail"\nhub_init.pip_probe = lambda python: "timeout"\n'):
+            with self.subTest(patch=patch):
+                before = tree_digest(self.venv_path())
+                result = self.drive(patch + 'kwargs = dict(make_venv=fake_venv, install=online)\n')
+                value = result['value']
+                self.assertEqual((result['code'], result['calls']), (1, []), value)
+                self.assertIn('시간', value['error'])
+                self.assertIn('그대로 두었습니다', value['error'])
+                self.assertIn('다시 실행', value['next'])
+                self.assertFalse(os.path.lexists(self.aside()))
+                self.assertEqual(tree_digest(self.venv_path()), before)
+                self.assertTrue((self.venv_path() / 'user-note.txt').is_file())
+                self.assertFalse(self.path('executor').exists())
+
+    # ---- R1: a run stopped between the link publish and the unlink leaves two names; a rerun drops the temporary one
+
+    DIE_AT = (
+        'import os as _os\n'
+        '_unlink = _os.unlink\n'
+        'def dying(path, *a, **kw):\n'
+        '    if str(path).startswith(%(prefix)r):\n'
+        '        _os._exit(9)\n'
+        '    return _unlink(path, *a, **kw)\n'
+        '_os.unlink = dying\n'
+        'kwargs = dict(executor=%(python)r)\n'
+    )
+
+    def drive_dying(self, name):
+        script = self.base / 'dying.py'
+        values = {'lib': str(self.core / 'lib'), 'python': sys.executable, 'hub': str(self.hub), 'prefix': '.' + name + '.'}
+        script.write_text((self.PREAMBLE + self.DIE_AT + self.EPILOGUE) % values, encoding='utf-8')
+        env = {k: v for k, v in os.environ.items() if k not in ('OPS_HUB_ROOT', 'OPS_ENTRY_REEXEC', 'PYTHONDONTWRITEBYTECODE')}
+        done = subprocess.run([sys.executable, '-B', str(script)], env=env, cwd=str(self.base), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=170)
+        self.assertEqual(done.returncode, 9, done.stdout + done.stderr)
+
+    def assert_publish_name_dropped(self, rel):
+        target = self.hub / rel
+        self.drive_dying(target.name)
+        self.assertEqual(target.stat().st_nlink, 2)
+        leftovers = [p for p in target.parent.iterdir() if p.name.startswith('.' + target.name + '.')]
+        self.assertEqual(len(leftovers), 1)
+        # A look-alike name that is another file is never touched.
+        other = target.parent / ('.%s.%s' % (target.name, '0' * 16))
+        other.write_bytes(b'other\n')
+        done = self.run_init('--json')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        value = json.loads(done.stdout)
+        self.assertEqual(target.stat().st_nlink, 1)
+        self.assertFalse(leftovers[0].exists())
+        self.assertEqual(other.read_bytes(), b'other\n')
+        self.assertIn('세팅 세션이 시작됩니다', value['next'])
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+
+    def test_setup_state_left_with_two_names_reads_as_pending_after_a_rerun(self):
+        self.assert_publish_name_dropped(self.layout.output_rel('setup_state'))
+
+    def test_executor_left_with_two_names_is_usable_after_a_rerun(self):
+        self.assert_publish_name_dropped(self.layout.rel('executor'))
+
+    def test_dry_run_does_not_count_the_publish_name_a_stopped_run_left(self):
+        target = self.path('executor')
+        self.drive_dying(target.name)
+        self.assertEqual(target.stat().st_nlink, 2)
+        digest = tree_digest(self.hub)
+        done = self.run_init('--json', '--dry-run')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        value = json.loads(done.stdout)
+        self.assertNotIn('error', value)
+        self.assertIn(self.layout.rel('executor'), value['skipped'])
+        self.assertEqual(tree_digest(self.hub), digest)
+        # A second name of any other shape is still a damaged executor file, in a dry run too.
+        leftover = next(p for p in target.parent.iterdir() if p.name.startswith('.' + target.name + '.'))
+        leftover.unlink()
+        os.link(str(target), str(target.parent / 'executor-copy'))
+        done = self.run_init('--json', '--dry-run')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(self.layout.rel('executor'), json.loads(done.stdout)['error'])
+
+    def test_publish_name_dropped_by_a_concurrent_run_still_counts_as_published(self):
+        # Another run's leftover cleanup removes this run's temporary name between the link and the unlink.
+        body = (
+            'import os as _os\n'
+            '_link = _os.link\n'
+            'state = {"done": False}\n'
+            'def linking(src, dst, *a, **kw):\n'
+            '    out = _link(src, dst, *a, **kw)\n'
+            '    if dst == "CONTEXT.md" and not state["done"]:\n'
+            '        state["done"] = True\n'
+            '        other = hub_init.Installer(%(hub)r, hub_init.harness_layout.load_layout(Path(%(hub)r)), executor=None,\n'
+            '                                   dry_run=False, make_venv_fn=None, install_fn=None, now_fn=None)\n'
+            '        try:\n'
+            '            other.step_publish_leftovers()\n'
+            '        finally:\n'
+            '            other.close()\n'
+            '        calls.append("other run")\n'
+            '    return out\n'
+            '_os.link = linking\n'
+            'kwargs = dict(executor=%(python)r)\n'
+        )
+        result = self.drive(body)
+        value = result['value']
+        self.assertEqual((result['code'], result['calls']), (0, ['other run']), value)
+        target = self.hub / self.layout.hub_doc_rel('CONTEXT.md')
+        self.assertIn(self.layout.hub_doc_rel('CONTEXT.md'), value['created'])
+        self.assertEqual(target.stat().st_nlink, 1)
+        self.assertEqual([p for p in target.parent.iterdir() if p.name.startswith('.CONTEXT.md.')], [])
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
 
     # ---- AF3: an executor file that exists but cannot be used
 
@@ -892,6 +1282,93 @@ class LayoutRegistryTests(InitCase):
         self.init_json()
         self.assertEqual(self.loaded()['default_deny'], ['run-area/**', self.layout.rel('tmp_dir') + '/**'])
 
+    def relayout(self, text):
+        lf.write_override(self.hub, text)
+        harness_layout.clear_cache()
+        self.layout = harness_layout.load_layout(self.hub)
+
+    def session_tool(self, tool, *args, stdin=''):
+        env = dict(os.environ, OPS_HUB_ROOT=str(self.hub), PYTHONDONTWRITEBYTECODE='1',
+                   GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+        env.pop('OPS_ENTRY_REEXEC', None)
+        return subprocess.run([sys.executable, '-B', str(self.core / 'bin' / tool)] + [str(a) for a in args],
+                              input=stdin, capture_output=True, text=True, env=env, timeout=60)
+
+    def test_state_folder_holding_the_hub_handoff_folder_keeps_the_documents_readable(self):
+        if self.mode == 'legacy':
+            self.skipTest('the legacy layout pins the state folder to the core')
+        self.relayout('state_dir=run-area\nhub_handoff_dir=run-area/hub\n')
+        value = self.init_json()
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+        deny = self.loaded()['default_deny']
+        layout = self.layout
+        self.assertEqual(deny, [layout.rel(k) + '/**' for k in hub_init.STATE_SPLIT_KEYS] + [layout.rel('tmp_dir') + '/**'])
+        from harness_paths import GlobMatcher
+        matcher = GlobMatcher(deny, True)
+        self.assertFalse(matcher.matches(layout.hub_doc_rel('CONTEXT.md')))
+        for key in hub_init.STATE_SPLIT_KEYS:
+            self.assertTrue(matcher.matches(layout.rel(key) + '/x'), key)
+        # The first record of the setup session reaches the hub documents.
+        done = self.session_tool('sm-context-write', self.hub / layout.hub_doc_rel('CONTEXT.md'), '--agent', 'codex',
+                                 stdin=json.dumps({'append': {'next': ['- [ ] synthetic next']}}))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_output_folders_outside_the_state_folder_are_denied(self):
+        extra = 'ledger_dir=records/ledger\nbackups_dir=records/backups\n'
+        if self.mode == 'legacy':
+            text = ''.join(line + '\n' for line in lf.override_text('legacy').splitlines()
+                           if not line.startswith(('ledger_dir=', 'backups_dir=')))
+            self.relayout(text + extra)
+        else:
+            self.relayout(extra)
+        value = self.init_json()
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+        deny = self.loaded()['default_deny']
+        for folder in ('records/ledger/**', 'records/backups/**', self.layout.rel('tmp_dir') + '/**'):
+            self.assertIn(folder, deny)
+        from harness_paths import GlobMatcher
+        matcher = GlobMatcher(deny, True)
+        for key in hub_init.STATE_SPLIT_KEYS:
+            self.assertTrue(matcher.matches(self.layout.rel(key) + '/x'), key)
+        self.assertFalse(matcher.matches(self.layout.hub_doc_rel('CONTEXT.md')))
+        self.assertFalse(matcher.matches(self.core.name + '/skills/setup/SKILL.md'))
+
+    def test_default_deny_never_covers_the_hub_handoff_folder_or_the_core(self):
+        cases = ['state_dir=run-area\nhub_handoff_dir=run-area\n', 'state_dir=run-area\nhub_handoff_dir=run-area/a/hub\n',
+                 'state_dir=run-area\nledger_dir=elsewhere/ledger\nlogs_dir=elsewhere/ledger/logs\n',
+                 'hub_handoff_dir=%s/hub\n' % harness_layout.default_values()['state_dir']]
+        if self.mode == 'legacy':
+            self.skipTest('the cases move the state folder away from the legacy core')
+        from harness_paths import GlobMatcher
+        for text in cases:
+            with self.subTest(layout=text):
+                self.relayout(text)
+                deny = hub_init.default_deny(self.layout)
+                matcher = GlobMatcher(deny, True)
+                self.assertFalse(matcher.matches(self.layout.hub_doc_rel('CONTEXT.md')), deny)
+                self.assertFalse(matcher.matches(self.core.name + '/skills/setup/SKILL.md'), deny)
+                for key in hub_init.STATE_SPLIT_KEYS + ('tmp_dir',):
+                    self.assertTrue(matcher.matches(self.layout.rel(key) + '/x'), (key, deny))
+                self.assertEqual(len(deny), len(set(deny)))
+
+    def test_output_folder_spelled_with_other_letter_cases_keeps_its_own_pattern(self):
+        # On a case-sensitive file system the state pattern does not cover a ledger folder spelled otherwise.
+        state = harness_layout.default_values()['state_dir']
+        ledger = state.swapcase() + '/ledger'
+        self.relayout('ledger_dir=%s\n' % ledger)
+        deny = hub_init.default_deny(self.layout)
+        self.assertIn(state + '/**', deny)
+        self.assertIn(ledger + '/**', deny)
+        from harness_paths import GlobMatcher
+        self.assertTrue(GlobMatcher(deny, False).matches(ledger + '/x'))
+        # A folder spelled the same way is still covered by the state pattern and adds nothing.
+        self.relayout('ledger_dir=%s/records\n' % state)
+        self.assertNotIn(state + '/records/**', hub_init.default_deny(self.layout))
+        self.relayout('ledger_dir=%s\n' % ledger)
+        value = self.init_json()
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+        self.assertEqual(self.loaded()['default_deny'], deny)
+
     def test_paths_with_quotes_and_yaml_marks_read_back_unchanged(self):
         name = 'work\'s "area": #1/프로젝트 x'
         lf.write_override(self.hub, (lf.override_text(self.mode) or '') + 'projects_dir=%s\n' % name)
@@ -911,6 +1388,72 @@ class LayoutRegistryTests(InitCase):
                 text = 'key: %s\n' % hub_init.yaml_quote(sample)
                 self.assertEqual(registry_schema.closed_yaml(text), {'key': sample})
 
+
+
+class HubLabelTests(InitCase):
+    """A hub whose configuration changes handoff.labels gets hub documents with its own labels (R7)."""
+    LABELS = {'goal': 'Goal', 'next': 'Next steps', 'done': 'Done', 'last_session': 'Last session',
+              'updated': 'Last updated:'}
+
+    def write_config(self, text):
+        path = self.path('config')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+    def tool(self, name, *args, stdin=''):
+        env = dict(os.environ, OPS_HUB_ROOT=str(self.hub), PYTHONDONTWRITEBYTECODE='1',
+                   GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+        env.pop('OPS_ENTRY_REEXEC', None)
+        return subprocess.run([sys.executable, '-B', str(self.core / 'bin' / name)] + [str(a) for a in args],
+                              input=stdin, capture_output=True, text=True, env=env, timeout=60)
+
+    def test_configured_labels_reach_the_hub_documents_and_the_writer(self):
+        self.write_config('version: 1\nhandoff:\n  labels:\n' + ''.join(
+            '    %s: %s\n' % (key, json.dumps(value, ensure_ascii=False)) for key, value in self.LABELS.items()))
+        value = self.init_json()
+        self.assertEqual(value['warnings'], [])
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+        context = self.hub / self.layout.hub_doc_rel('CONTEXT.md')
+        text = context.read_text(encoding='utf-8')
+        for key in ('goal', 'next', 'done', 'last_session'):
+            self.assertRegex(text, r'(?m)^## ' + re.escape(self.LABELS[key]) + r'$')
+        self.assertRegex(text, r'(?m)^> Last updated: YYYY-MM-DD HH:MM \| ')
+        self.assertNotIn('## 현재 목표', text)
+        self.assertIn('## 진행 중 브랜치', text)  # a label the configuration keeps
+        for name in ('DECISIONS.md', 'SESSION_LOG.md'):
+            self.assertEqual((self.hub / self.layout.hub_doc_rel(name)).read_bytes(),
+                             (REPO / 'templates' / 'hub' / name).read_bytes())
+        goal = re.search(r'(?ms)^## Goal\n(.*?)(?=^## )', text).group(1).strip()
+        patch = {'append': {'next': ['- [ ] synthetic next']}, 'goal': '합성 목표.', 'expected': {'goal': goal}}
+        done = self.tool('sm-context-write', context, '--agent', 'codex', stdin=json.dumps(patch, ensure_ascii=False))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn('R-8.1', done.stderr)
+        written = context.read_text(encoding='utf-8')
+        self.assertIn('- [ ] synthetic next', written)
+        self.assertRegex(written, r'(?m)^> Last updated: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \| codex$')
+        brief = self.tool('sm-brief', '--hub')
+        self.assertEqual(brief.returncode, 0, brief.stderr)
+        self.assertIn('synthetic next', brief.stdout)
+        self.assertIn('합성 목표.', brief.stdout)
+
+    def test_unreadable_configuration_keeps_the_default_labels_with_a_warning(self):
+        self.write_config('version: 2\n')
+        done = self.run_init('--json', '--executor', sys.executable)
+        value = json.loads(done.stdout)
+        self.assertTrue(any('handoff.labels' in w for w in value['warnings']), value['warnings'])
+        self.assertEqual((self.hub / self.layout.hub_doc_rel('CONTEXT.md')).read_bytes(),
+                         (REPO / 'templates' / 'hub' / 'CONTEXT.md').read_bytes())
+
+    def test_existing_hub_documents_are_never_relabelled(self):
+        folder = self.path('hub_handoff_dir')
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in HANDOFF:
+            (folder / name).write_text('사용자 문서\n', encoding='utf-8')
+        self.write_config('version: 1\nhandoff:\n  labels:\n    goal: Goal\n')
+        value = self.init_json()
+        for name in HANDOFF:
+            self.assertEqual((folder / name).read_text(encoding='utf-8'), '사용자 문서\n')
+            self.assertIn(self.layout.hub_doc_rel(name), value['skipped'])
 
 class PlacementTests(InitCase):
     def test_hub_root_that_is_not_the_core_parent_is_refused_before_anything(self):
@@ -957,6 +1500,48 @@ class SkillLinkCheckTests(InitCase):
         self.assertIn(self.core.name + '/skills/setup', text)
         human = self.run_init('--executor', sys.executable)
         self.assertNotIn('세팅 세션이 시작됩니다', human.stdout)
+        # The hint names the target as seen from the link's folder, so a link made from it resolves.
+        for link in (claude, agents):
+            hinted = '../' * len(link.parent.relative_to(self.hub).parts) + self.core.name + '/skills/setup'
+            self.assertIn(hinted, text)
+            shutil.rmtree(str(link)) if link.is_dir() and not link.is_symlink() else link.unlink()
+            link.symlink_to(hinted)
+            self.assertTrue((link / 'SKILL.md').is_file(), str(link))
+        value = self.init_json()
+        self.assertEqual(value['warnings'], [])
+        self.assertIn('세팅 세션이 시작됩니다', value['next'])
+
+    def test_policy_names_the_skill_files_in_the_layouts_skill_link_folder(self):
+        lf.write_override(self.hub, (lf.override_text(self.mode) or '') + 'agents_skills_dir=agent-links/skills\n')
+        harness_layout.clear_cache()
+        self.layout = harness_layout.load_layout(self.hub)
+        value = self.init_json()
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+        policy = (self.hub / harness_layout.POLICY_FILE).read_text(encoding='utf-8')
+        default = harness_layout.default_values()['agents_skills_dir']
+        self.assertNotIn('`' + default + '/', policy)
+        for skill in ('setup', 'opener', 'closer'):
+            path = 'agent-links/skills/session-manager-%s/SKILL.md' % skill
+            self.assertIn('`%s`' % path, policy)
+            self.assertTrue((self.hub / path).is_file(), path)
+
+    def test_policy_spells_each_path_once_when_one_default_holds_another(self):
+        # The hub handoff folder inside the default skill link folder, and that folder moved: the handoff path the
+        # first key spells must not be rewritten for the second (the policy would lose the P7 token).
+        default = harness_layout.default_values()['agents_skills_dir']
+        override = dict(lf.LEGACY_OVERRIDE) if self.mode == 'legacy' else {}
+        override.update(hub_handoff_dir=default + '/hub', agents_skills_dir='agent-links/skills')
+        lf.write_override(self.hub, override)
+        harness_layout.clear_cache()
+        self.layout = harness_layout.load_layout(self.hub)
+        template = (REPO / 'templates' / 'hub' / harness_layout.POLICY_FILE).read_text(encoding='utf-8')
+        rendered = hub_init.render_policy(template, self.layout)
+        self.assertIn('`%s/hub/`' % default, rendered)
+        self.assertNotIn('`agent-links/skills/hub/`', rendered)
+        self.assertIn('`agent-links/skills/session-manager-setup/SKILL.md`', rendered)
+        value = self.init_json()
+        self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+        self.assertEqual((self.hub / harness_layout.POLICY_FILE).read_text(encoding='utf-8'), rendered)
 
 
 class CheckDetailTests(unittest.TestCase):

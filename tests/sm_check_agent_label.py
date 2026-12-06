@@ -93,7 +93,7 @@ ORACLE = {
     'Antigravity (Claude Opus 9.2)': 'antigravity/claude-opus-9.2',
     'Antigravity (Gemini 9.1 Pro)': 'antigravity/gemini-9.1-pro',
     'Gemini (Antigravity)': 'antigravity/gemini',
-    'Gemini 3.6 Flash': 'antigravity/gemini-3.6-flash',    # 기록 허용 라이브 모델
+    'Gemini 3.6 Flash': 'antigravity/gemini-3.6-flash',
     'Gemini 9.1 Pro (High)': 'antigravity/gemini-9.1-pro',
 
     # 역할 표기는 모델이 아니다
@@ -156,7 +156,7 @@ check('agy 부분문자열 음성', al.label_of('bagytest').startswith('unknown'
 check('명시 OpenAI → openai', al.label_of('OpenAI GPT-9.1'), 'openai/gpt-9.1')
 check('Codex GPT → codex', al.label_of('Codex GPT-9.1'), 'codex/gpt-9.1')
 
-# agy 정책: 라이브 모델은 Gemini 3.6 Flash, 표기 순서와 무관
+# agy 표기: 표기 순서와 무관하게 같은 라벨
 for x in ('Gemini 3.6 Flash', 'Antigravity (Gemini 3.6 Flash)',
           'agy (Gemini 3.6 Flash)', 'Agy Gemini 3.6 Flash'):
     check('agy 라이브 %r' % x[:26], al.label_of(x), 'antigravity/gemini-3.6-flash')

@@ -20,5 +20,6 @@ harness_select_executor() {
     *) HARNESS_PY="$base_root/$executor_line" ;;
   esac
   [[ -f "$HARNESS_PY" && -x "$HARNESS_PY" ]] || return 1
-  "$HARNESS_PY" -c 'import yaml, hashlib, json, fcntl' >/dev/null 2>&1 || return 1
+  # Same check as hub_init.IMPORT_PROBE: Python 3.9 or newer (the core uses 3.9 features), then the imports.
+  "$HARNESS_PY" -c 'import sys; sys.version_info >= (3, 9) or sys.exit(1); import yaml, hashlib, json, fcntl' >/dev/null 2>&1 || return 1
 }

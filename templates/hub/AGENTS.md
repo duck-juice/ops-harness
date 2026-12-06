@@ -13,6 +13,8 @@
 5. 작업할 unit이 정해지면 정확한 이름으로 `./ops context <unit> --json`을 부른다. 응답의 `purpose`와 선언된 인계 문서 목록으로 범위를 확인한다.
 6. 선언된 인계 문서 본문은 `./ops read <unit> <상대경로> --json`으로만 읽는다. 등록되지 않은 이름은 `E_UNIT_NOT_FOUND`로 거절된다. 이름을 추측하거나 비슷한 이름으로 대체하지 않는다.
 
+스킬 목록에 세팅 스킬(`session-manager-setup` 또는 `setup`)이 보이지 않으면 허브 루트의 `.agents/skills/session-manager-setup/SKILL.md`를 직접 읽고 그대로 따른다. 세션을 여는 스킬과 닫는 스킬도 같은 방식으로 `.agents/skills/session-manager-opener/SKILL.md`와 `.agents/skills/session-manager-closer/SKILL.md`를 읽는다.
+
 ## 읽기 경계
 
 - 등록부, 생성된 등록부 보고서, 인계 문서를 셸 명령(cat, head, less, sed 등)으로 직접 열지 않는다. 같은 정보는 `./ops` 명령이 경계를 지켜 돌려준다.

@@ -14,6 +14,8 @@ from harness_layout import hub_root, load_layout  # noqa: E402
 REEXEC_ENV = 'OPS_ENTRY_REEXEC'
 FAILURE = 'E_INTERNAL executor or dependencies unavailable'
 MAX_EXECUTOR_BYTES = 4096
+# The same floor as hub_init.MIN_PYTHON and lib/find-python.sh: an older interpreter takes the re-exec rule too.
+MIN_PYTHON = (3, 9)
 
 
 class _Unavailable(Exception):
@@ -30,6 +32,8 @@ def _fail():
 
 
 def _dependencies_ready():
+    if sys.version_info < MIN_PYTHON:
+        return False
     try:
         import yaml  # noqa: F401
     except Exception:
@@ -73,7 +77,8 @@ def _executor(script):
 
 
 def ensure_runtime(script_path, argv=None):
-    """Return when PyYAML imports; otherwise exec the layout executor once, or exit 70 with one line."""
+    """Return when the interpreter is new enough and PyYAML imports; otherwise exec the layout executor once, or
+    exit 70 with one line."""
     if _dependencies_ready():
         # Children started from here get their own single re-exec allowance.
         os.environ.pop(REEXEC_ENV, None)

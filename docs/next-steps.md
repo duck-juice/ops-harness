@@ -40,7 +40,7 @@ A read-only diagnosis that extends `verify --env-contract`. It returns `{id, sta
 Both work from the core folder. The core folder is `harness_layout.core_dir()` and does not rely on a hub-relative path.
 
 - `update`: checks that the core's working tree is clean (`git status` must be empty), pulls with fast-forward only and then runs `verify --core`. If the pull fails or the tests fail, it does not go back to the previous commit; it only reports the state.
-- `index`: builds an index under `state/` of each unit's handoff documents and their sizes. It is a read-only observation and keeps the same boundary as `scan`.
+- `index`: builds an index under `state/` of each unit's handoff documents and their sizes. It is a read-only observation and keeps the same boundary as `scan`. A form that returned a listing of runbooks and incident records was built and measured once; at 24 projects the result was the same as with the policy sentences alone and it used more tokens, so it was left out (see "Runbooks and incident records" in the README).
 
 ## link
 
@@ -135,4 +135,4 @@ The core in this repository is arranged so that it does not search upward for th
 
 Global skill links and writes to the user's global agent folders, making the schedule file and calling `launchctl`, hub-specific helper features, bundling PyYAML, and a license file.
 
-<!-- translated-from: next-steps.ko.md sha256:5c0669aca702ad48 -->
+<!-- translated-from: next-steps.ko.md sha256:798f8241f0d24ba5 -->

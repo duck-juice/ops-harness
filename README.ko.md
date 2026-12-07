@@ -226,6 +226,14 @@ printf '%s\n' "$unit" | ./ops add-unit --json --scaffold --confirmed "alpha 등�
 - `--complete`는 어느 상태에서나 됩니다. `--later`는 `done`이면 `E_USAGE`입니다. `--complete`와 `--later`는 함께 쓸 수 없고, 조회에는 `--confirmed`를 쓰지 않습니다.
 - 파일을 읽을 수 없으면 bootstrap은 실패하지 않고 경고 `W_SETUP_STATE_INVALID`만 냅니다. 이때 `ops setup` 조회의 `data.state`는 `invalid`입니다. `--complete`와 `--later`는 내용이 깨진 일반 파일을 새 내용으로 바꿉니다. 심링크나 특수 파일이면 아무것도 쓰지 않고 `E_INTERNAL`입니다.
 
+## 런북과 사고 기록
+
+프로젝트에서 겪은 문제와 고친 방법, 되풀이하는 절차는 그 unit의 `runbooks/` 폴더에 둡니다. 런북은 절차 하나에 파일 하나이고, 사고 기록은 unit마다 `runbooks/Incident_History.md` 한 파일입니다. 양식은 `templates/runbooks/`에 있습니다.
+
+- 허브 정책 템플릿이 에이전트에게 세 가지를 시킵니다. 장애를 다루기 전에 그 unit과 다른 unit의 `runbooks/`에서 같은 증상을 찾고, 해결한 뒤 사고 기록을 남기고, 같은 조치를 두 번 했으면 런북으로 올립니다.
+- 코어는 이 문서들을 만들거나 고치지 않고 목록도 만들지 않습니다. 프로젝트 24개짜리 허브에서 Codex로 재 보니, 정책 문장만 둔 경우와 목록 명령까지 둔 경우 모두 에이전트가 지난 기록을 찾아 읽었고(각 3회 중 3회) 목록 쪽이 토큰을 더 썼습니다. 그런 문장이 없던 이전 판에서는 3회 모두 찾지 못했습니다.
+- 런북에 장비 주소와 비밀값을 복제하지 않고 정본의 이름과 위치를 가리킵니다. 사용자 확인이 필요한 단계는 런북에 그렇게 적어 두십시오. 적혀 있지 않으면 에이전트가 기록을 찾고도 실행하기 전에 다시 묻습니다.
+
 ## 정책 문구는 한국어 고정
 
 `ops verify --env-contract`는 허브 루트의 `AGENTS.md`가 필수 문구(P1~P7)를 모두 담고 금지 패턴이 없는지 검사합니다. 기본 문구는 한국어로 고정돼 있습니다(`셸`, `ops bootstrap --json`, `E_UNIT_NOT_FOUND`, `confirmation_required`, `--confirm-high`, `policy_blocked` 등, P7은 허브 인계 폴더 이름 `workspace/hub/`). P7의 기본값은 배치의 `hub_handoff_dir` 값에 `/`를 붙인 것이어서 배치를 바꾸면 따라 바뀝니다. `templates/hub/AGENTS.md`는 기본 배치에서 이 문구를 모두 만족하는 예시입니다.

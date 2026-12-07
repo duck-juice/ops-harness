@@ -226,6 +226,14 @@ The setup state is kept in `state/ledger/setup.json` (one JSON object: `version`
 - `--complete` works from any state. `--later` is `E_USAGE` when the state is `done`. `--complete` and `--later` cannot be given together, and viewing does not take `--confirmed`.
 - If the file cannot be read, bootstrap does not fail and only prints the warning `W_SETUP_STATE_INVALID`. Viewing with `ops setup` then shows `data.state` as `invalid`. `--complete` and `--later` replace a regular file with broken contents by new contents. For a symlink or a special file, nothing is written and the result is `E_INTERNAL`.
 
+## Runbooks and incident records
+
+The problems a project ran into, how they were fixed, and the procedures that get repeated live in that unit's `runbooks/` folder. A runbook is one file per procedure, and the incident record is one file per unit, `runbooks/Incident_History.md`. The templates are in `templates/runbooks/`.
+
+- The hub policy template asks three things of the agent: before handling a failure, look for the same symptom in the `runbooks/` of that unit and of other units; after fixing it, write an incident record; and promote an action done twice into a runbook.
+- The core does not create or edit these documents, and it does not list them either. Measured with Codex in a hub of 24 projects, the agent found and read the earlier record both with the policy sentences alone and with a listing command added (3 of 3 runs each), and the listing used more tokens. With the earlier release, which had no such sentences, it found nothing in all 3 runs.
+- Addresses and secret values are not copied into runbooks; point to the name and location of the source. Write in the runbook which steps need the user's confirmation. Where that is not written, the agent finds the record and still asks again before acting.
+
 ## Policy wording is fixed in Korean
 
 `ops verify --env-contract` checks that `AGENTS.md` at the hub root contains every required phrase (P1 to P7) and none of the forbidden patterns. The default phrases are fixed in Korean (`셸`, `ops bootstrap --json`, `E_UNIT_NOT_FOUND`, `confirmation_required`, `--confirm-high`, `policy_blocked` and so on; P7 is the hub handoff folder name `workspace/hub/`). The default of P7 is the layout's `hub_handoff_dir` value followed by `/`, so it changes with the layout. `templates/hub/AGENTS.md` is an example that satisfies all of these phrases in the default layout.
@@ -344,4 +352,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`doctor`, `index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:563509d6c0b35fd8 -->
+<!-- translated-from: README.ko.md sha256:7ce5262cb4a93159 -->

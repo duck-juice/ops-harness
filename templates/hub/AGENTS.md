@@ -19,6 +19,7 @@
 
 - 등록부, 생성된 등록부 보고서, 인계 문서를 셸 명령(cat, head, less, sed 등)으로 직접 열지 않는다. 같은 정보는 `./ops` 명령이 경계를 지켜 돌려준다.
 - 거부 영역(등록부의 기본 거부와 unit별 읽기 금지)은 읽지 않는다. 경계 판정에 걸리면 `policy_blocked`로 응답하며, 우회하지 않는다.
+- 거부 영역이 어디인지는 `./ops bootstrap --json`의 `data.default_deny`(허브 전체)와 `./ops context <unit> --json`의 `data.do_not_read`(그 unit)에 글롭으로 나온다. 거기에 맞는 경로는 읽기 도구, 검색 도구, 셸 명령 어느 것으로도 열지 않으며 검색 범위에서도 뺀다. 그 안의 값이 필요하면 사용자에게 묻는다.
 - 민감도가 high인 unit은 `confirmation_required`가 돌아온다. 사용자가 대상과 목적을 승인한 뒤에만 `--confirm-high "<대상·목적·범위>"`를 붙여 다시 부른다. 승인 없이 붙이지 않는다.
 
 ## 인계 문서

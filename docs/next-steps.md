@@ -125,7 +125,8 @@ The core in this repository is arranged so that it does not search upward for th
 
 ## Not measured
 
-- **How the platform's Read deny rules affect reading skill files through a symlink.** The example registry does not put the core folder in `default_deny`. Skill links (`.claude/skills/…`, `.agents/skills/…`) point to `core/skills/…`, so if `gen-deny` made a `Read(<hub>/core/**)` rule, an agent might not be able to read the files a skill refers to. Whether skill files can be read in a hub that puts the core folder in a denied area has not been checked per agent.
+- **How the platform's Read deny rules affect reading skill files through a symlink.** The example registry does not put the core folder in `default_deny`. Skill links (`.claude/skills/…`, `.agents/skills/…`) point to `core/skills/…`, so if `gen-deny` made a `Read(/<hub>/core/**)` rule, an agent might not be able to read the files a skill refers to. Whether skill files can be read in a hub that puts the core folder in a denied area has not been checked per agent.
+- **The syntax of the deny rules (measured only with Claude Code 2.1.337).** That the generated rules block the file-reading tool and drop the file from the results of the search tools was measured with that version only (the gen-deny section of the README). Whether other versions and other agents accept the same syntax has not been checked.
 - **Policy and skill discovery per agent (measured only in part).** The results measured with Claude Code 2.1.337 and Codex CLI 0.173.0 are in the README under "Where to open the agent". Not measured: other versions, other agents (including agents that read only the user's global folders) and Linux. When a unit is its own git repository, neither agent saw the hub's skill links, and how to solve that (global links with `--global`, links per unit) is not decided. `gen-skill-links` only makes links in the two folders and does not guarantee that they are discovered.
 - The parity of `bin/ops` has not been measured with any bash other than bash 3.2.
 - The full test suite has not been run on other combinations of agent and operating system (Linux and so on).
@@ -134,4 +135,4 @@ The core in this repository is arranged so that it does not search upward for th
 
 Global skill links and writes to the user's global agent folders, making the schedule file and calling `launchctl`, hub-specific helper features, bundling PyYAML, and a license file.
 
-<!-- translated-from: next-steps.ko.md sha256:70b64d622fdb0b0e -->
+<!-- translated-from: next-steps.ko.md sha256:5c0669aca702ad48 -->

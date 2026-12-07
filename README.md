@@ -156,8 +156,8 @@ Below, `ops` means the entry link `./ops` at the hub root. Call it as `./ops <co
 
 | Command | What it does |
 |---|---|
-| `ops bootstrap --json` | Name, purpose, kind, lifecycle and sensitivity of the registered units |
-| `ops context <unit> --json` | The context of one unit: the list and sizes of its declared handoff documents, the unit root, restrictions |
+| `ops bootstrap --json` | Name, purpose, kind, lifecycle and sensitivity of the registered units, and the hub-wide denied areas (`data.default_deny`) |
+| `ops context <unit> --json` | The context of one unit: the list and sizes of its declared handoff documents, the unit root, restrictions, and the paths that must not be read (`data.do_not_read`) |
 | `ops read <unit> <relative path> --json [--section name]` | The body of a declared handoff document (size limit, boundary check) |
 | `ops status [show <unit> [--summary]] [--all]` | Signals per unit (drift, freshness and so on) |
 | `ops scan [--log]` | Refreshes the registry report (`state/REGISTRY.md`; if a file that is not a scan-made report sits there, it is not replaced and the command fails with `E_INTERNAL`), and observes unregistered candidates and handoff document drift |
@@ -255,8 +255,9 @@ deny_targets:
 
 Things to watch.
 
-- The rules contain **the absolute path of the hub** (in the shape `Read(<absolute hub path>/state/**)`). Moving or renaming the hub folder makes the rules stale, so run `ops gen-deny` again after a move.
-- These rules block only the platform's file-reading tool. They do not block shell commands, search tools or interpreters. The policy wording and the boundary of the `ops` commands have to be there as well.
+- The rules contain **the absolute path of the hub** (in the shape `Read(//Users/example-user/ops-harness/state/**)`). One more slash goes in front of the absolute path, because Claude Code reads a path that starts with a single slash as relative to the project that holds the settings file. Moving or renaming the hub folder makes the rules stale, so run `ops gen-deny` again after a move.
+- These rules block the platform's file-reading tool. Measured with Claude Code 2.1.337, the file also dropped out of the results of the search tools (Grep, Glob). They do not block shell commands or interpreters, and other versions were not measured. The policy wording and the boundary of the `ops` commands have to be there as well.
+- Check with an agent that the rules really block. Open Claude Code at the hub root and ask it to read `state/executor` with its file-reading tool: the read must be denied. If the file is read, run `ops gen-deny` again. The single-slash rules an earlier release wrote (`Read(/Users/…)`) do not block, and running it again makes the generator rewrite its own rules in the new shape.
 - The ownership ledger of the rules the generator made is `state/ledger/gen-deny.json`, and the in-progress journal is `state/ledger/gen-deny.pending.json`. The generator does not take over existing hand-written rules that are not in the ledger.
 
 ## Session handoff tools and skills
@@ -343,4 +344,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`doctor`, `index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:d228c2a8bc7c1477 -->
+<!-- translated-from: README.ko.md sha256:563509d6c0b35fd8 -->

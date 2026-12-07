@@ -30,7 +30,9 @@ def rules_for(registry, root, adapter):
                 break
             variants = expanded
         for pattern in variants:
-            absolute = str(Path(root) / pattern)
+            # Claude Code reads one leading slash as relative to the project that holds the settings file, so an
+            # absolute path takes two. Measured with Claude Code 2.1.337: Read(/abs/path) did not block a read.
+            absolute = '/' + str(Path(root) / pattern)
             rules.add('Read(' + absolute + ')')
             if pattern.endswith('/**'):
                 rules.add('Read(' + absolute[:-3] + ')')

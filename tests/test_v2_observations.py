@@ -399,13 +399,13 @@ class DenyTests(Fixture):
         self.assertEqual(value['permissions']['allow'],['Bash(ls:*)'])
         self.assertEqual(value['other'],{'retain':True})
         self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o644)
-        self.assertIn('Read('+str(self.root/'alpha/secret.md')+')',value['permissions']['deny'])
+        self.assertIn('Read(/'+str(self.root/'alpha/secret.md')+')',value['permissions']['deny'])
         self.invoke(gen_deny)
         self.assertEqual(first,path.read_bytes())
         self.units[0]['do_not_read']=[]
         self.write()
         self.invoke(gen_deny)
-        self.assertNotIn('Read('+str(self.root/'alpha/secret.md')+')',json.loads(path.read_text())['permissions']['deny'])
+        self.assertNotIn('Read(/'+str(self.root/'alpha/secret.md')+')',json.loads(path.read_text())['permissions']['deny'])
         self.assertIn('Bash(secret:*)',path.read_text())
 
     @at(('AT-07','gen-deny'))
@@ -422,7 +422,7 @@ class DenyTests(Fixture):
             with self.subTest(pattern=pattern):
                 self.units[0]['do_not_read']=[pattern];self.write()
                 generated=gen_deny.rules_for(self.registry,self.root,'claude-read')
-                self.assertEqual(generated,sorted('Read('+str(self.root/p)+')' for p in expected))
+                self.assertEqual(generated,sorted('Read(/'+str(self.root/p)+')' for p in expected))
         for pattern in ['*.bak','/etc/**','../x','a/**b','a/[ab]','!a','a/','**','**/**','a/**/**/x']:
             self.units[0]['do_not_read']=[pattern]
             with self.subTest(invalid=pattern),self.assertRaises(RegistryInvalid):self.write()
@@ -430,7 +430,7 @@ class DenyTests(Fixture):
     @at(('AT-19','gen-deny'))
     def test_no_adoption_missing_targets_and_unsupported_runtime(self):
         path=self.target()
-        rule='Read('+str(self.root/'**/*.bak')+')'
+        rule='Read(/'+str(self.root/'**/*.bak')+')'
         path.write_text(json.dumps({'permissions':{'deny':[rule]}}))
         self.invoke(gen_deny)
         ledger=json.loads(self.output('deny_ledger').read_text())
@@ -585,7 +585,7 @@ class CheckTests(Fixture):
         self.config['deny_targets']=[dict(runtime='fixture',settings_path='settings.json',adapter='claude-read')]
         self.invoke(gen_deny)
         value=json.loads(path.read_text())
-        self.assertIn('Read('+str(self.root/'checkouts/copy/**/secret.md')+')',value['permissions']['deny'])
+        self.assertIn('Read(/'+str(self.root/'checkouts/copy/**/secret.md')+')',value['permissions']['deny'])
         self.assertFalse(any(r['level']=='fail' for r in self.findings()))
         value['permissions']['deny'].pop()
         path.write_text(json.dumps(value))

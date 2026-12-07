@@ -1300,8 +1300,9 @@ class LayoutRegistryTests(InitCase):
         import gen_deny
         import ops_runtime_core as core
         rules = gen_deny.rules_for(core.load_hub_registry(str(self.hub)), str(self.hub), 'claude-code')
-        for rule in ('Read(%s/.env)', 'Read(%s/**/.env)', 'Read(%s/**/.env.local)', 'Read(%s/**/.env.*.local)',
-                     'Read(%s/**/*.pem)', 'Read(%s/*.p12)'):
+        # Two leading slashes: the platform's spelling of an absolute path (tests/test_deny_surface.py).
+        for rule in ('Read(/%s/.env)', 'Read(/%s/**/.env)', 'Read(/%s/**/.env.local)', 'Read(/%s/**/.env.*.local)',
+                     'Read(/%s/**/*.pem)', 'Read(/%s/*.p12)'):
             with self.subTest(rule=rule):
                 self.assertIn(rule % self.hub, rules)
         self.assertEqual([rule for rule in rules if 'example' in rule or 'sample' in rule], [])

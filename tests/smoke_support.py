@@ -130,8 +130,8 @@ def expected_rules(root, patterns):
     rules = set()
     for pattern in patterns:
         assert pattern.endswith('/**') and '**/' not in pattern
-        rules.add('Read(%s/%s)' % (root, pattern))
-        rules.add('Read(%s/%s)' % (root, pattern[:-3]))
+        rules.add('Read(/%s/%s)' % (root, pattern))
+        rules.add('Read(/%s/%s)' % (root, pattern[:-3]))
     return sorted(rules)
 
 

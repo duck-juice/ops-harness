@@ -158,6 +158,9 @@ def _context_data(result):
         value['unit_root'] = result.unit_root
     if result.context_status != 'blocked':
         value['restrictions'] = list(result.restrictions)
+        # The unit's denied globs (its own and the ones it takes from its origin): an agent cannot keep out of
+        # a path nobody told it about.
+        value['do_not_read'] = list(result.unit.effective_do_not_read)
         value['instructions'] = result.instructions
     return value
 
@@ -216,7 +219,8 @@ def _run(argv):
         elif command == 'verify' and options.get('project'):
             unit = registry.unit(options['project'])
         if command == 'bootstrap':
-            data = {'units':RoutingProjection.units(registry)}
+            # default_deny: the hub-wide denied globs, so the agent knows them before it reads or searches anything.
+            data = {'units':RoutingProjection.units(registry), 'default_deny':list(registry.source['meta']['default_deny'])}
             value = _success(command, registry.revision, data)
             # The cap is checked before the setup signal and its warning are added: the signal never fails bootstrap.
             if len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) > MAX_BOOTSTRAP_BYTES:

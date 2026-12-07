@@ -41,7 +41,7 @@ description: "프로젝트 세션 시작 시 호출. bootstrap → exact context
 | E_CONFIG_INVALID | 설정 소비 helper 실패를 명시. bootstrap 성공만으로 소비자 성공 처리하지 않는다 |
 | E_INTERNAL executor or dependencies unavailable | 허브 실행기나 PyYAML을 쓸 수 없다. 실행기 파일과 의존성을 고치라고 보고하고 직독으로 우회하지 않는다 |
 
-`data.unit_root`는 이동 경로에만 쓰고 manifest를 직접 열지 않는다. 성공 context의 restrictions·instructions를 전달한다. instructions=external도 허브 안전 하한과 do_not_read를 약화하지 않는다. 단위 AGENTS가 선언되어 있으면 `../../bin/sm-read <unit> --path AGENTS.md`, 없으면 선언된 README, 그다음 purpose 순으로 규칙을 확인한다.
+`data.unit_root`는 이동 경로에만 쓰고 manifest를 직접 열지 않는다. 성공 context의 restrictions·instructions·do_not_read를 전달한다. instructions=external도 허브 안전 하한과 do_not_read를 약화하지 않는다. 단위 AGENTS가 선언되어 있으면 `../../bin/sm-read <unit> --path AGENTS.md`, 없으면 선언된 README, 그다음 purpose 순으로 규칙을 확인한다.
 
 ## high 확인
 

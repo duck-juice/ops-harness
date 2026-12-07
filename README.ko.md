@@ -156,8 +156,8 @@ done
 
 | 명령 | 하는 일 |
 |---|---|
-| `ops bootstrap --json` | 등록된 unit의 이름, 목적, 종류, 수명주기, 민감도 |
-| `ops context <unit> --json` | unit 하나의 맥락: 선언된 인계 문서 목록과 크기, unit 루트, 제약 |
+| `ops bootstrap --json` | 등록된 unit의 이름, 목적, 종류, 수명주기, 민감도와 허브 전체의 거부 영역(`data.default_deny`) |
+| `ops context <unit> --json` | unit 하나의 맥락: 선언된 인계 문서 목록과 크기, unit 루트, 제약, 읽으면 안 되는 경로(`data.do_not_read`) |
 | `ops read <unit> <상대경로> --json [--section 이름]` | 선언된 인계 문서 본문(크기 상한, 경계 검사) |
 | `ops status [show <unit> [--summary]] [--all]` | unit별 신호(drift, 신선도 등) |
 | `ops scan [--log]` | 등록부 보고서(`state/REGISTRY.md`) 갱신(그 자리에 스캔이 만든 보고서가 아닌 파일이 있으면 바꾸지 않고 `E_INTERNAL`로 실패)과 등록 누락 후보, 인계 문서 drift 관측 |
@@ -255,8 +255,9 @@ deny_targets:
 
 주의할 점입니다.
 
-- 규칙에는 **허브의 절대 경로**가 들어갑니다(`Read(<허브 절대 경로>/state/**)` 모양). 허브 폴더를 옮기거나 이름을 바꾸면 규칙이 낡으므로 옮긴 뒤 `ops gen-deny`를 다시 실행하십시오.
-- 이 규칙은 플랫폼의 파일 읽기 도구만 막습니다. 셸 명령, 검색 도구, 인터프리터는 막지 않습니다. 정책 문구와 `ops` 명령의 경계가 함께 있어야 합니다.
+- 규칙에는 **허브의 절대 경로**가 들어갑니다(`Read(//Users/example-user/ops-harness/state/**)` 모양). 절대 경로 앞에 슬래시를 하나 더 붙입니다. Claude Code는 슬래시 하나로 시작하는 경로를 설정 파일이 있는 프로젝트 기준으로 읽기 때문입니다. 허브 폴더를 옮기거나 이름을 바꾸면 규칙이 낡으므로 옮긴 뒤 `ops gen-deny`를 다시 실행하십시오.
+- 이 규칙은 플랫폼의 파일 읽기 도구를 막습니다. Claude Code 2.1.337에서 재 보니 검색 도구(Grep, Glob)의 결과에서도 그 파일이 빠졌습니다. 셸 명령과 인터프리터는 막지 않고, 다른 버전은 재지 않았습니다. 정책 문구와 `ops` 명령의 경계가 함께 있어야 합니다.
+- 규칙이 실제로 막는지는 에이전트로 확인하십시오. 허브 루트에서 Claude Code를 열고 읽기 도구로 `state/executor`를 읽어 보라고 하면 거부되어야 합니다. 읽힌다면 `ops gen-deny`를 다시 실행하십시오. 이전 판이 쓴 슬래시 하나짜리 규칙(`Read(/Users/…)`)은 막지 못하며, 다시 실행하면 생성기가 자기 규칙을 새 모양으로 바꿉니다.
 - 생성기가 만든 규칙의 소유 원장은 `state/ledger/gen-deny.json`, 진행 중 저널은 `state/ledger/gen-deny.pending.json`입니다. 생성기는 원장에 없는 기존 수동 규칙을 가져가지 않습니다.
 
 ## 세션 인계 도구와 스킬

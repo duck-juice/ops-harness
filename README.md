@@ -57,7 +57,7 @@ git clone https://github.com/<owner>/ops-harness.git core && core/bin/init
 1. 상태 폴더(`state/`와 그 아래 `ledger`, `logs`, `backups`, `policy-snapshot`), 허브 인계 폴더(`workspace/hub/`), 프로젝트 폴더(`workspace/project/`).
 2. 허브 루트의 진입 링크 `ops`(코어의 `bin/ops`로 가는 상대 심링크).
 3. 실행기: `state/` 아래에 venv를 만들고 `requirements.txt`(PyYAML)를 설치한 뒤 실행기 파일(`state/executor`)에 그 Python의 허브 상대 경로를 씁니다. `--executor <python 경로>`를 주면 그 Python이 3.9 이상이고 `import yaml, hashlib, json, fcntl`을 하는지 확인만 하고 venv 생성과 설치를 건너뜁니다. 이미 있는 `state/venv`를 쓸 수 없으면(`bin/python`이 없거나 끊어진 링크, Python이 실행되지 않거나 3.9 미만, PyYAML도 pip도 없음) 지우지 않고 같은 폴더의 `venv.broken-<번호>`로 옮긴 뒤 새로 만들고, 옮긴 것을 결과의 바꾼 것(`replaced`)에 적습니다. 옮기는 것은 `pyvenv.cfg`가 일반 파일로 있는 venv뿐이고, 그 파일이 없는 폴더는 옮기지 않고 실패합니다. 그 venv의 확인 명령이 시간 안에 끝나지 않으면 기존 venv를 건드리지 않고 실패합니다(그 전에 빠진 폴더와 진입 링크는 만들었을 수 있습니다). 배치의 다른 경로(`.ops-layout`)가 `state/venv`와 같거나 그 안이면 아무것도 만들지 않고 실패합니다.
-4. unit 없는 등록부(`workspace/registry.yaml`, 등록 후보 범위 `meta.scan_boundary`는 프로젝트 폴더 바로 아래), 허브 정책(`AGENTS.md`), `CLAUDE.md`(정책으로 가는 상대 심링크), 허브 인계 문서 3종(`workspace/hub/` 아래 CONTEXT·DECISIONS·SESSION_LOG, 허브용 템플릿 `templates/hub/`의 사본). 등록부의 기본 거부 영역(`meta.default_deny`)은 배치의 실제 경로로 만듭니다. 상태 폴더, 원장·로그·백업·정책 스냅샷 폴더(상태 폴더 밖에 두었어도), `tmp/`가 들어가고 허브 인계 폴더와 코어 폴더는 들어가지 않습니다. 상태 폴더가 허브 인계 폴더나 코어를 품으면 상태 폴더 대신 그 네 폴더를 넣습니다. 설정 파일의 `handoff.labels`가 기본 제목과 다르면 새로 만드는 허브 인계 문서의 제목과 업데이트 줄을 그 라벨로 씁니다(이미 있는 문서는 그대로 둡니다).
+4. unit 없는 등록부(`workspace/registry.yaml`, 등록 후보 범위 `meta.scan_boundary`는 프로젝트 폴더 바로 아래), 허브 정책(`AGENTS.md`), `CLAUDE.md`(정책으로 가는 상대 심링크), 허브 인계 문서 3종(`workspace/hub/` 아래 CONTEXT·DECISIONS·SESSION_LOG, 허브용 템플릿 `templates/hub/`의 사본). 등록부의 기본 거부 영역(`meta.default_deny`)은 배치의 실제 경로로 만듭니다. 상태 폴더, 원장·로그·백업·정책 스냅샷 폴더(상태 폴더 밖에 두었어도), `tmp/`가 들어가고 허브 인계 폴더와 코어 폴더는 들어가지 않습니다. 그 뒤에 비밀값이 들어가는 파일 이름(`.env`, `.env.local`, `.env.*.local`, `.env.production`, `*.pem`, `*.p12`)이 어느 폴더에 있든 거부되도록 붙습니다. 상태 폴더가 허브 인계 폴더나 코어를 품으면 상태 폴더 대신 그 네 폴더를 넣습니다. 설정 파일의 `handoff.labels`가 기본 제목과 다르면 새로 만드는 허브 인계 문서의 제목과 업데이트 줄을 그 라벨로 씁니다(이미 있는 문서는 그대로 둡니다).
 5. 스킬 링크(`gen-skill-links`).
 6. 세팅 상태 `pending`. 등록부를 이번에 새로 만든 경우에만 씁니다.
 7. 확인: `ops bootstrap --json`, `ops self-check`, `ops verify --env-contract`가 모두 통과하는지.
@@ -289,6 +289,7 @@ macOS 기본 Python(`/usr/bin/python3`)으로 `sm-*`나 `gen-skill-links`를 직
 하네스는 비밀값을 저장하지 않고, 비밀을 주입하는 명령도 아직 없습니다. 비밀 관리 도구는 쓰는 사람이 고릅니다. 그 선택지 하나로 Infisical을 같은 기기의 Docker로 직접 호스팅하는 구성 예시를 둡니다. 구성 파일은 `templates/secrets/infisical/`에, 쓰는 방법과 시험한 범위는 `docs/secrets-infisical.md`에 있습니다. `init`은 이것을 띄우지 않습니다.
 
 - 어떤 도구를 쓰든 암호화 키, 자격 증명, 백업은 허브 폴더 밖에 두십시오.
+- `init`이 새로 만드는 등록부와 예시 등록부는 `.env`, `.env.local`, `.env.*.local`, `.env.production`, `*.pem`, `*.p12`을 기본으로 거부합니다. `ops read`가 거절하고, `ops gen-deny`가 에이전트의 파일 읽기 도구에 같은 규칙을 씁니다. `.env.example` 같은 견본은 막지 않습니다. `*.key`는 다른 문서와 확장자가 겹쳐 넣지 않았으니 필요하면 등록부의 `default_deny`에 직접 더하십시오. 이미 쓰고 있는 허브의 등록부는 `init`이 바꾸지 않으므로 이 줄들을 손으로 더한 뒤 `ops gen-deny`를 다시 실행하십시오.
 - 읽기 거부는 운영체제 수준의 격리가 아닙니다. 같은 사용자로 셸을 쓰는 에이전트가 작정하고 꺼내는 것까지 막지는 못합니다.
 - 값을 받은 명령이 그 값을 출력하면 에이전트에게 보입니다.
 

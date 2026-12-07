@@ -69,6 +69,20 @@ class TemplateTests(unittest.TestCase):
         self.assertTrue(matcher.matches(self.layout.rel('tmp_dir') + '/x'))
         self.assertFalse(matcher.matches(self.layout.rel('projects_dir') + '/alpha/CONTEXT.md'))
 
+    def test_registry_templates_list_the_secret_file_patterns_the_core_names(self):
+        import hub_init
+        import yaml
+        for name in ('registry.example.yaml', hub_init.REGISTRY_TEMPLATE):
+            with self.subTest(template=name):
+                meta = yaml.safe_load((lf.REPO / 'templates' / name).read_text(encoding='utf-8'))['meta']
+                self.assertEqual(meta['default_deny'][-len(hub_init.SECRET_FILE_DENY):], list(hub_init.SECRET_FILE_DENY))
+        self.install_registry()
+        matcher = GlobMatcher(load_hub_registry(self.root).effective_denies, False)
+        alpha = self.layout.rel('projects_dir') + '/alpha'
+        self.assertTrue(matcher.matches(alpha + '/.env'))
+        self.assertTrue(matcher.matches(alpha + '/deploy/cert.pem'))
+        self.assertFalse(matcher.matches(alpha + '/.env.example'))
+
     def test_example_registry_names_only_synthetic_units(self):
         text = REGISTRY_EXAMPLE.read_text(encoding='utf-8')
         self.install_registry()

@@ -1270,8 +1270,41 @@ class LayoutRegistryTests(InitCase):
         if self.mode == 'legacy':
             self.assertNotIn(layout.rel('state_dir') + '/**', meta['default_deny'])
         else:
-            self.assertEqual(meta['default_deny'], [layout.rel('state_dir') + '/**', layout.rel('tmp_dir') + '/**'])
+            self.assertEqual(meta['default_deny'], [layout.rel('state_dir') + '/**', layout.rel('tmp_dir') + '/**']
+                             + list(hub_init.SECRET_FILE_DENY))
         self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
+
+    def test_secret_files_are_denied_and_samples_stay_readable(self):
+        self.init_json()
+        meta = self.loaded()
+        from harness_paths import GlobMatcher
+        deny = GlobMatcher(meta['default_deny'], True)
+        projects = self.layout.rel('projects_dir')
+        # The last dotenv name is spelled in two parts: the leak checker reads <word>.local as a host name.
+        for name in ('.env', '.env.local', '.env.production', '.env.production' + '.local', 'cert.pem', 'identity.p12'):
+            for where in ('', projects + '/alpha/', projects + '/alpha/deploy/'):
+                with self.subTest(denied=where + name):
+                    self.assertTrue(deny.matches(where + name))
+        core = self.core.name
+        # Samples hold names, not values; a key file extension shared with other documents is left to the hub.
+        for path in (projects + '/alpha/.env.example', projects + '/alpha/.env.sample', projects + '/alpha/env.example',
+                     projects + '/alpha/server.key', projects + '/alpha/secrets/notes.md', projects + '/alpha/README.md',
+                     core + '/templates/secrets/infisical/env.example', core + '/templates/secrets/infisical/compose.yaml'):
+            with self.subTest(readable=path):
+                self.assertFalse(deny.matches(path))
+        # The file patterns follow the folders, in the order the core names them.
+        self.assertEqual(meta['default_deny'][-len(hub_init.SECRET_FILE_DENY):], list(hub_init.SECRET_FILE_DENY))
+
+    def test_agent_read_rules_cover_secret_files(self):
+        self.init_json()
+        import gen_deny
+        import ops_runtime_core as core
+        rules = gen_deny.rules_for(core.load_hub_registry(str(self.hub)), str(self.hub), 'claude-code')
+        for rule in ('Read(%s/.env)', 'Read(%s/**/.env)', 'Read(%s/**/.env.local)', 'Read(%s/**/.env.*.local)',
+                     'Read(%s/**/*.pem)', 'Read(%s/*.p12)'):
+            with self.subTest(rule=rule):
+                self.assertIn(rule % self.hub, rules)
+        self.assertEqual([rule for rule in rules if 'example' in rule or 'sample' in rule], [])
 
     def test_moved_state_folder_is_denied(self):
         if self.mode == 'legacy':
@@ -1280,7 +1313,8 @@ class LayoutRegistryTests(InitCase):
         harness_layout.clear_cache()
         self.layout = harness_layout.load_layout(self.hub)
         self.init_json()
-        self.assertEqual(self.loaded()['default_deny'], ['run-area/**', self.layout.rel('tmp_dir') + '/**'])
+        self.assertEqual(self.loaded()['default_deny'], ['run-area/**', self.layout.rel('tmp_dir') + '/**']
+                         + list(hub_init.SECRET_FILE_DENY))
 
     def relayout(self, text):
         lf.write_override(self.hub, text)
@@ -1302,7 +1336,8 @@ class LayoutRegistryTests(InitCase):
         self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
         deny = self.loaded()['default_deny']
         layout = self.layout
-        self.assertEqual(deny, [layout.rel(k) + '/**' for k in hub_init.STATE_SPLIT_KEYS] + [layout.rel('tmp_dir') + '/**'])
+        self.assertEqual(deny, [layout.rel(k) + '/**' for k in hub_init.STATE_SPLIT_KEYS] + [layout.rel('tmp_dir') + '/**']
+                         + list(hub_init.SECRET_FILE_DENY))
         from harness_paths import GlobMatcher
         matcher = GlobMatcher(deny, True)
         self.assertFalse(matcher.matches(layout.hub_doc_rel('CONTEXT.md')))

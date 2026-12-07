@@ -38,6 +38,9 @@ SETUP_SKILL_LINK = 'session-manager-' + SETUP_SKILL
 # Layout paths the hub policy template spells with their default values (render_policy).
 POLICY_PATH_KEYS = ('hub_handoff_dir', 'agents_skills_dir')
 STATE_SPLIT_KEYS = ('ledger_dir', 'logs_dir', 'backups_dir', 'policy_snapshot_dir')
+# Files that usually hold secret values, denied wherever they sit in the hub. Samples (.env.example and the like)
+# hold names only and stay readable; a hub adds its own patterns to the registry when it needs more.
+SECRET_FILE_DENY = ('**/.env', '**/.env.local', '**/.env.*.local', '**/.env.production', '**/*.pem', '**/*.p12')
 MAX_TEMPLATE_BYTES = 256 * 1024
 MAX_STATE_BYTES = 4096
 PROBE_TIMEOUT = 60
@@ -294,7 +297,7 @@ def _covers_as_spelled(rel, inner):
 
 def default_deny(layout):
     """Default deny patterns for this layout, from the real paths: the state folder, the ledger, logs, backups
-    and policy snapshot folders wherever they are, and the tmp folder.
+    and policy snapshot folders wherever they are, and the tmp folder. The secret file patterns follow them.
 
     A state folder that is, or holds, the core or the hub handoff folder is replaced by those four folders, so
     the core's skill files and the hub handoff documents stay readable. A folder already under another pattern
@@ -312,7 +315,7 @@ def default_deny(layout):
         if _covers(rel, core) or _covers(rel, hub) or any(_covers_as_spelled(other, rel) for other in kept):
             continue
         kept.append(rel)
-    return [rel + '/**' for rel in kept]
+    return [rel + '/**' for rel in kept] + list(SECRET_FILE_DENY)
 
 
 def scan_include(layout):

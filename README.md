@@ -284,6 +284,14 @@ deny_targets:
 
 macOS 기본 Python(`/usr/bin/python3`)으로 `sm-*`나 `gen-skill-links`를 직접 실행하면, 인터프리터가 시작할 때 표준 라이브러리 바이트코드를 사용자 폴더의 `Library/Caches` 아래에 둘 수 있습니다. 이것은 인터프리터 자체의 캐시이고 코어나 허브에 쓰는 파일이 아닙니다. 막으려면 `PYTHONDONTWRITEBYTECODE=1`을 설정합니다.
 
+## 비밀 관리(선택 구성 예시)
+
+하네스는 비밀값을 저장하지 않고, 비밀을 주입하는 명령도 아직 없습니다. 비밀 관리 도구는 쓰는 사람이 고릅니다. 그 선택지 하나로 Infisical을 같은 기기의 Docker로 직접 호스팅하는 구성 예시를 둡니다. 구성 파일은 `templates/secrets/infisical/`에, 쓰는 방법과 시험한 범위는 `docs/secrets-infisical.md`에 있습니다. `init`은 이것을 띄우지 않습니다.
+
+- 어떤 도구를 쓰든 암호화 키, 자격 증명, 백업은 허브 폴더 밖에 두십시오.
+- 읽기 거부는 운영체제 수준의 격리가 아닙니다. 같은 사용자로 셸을 쓰는 에이전트가 작정하고 꺼내는 것까지 막지는 못합니다.
+- 값을 받은 명령이 그 값을 출력하면 에이전트에게 보입니다.
+
 ## 테스트
 
 시험은 임시 허브에서만 돕니다. PyYAML이 있는 Python을 지정해 실행하십시오.
@@ -312,6 +320,7 @@ python3 -B tools/leak_check.py --git . --blocklist <차단 목록> --require-blo
 ## 문서
 
 - `docs/layout.md`: 배치 키와 파일 문법, 상태 폴더의 파일, 예약 경로와 보호 판정, 기존 허브식 배치를 쓰는 덮어쓰기 예시.
+- `docs/secrets-infisical.md`: 비밀 관리 선택지로 Infisical을 같은 기기에서 직접 호스팅하는 구성 예시, 백업과 복원, 시험한 범위.
 - `docs/next-steps.md`: 구현된 `init`·`add-unit`의 위치, 아직 없는 명령(`doctor`, `index`, `update`, `link`), 스케줄 정의 사양, PyYAML를 묶을 때 바뀌는 곳, 기존 배치에서 옮길 때의 변화.
 
 ## 라이선스와 미정 사항

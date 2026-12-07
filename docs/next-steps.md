@@ -1,62 +1,64 @@
-# 다음 단계
+# Next steps
 
-이 문서는 구현된 설치·등록 명령이 어디에 있는지, 아직 없는 기능의 사양 초안과 끼울 자리, 그리고 기존 배치를 쓰던 허브가 옮길 때 알아 둘 변화를 적습니다. 아직 없는 기능(`doctor`, `index`, `update`, `link`, 전역 스킬 링크)의 구현은 이 저장소의 범위 밖입니다.
+[English](next-steps.md) | [한국어](next-steps.ko.md)
 
-## 새 명령을 끼울 자리
+This document says where the implemented install and registration commands live, gives draft specs for features that do not exist yet and where they would fit in, and lists what changes when a hub on the older layout moves over. Implementing the features that do not exist yet (`doctor`, `index`, `update`, `link`, global skill links) is outside the scope of this repository.
 
-명령 하나를 더하려면 두 곳을 같이 고칩니다. 두 곳의 목록이 어긋나면 `bin/ops`가 먼저 사용법 오류(2)로 막습니다.
+## Where a new command fits in
 
-1. `bin/ops`: 의존성 없는 사용법 검사입니다.
-   - 명령 허용 목록(`case "${1:-}" in bootstrap|context|…`, 10줄 근처).
-   - 위치 인자 개수 표(`case "$cmd" in context) count=1 …`, 17~25줄 근처).
-   - 옵션 표(`case "$cmd:$view:$opt" in …`, 48~51줄 근처): 값을 받는 옵션과 받지 않는 옵션을 나눠 적습니다.
-2. `lib/ops_runtime_cli.py`: `COMMANDS`(명령 집합), `HANDLERS`(명령 → 핸들러 모듈), `parse_args`(위치 인자 수 표 `positional`, 옵션 표 `allowed`), `_run`(등록부를 읽는 일반 경로). 핸들러 모듈은 `run(hub_root, registry, config, options)`가 `(data, warnings, exit_code)`를 돌려주고 `exit_code`는 0 또는 1입니다.
+Adding one command means changing two places together. If the lists in the two places disagree, `bin/ops` stops first with a usage error (2).
 
-새 명령이 `state/`에 쓰면 `FixedHarnessOutput`(`OUTPUTS` 표에 종류를 더함)을 쓰고, 등록부를 쓰는 명령은 아래 구현된 `add-unit`의 규칙(잠금, 변경 감지, 백업, 원자 교체, 변경 원장)을 따릅니다. `bin/ops` 밖의 어떤 곳에도 기본 디렉터리 이름을 적지 않습니다(`tools/check_layout_literals.py`가 검사).
+1. `bin/ops`: the usage check that has no dependencies.
+   - The list of allowed commands (`case "${1:-}" in bootstrap|context|…`, near line 10).
+   - The table of positional argument counts (`case "$cmd" in context) count=1 …`, near lines 17 to 25).
+   - The option table (`case "$cmd:$view:$opt" in …`, near lines 48 to 51): options that take a value and options that do not are listed separately.
+2. `lib/ops_runtime_cli.py`: `COMMANDS` (the set of commands), `HANDLERS` (command to handler module), `parse_args` (the positional count table `positional`, the option table `allowed`) and `_run` (the general path that reads the registry). In a handler module, `run(hub_root, registry, config, options)` returns `(data, warnings, exit_code)`, and `exit_code` is 0 or 1.
 
-## 구현된 것: init, add-unit, setup
+A new command that writes under `state/` uses `FixedHarnessOutput` (add its kind to the `OUTPUTS` table), and a command that writes the registry follows the rules of the implemented `add-unit` below (lock, change detection, backup, atomic replace, change ledger). Default directory names are not written anywhere outside `lib/layout.defaults` (`tools/check_layout_literals.py` checks this).
 
-처음 쓰는 사람의 순서(`init` 한 줄 → 허브 루트에서 에이전트를 열면 세팅 세션)를 이루는 세 부분입니다. 사용법과 응답은 README의 "설치", "프로젝트 등록(add-unit)", "세팅 상태"에 있습니다.
+## Implemented: init, add-unit, setup
 
-- **`init`**: `bin/init`(얇은 진입점)과 `lib/hub_init.py`. 표준 라이브러리만으로 시작하고 바이트코드를 쓰지 않습니다. 경로는 전부 `harness_layout.load_layout(root)`에서 구하고, 있는 것은 건너뛰며 덮어쓰지 않습니다(멱등). 상태 폴더나 그 부모가 심링크면 거부하고, 배치가 허용하지 않으면 코어 폴더 안에 쓰지 않습니다. PyYAML 없이 돌아야 하므로 `setup_state`를 import하지 않고 세팅 상태 파일을 같은 형식으로 직접 씁니다. 등록부를 새로 만든 경우에만 `pending`을 씁니다. 파일은 같은 폴더의 임시 이름(`.<이름>.<16진수 16자>`)에 쓴 뒤 하드링크로 게시하고 임시 이름을 지웁니다. 그 사이에서 멈춰 링크 수가 2로 남은 파일은 다음 실행이 같은 inode를 가리키는 그 모양의 임시 이름만 지워 고칩니다(`--dry-run`은 지우지 않고 그 이름을 링크 수에서 빼고 판정하며, 동시에 돈 다른 실행이 자기 임시 이름을 먼저 지웠으면 게시한 것으로 봅니다). 등록부의 `default_deny`는 배치의 실제 경로로 만듭니다(허브 인계 폴더와 코어 폴더는 넣지 않고, 원장·로그·백업·정책 스냅샷 폴더는 상태 폴더 밖에 있어도 넣습니다). 그 뒤에 비밀 파일 이름 패턴(`hub_init.SECRET_FILE_DENY`)을 붙입니다. 설정의 `handoff.labels`가 기본과 다르면 실행기로 설정을 읽어 새로 만드는 허브 인계 문서의 제목을 바꿉니다(`lib/handoff_templates.py`). 이미 있는 venv는 지우지 않고, 쓸 수 없으면(3.9 미만 Python의 venv 포함) `venv.broken-<번호>`로 옮긴 뒤 새로 만듭니다. 옮기는 것은 `pyvenv.cfg`가 일반 파일로 있는 폴더뿐이고, 배치의 경로 키가 venv 자리와 같거나 그 안이면 아무것도 쓰기 전에 거부합니다. 허브 루트에 이 코어로 가는 링크가 아닌 `ops`가 있으면 바꾸지 않고 실패합니다.
-- **`ops add-unit`**: `lib/registry_add.py`. 등록부에 쓰는 유일한 명령입니다. 합성한 새 등록부를 `validate_registry(..., reserved=layout.reserved_paths())`로 검사하고, `registry_lock` 잠금 → `registry.assert_unchanged()` → (`--scaffold`이면) 폴더와 인계 문서 만들기 → `registry_backup` → 같은 폴더 임시 파일과 원자 교체 → 다시 읽어 새 unit 확인 → `registry_changes` 한 줄 → 잠금 해제 순서로 씁니다. 교체 뒤에 실패하거나 중단되면(`KeyboardInterrupt`, `SystemExit` 포함) 이전 등록부로 되돌리고, 되돌리지 못하면 오류 메시지에 그 사실을 적습니다. 되돌리는 동안 들어온 SIGINT는 주 스레드에서 미뤄 두었다가 되돌리기를 마친 뒤 원래 처리기로 넘깁니다. 등록부가 이전 상태로 돌아가면 이번 실행의 scaffold 생성물도 거두되, 만든 뒤 내용이 바뀐 문서와 비어 있지 않은 폴더는 남기고 오류 메시지에 적습니다. 주석을 잃지 않도록 다시 직렬화하지 않고 텍스트로 끼웁니다. `--scaffold`의 쓰기 경로 검사는 `PolicyGuard`를 재사용합니다.
-- **`ops setup`**: `lib/setup_state.py`. 세팅 상태 파일(`setup_state`)을 읽고 쓰며, `bootstrap`은 `bootstrap_signal`로 `data.setup`을 싣습니다. 상태 파일을 읽지 못해도 bootstrap은 실패하지 않고 경고만 냅니다.
-- **세팅 세션**: `skills/setup/SKILL.md`(링크 이름 `session-manager-setup`)와 허브 정책 템플릿의 시작 절차. 에이전트가 등록부에 쓰는 길은 `ops add-unit` 하나이고 프로젝트마다 사용자 확인을 받습니다. 허브 밖 폴더는 옮기는 명령을 제안하고 확인받은 것만 옮기며 지우지 않습니다.
+These are the three parts of a first-time user's path (the one `init` line, then the setup session when an agent is opened at the hub root). Usage and responses are in the README under "Install", "Registering a project (add-unit)" and "Setup state".
+
+- **`init`**: `bin/init` (a thin entry point) and `lib/hub_init.py`. It starts with the standard library alone and writes no bytecode. Every path comes from `harness_layout.load_layout(root)`; what exists is skipped and never overwritten (idempotent). It refuses when the state folder or its parent is a symlink, and does not write inside the core folder unless the layout allows it. Because it has to run without PyYAML, it does not import `setup_state` and writes the setup state file directly in the same format. It writes `pending` only when it made the registry. A file is written under a temporary name in the same folder (`.<name>.<16 hex digits>`), published with a hard link, and the temporary name is then removed. A file left with a link count of 2 because a run stopped in between is repaired by the next run, which removes only temporary names of that shape that point to the same inode (`--dry-run` does not remove them; it leaves those names out of the link count when it decides, and when another run going at the same time has already removed its own temporary name, the file counts as published). The registry's `default_deny` is built from the layout's actual paths (the hub handoff folder and the core folder are left out, and the ledger, logs, backups and policy snapshot folders are included even when they sit outside the state folder). After that the secret file name patterns (`hub_init.SECRET_FILE_DENY`) are appended. If `handoff.labels` in the configuration differs from the defaults, it reads the configuration with the executor and changes the titles of the new hub handoff documents (`lib/handoff_templates.py`). An existing venv is not deleted; if it cannot be used (a venv of a Python older than 3.9 included), it is moved to `venv.broken-<number>` and a new one is made. Only a folder whose `pyvenv.cfg` is a regular file is moved, and if a path key of the layout is the venv's place or inside it, the run is refused before anything is written. If the hub root has an `ops` that is not a link to this core, it is not replaced and the run fails.
+- **`ops add-unit`**: `lib/registry_add.py`. The only command that writes the registry. It checks the composed new registry with `validate_registry(..., reserved=layout.reserved_paths())` and writes in this order: the `registry_lock` lock, `registry.assert_unchanged()`, making the folder and handoff documents (with `--scaffold`), `registry_backup`, a temporary file in the same folder and an atomic replace, a read-back that confirms the new unit, one line in `registry_changes`, and releasing the lock. If it fails or is interrupted after the replace (`KeyboardInterrupt` and `SystemExit` included), it goes back to the previous registry, and if that fails, the error message says so. A SIGINT that arrives during the rollback is held back on the main thread and handed to the original handler once the rollback is finished. When the registry goes back to its previous state, what this run scaffolded is taken back too, except that a document whose contents changed after it was made and a folder that is not empty are kept and named in the error message. The entry is inserted as text without re-serializing so that comments are not lost. The write-path check of `--scaffold` reuses `PolicyGuard`.
+- **`ops setup`**: `lib/setup_state.py`. It reads and writes the setup state file (`setup_state`), and `bootstrap` carries `data.setup` through `bootstrap_signal`. If the state file cannot be read, bootstrap does not fail and only warns.
+- **The setup session**: `skills/setup/SKILL.md` (link name `session-manager-setup`) and the start procedure in the hub policy template. The agent's only way to write the registry is `ops add-unit`, with the user's confirmation for each project. For a folder outside the hub it proposes the command that moves it, moves only what was confirmed and deletes nothing.
 
 ## doctor
 
-`verify --env-contract`를 확장한 읽기 전용 진단입니다. 항목마다 `{id, status, reason}`을 돌려주고 `fail`이 있으면 종료 코드 1입니다.
+A read-only diagnosis that extends `verify --env-contract`. It returns `{id, status, reason}` for each item, and the exit code is 1 if any is `fail`.
 
-- 실행기 파일 규칙, `import yaml, hashlib, json, fcntl`, Python 3.9 이상.
-- 배치 파일 문법과 검증 규칙(`docs/layout.md`), 등록부 닫힌 스키마(`load_hub_registry`), 설정 검증.
-- 정책 문구 P1~P7과 금지 패턴(`policy_content_results`).
-- `state/` 하위 폴더 존재와 심링크 여부, `.ops-layout` 파일 형식.
-- 스킬 링크 원장과 실제 링크의 일치, `gen-deny` 저널(`gen-deny.pending.json`)이 남아 있는지.
+- The executor file rules, `import yaml, hashlib, json, fcntl`, Python 3.9 or later.
+- The layout file syntax and validation rules (`docs/layout.md`), the closed schema of the registry (`load_hub_registry`), configuration validation.
+- The policy phrases P1 to P7 and the forbidden patterns (`policy_content_results`).
+- Whether the subfolders of `state/` exist and whether any is a symlink, and the format of the `.ops-layout` file.
+- Whether the skill link ledger matches the actual links, and whether a `gen-deny` journal (`gen-deny.pending.json`) is left over.
 
 ## index, update
 
-둘 다 코어 폴더를 기준으로 합니다. 코어 폴더는 `harness_layout.core_dir()`이고 허브 상대 경로에 기대지 않습니다.
+Both work from the core folder. The core folder is `harness_layout.core_dir()` and does not rely on a hub-relative path.
 
-- `update`: 코어의 작업 트리가 깨끗한지 확인하고(`git status`가 비어 있어야 함) fast-forward만 허용해 가져온 뒤 `verify --core`를 돌립니다. 가져오기에 실패하거나 시험이 실패하면 이전 커밋으로 되돌리지 않고 상태를 보고만 합니다.
-- `index`: unit별 인계 문서 목록·크기를 `state/` 아래 색인으로 만듭니다. 읽기 전용 관측이고 `scan`과 같은 경계를 지킵니다.
+- `update`: checks that the core's working tree is clean (`git status` must be empty), pulls with fast-forward only and then runs `verify --core`. If the pull fails or the tests fail, it does not go back to the previous commit; it only reports the state.
+- `index`: builds an index under `state/` of each unit's handoff documents and their sizes. It is a read-only observation and keeps the same boundary as `scan`.
 
 ## link
 
-`bin/gen-skill-links`를 `ops link`로 올립니다(`--dry-run`은 그대로).
+Promotes `bin/gen-skill-links` to `ops link` (`--dry-run` stays as it is).
 
-- `--global`: 사용자 전역 에이전트 스킬 폴더에도 링크를 만드는 선택 사항입니다. 허브 밖에 쓰므로 명시적 승인(`--confirmed`)이 필요하고, 전역 대상과 원장은 허브의 원장과 따로 둡니다. 1단계에서는 빠져 있습니다.
-- 끼울 자리는 위 두 곳과 `lib/gen_skill_links.py`(`TARGET_KEYS`)입니다.
+- `--global`: an option that also makes links in the user's global agent skill folders. It writes outside the hub, so it needs explicit approval (`--confirmed`), and the global targets and their ledger are kept apart from the hub's ledger. It is left out of stage 1.
+- It fits into the two places above and `lib/gen_skill_links.py` (`TARGET_KEYS`).
 
-## 스케줄 정의 사양
+## Schedule definition spec
 
-스케줄 파일 생성은 이 저장소에 없습니다. 만든다면 다음 사양을 따릅니다(`verify --env-contract`의 스케줄 검사가 이 모양을 기대합니다).
+This repository does not generate the schedule file. If it is made, it follows this spec (the schedule check of `verify --env-contract` expects this shape).
 
-- 위치: 배치의 `schedule` 키(기본 `state/launchd/ops-scan.plist`). 라벨은 일반 역도메인 형식이며 받는 사람이 정합니다(예: `com.example.ops-harness.scan`). 개인 계정 이름을 넣지 않습니다.
-- `ProgramArguments`: 첫 항목은 `layout.core_entry()`, 곧 `<허브>/<코어>/bin/ops`입니다. 이어서 `scan`, `--log`. 허브 루트의 `ops` 심링크가 아닙니다. 검사(AT-46)의 기대값과 같아야 합니다.
-- `EnvironmentVariables`: `OPS_HUB_ROOT`는 허브 루트의 절대 경로, `PATH`는 비어 있지 않은 최소 값(예: `/usr/bin:/bin`).
-- 로그(`StandardOutPath`, `StandardErrorPath`)는 `state/logs/` 아래입니다. 사용자 폴더의 시스템 로그 위치에 쓰지 않습니다.
-- 시각은 `StartCalendarInterval`로 받는 사람이 정합니다.
-- 코어는 파일을 쓰기만 하고 `launchctl`을 호출하지 않습니다. 등록은 사람이 합니다.
+- Location: the layout's `schedule` key (default `state/launchd/ops-scan.plist`). The label is in ordinary reverse-domain form and is yours to choose (for example `com.example.ops-harness.scan`). Do not put a personal account name in it.
+- `ProgramArguments`: the first item is `layout.core_entry()`, that is `<hub>/<core>/bin/ops`. Then `scan` and `--log`. It is not the `ops` symlink at the hub root. It must equal the value the check (AT-46) expects.
+- `EnvironmentVariables`: `OPS_HUB_ROOT` is the absolute path of the hub root, and `PATH` is a minimal non-empty value (for example `/usr/bin:/bin`).
+- The logs (`StandardOutPath`, `StandardErrorPath`) go under `state/logs/`. Nothing is written to the system log location in the user folder.
+- The time is yours to set with `StartCalendarInterval`.
+- The core only writes the file and does not call `launchctl`. A person registers it.
 
 ```xml
 <plist version="1.0">
@@ -79,55 +81,57 @@
 </plist>
 ```
 
-## PyYAML를 묶을 때 바뀌는 곳
+## What changes if PyYAML is bundled
 
-지금은 `import yaml` 그대로이고 묶지 않았습니다. 코어 안에 묶기로 하면 다음이 바뀝니다.
+For now it is a plain `import yaml` and nothing is bundled. If it is bundled inside the core, the following change.
 
-- `lib/registry_schema.py`: `yaml` import와 `ClosedLoader`(`yaml.SafeLoader` 상속). 묶은 사본을 먼저 import 경로에 올려야 합니다.
-- `lib/entry_guard.py`: `import yaml` 탐침과 재실행(`ensure_runtime`). 묶으면 탐침이 필요 없어지거나 묶은 경로를 확인하는 것으로 바뀝니다.
-- `lib/find-python.sh`와 `lib/harness_verify.py`의 실행기 검사: `import yaml, hashlib, json, fcntl`에서 `yaml`을 뺄지 정합니다. 묶으면 실행기는 표준 라이브러리만 있으면 됩니다.
-- `bin/check-dev-deps.sh`, `requirements.txt`, `requirements-dev.txt`, README와 이 문서의 설치 단계(venv·pip 단계가 사라짐).
-- 시험: `import yaml`을 직접 쓰는 `tests/*.py`(등록부를 만드는 헬퍼). 묶은 사본으로 import하게 맞춥니다. `-S` 인터프리터로 보호 경로를 시험하는 항목은 전제가 바뀝니다.
-- 라이선스 고지: 묶은 PyYAML의 라이선스 문구를 함께 둡니다. 코어의 라이선스는 아직 미정입니다.
-- `tools/leak_check.py`: 묶은 외부 코드가 모양 규칙(이메일, 긴 해시 등)에 걸릴 수 있으므로 허용 목록(`tools/leak_allow.txt`)에 사유를 적어 둡니다.
+- `lib/registry_schema.py`: the `yaml` import and `ClosedLoader` (a subclass of `yaml.SafeLoader`). The bundled copy has to be put on the import path first.
+- `lib/entry_guard.py`: the `import yaml` probe and the re-run (`ensure_runtime`). With bundling the probe is no longer needed, or it turns into a check of the bundled path.
+- The executor checks in `lib/find-python.sh` and `lib/harness_verify.py`: decide whether to drop `yaml` from `import yaml, hashlib, json, fcntl`. With bundling the executor needs only the standard library.
+- `bin/check-dev-deps.sh`, `requirements.txt`, `requirements-dev.txt`, and the install steps in the README and this document (the venv and pip steps go away).
+- Tests: the `tests/*.py` that use `import yaml` directly (helpers that build registries). They are adjusted to import the bundled copy. The premise changes for the items that test protected paths with the `-S` interpreter.
+- License notice: the license text of the bundled PyYAML is shipped along with it. The core's own license is not decided yet.
+- `tools/leak_check.py`: bundled outside code may trip the shape rules (email addresses, long hashes and so on), so the reason is written in the allow list (`tools/leak_allow.txt`).
 
-## 기존 배치를 쓰던 허브가 옮길 때
+## When a hub on the older layout moves over
 
-이 저장소의 코어는 위로 올라가며 허브를 찾지 않고, 이름이 정해진 코어 폴더를 가정하지 않으며, 실행 상태를 `state/` 밖에 쓰지 않는 쪽으로 정리돼 있습니다. 코어 폴더 안에 등록부와 상태를 두던 허브는 `.ops-layout`으로 같은 배치를 표현할 수 있습니다(`docs/layout.md`의 예시). 옮길 때 달라지는 점입니다.
+The core in this repository is arranged so that it does not search upward for the hub, does not assume a core folder with a fixed name, and does not write runtime state outside `state/`. A hub that kept the registry and state inside the core folder can express the same layout with `.ops-layout` (the example in `docs/layout.md`). These are the differences when moving over.
 
-- **스킬 링크 원장.** 생성기는 `ledger_dir/skill-links.json`에 적힌 링크만 바꾸거나 지웁니다. 이전 생성기가 원장을 다른 위치나 다른 형식으로 두었다면 새 위치로 옮기거나 형식을 맞추기 전까지 기존 링크를 "사용자 링크"로 보고 경고 후 건너뜁니다. 대상 폴더마다 `.ops-skill-links.json` 원장과 절대 경로 링크를 두던 이전 생성기의 링크가 이 경우입니다. 새 생성기는 그 원장을 읽지 않으므로, 옛 링크와 옛 원장을 지운 뒤 다시 실행하십시오. 먼저 `--dry-run`으로 확인하십시오.
-- **스킬 링크 대상.** 링크는 허브 안의 두 곳(`claude_skills_dir`, `agents_skills_dir`)에만 만듭니다. 사용자 홈의 전역 스킬 폴더와 다른 에이전트 전용 폴더에 만들던 링크는 1단계에서 빠졌습니다(`--global`은 위 `link` 절). 옛 전역 링크는 생성기가 관리하지 않으므로 손으로 정리하십시오.
-- **`reserved`는 필수 인자.** `StrictRegistryLoader`, `validate_registry`, `validate_relative(primary=True)`를 직접 부르는 옛 스크립트는 `reserved`를 넘기지 않으면 `TypeError`로 닫힙니다. 등록부를 읽는 표준 진입 `load_hub_registry(hub_root)`로 바꾸십시오.
-- **루트 포인터 승인 문구.** 허브 루트의 `CONTEXT.md`, `DECISIONS.md`, `SESSION_LOG.md`가 허브 정본을 가리키는 포인터인 경우, 자체 점검이 승인하는 문구는 최소형(제목과 정본 링크 한 줄)만 남았습니다. 이력을 덧붙인 긴 포인터 문구는 "미승인 포인터" 경고가 됩니다. 문구를 최소형으로 줄이십시오.
-- **scan 루트 허용 집합.** 허브 루트에서 이물로 보지 않는 항목이 배치에서 계산됩니다. 임시 폴더, 에이전트 스킬 폴더 두 곳, `ops` 진입 링크, `.ops-layout`이 허용 집합에 더해졌으므로 이전에 이물로 보고되던 것이 사라질 수 있고, 반대로 허용하던 다른 이름은 설정의 `scan.root_allow`에 적어야 합니다. 등록 누락 후보에서도 배치 구조(루트 허용 항목, 예약 경로와 그 조상·자손, 배치 경로 키의 상위 폴더)가 빠집니다.
-- **scan 옛 진입 삭제.** `python scan_registry.py <허브>`처럼 모듈을 직접 실행하던 옛 스케줄러 진입은 없어졌습니다. 정기 실행은 `ops scan --log`(아래 스케줄 정의 사양)로 부르십시오.
-- **`find-python.sh` 비함수 모드 삭제.** 이전에는 파일을 인자 없이 실행하거나 source 하면 `OPS_HUB_ROOT` 기준으로 실행기를 직접 골랐습니다. 이제는 함수 `harness_select_executor <실행기 파일> <기준 폴더>`만 있습니다. 이 파일을 직접 부르던 래퍼 스크립트는 `bin/ops` 호출로 바꾸십시오.
-- **`verify --core`·`--all`의 실행기.** 이전에는 `<코어>/executor`를 읽었습니다. 이제는 코어 폴더의 부모를 허브 루트로 보고 그 배치의 `executor` 키(기본 `state/executor`)를 읽습니다. 허브식 배치에서는 같은 파일입니다.
-- **없어진 공개 상수.** `ops_runtime_core.HUB_HANDOFF_PATTERN`과 `HARNESS_OUTPUT_PATHS`는 없습니다. 바깥 스크립트는 `harness_layout.load_layout(<허브>)`의 `hub_handoff_pattern()`과 `output_rel(<종류>)`를 쓰십시오.
-- **코어 clone 안의 추적되지 않은 파일.** `verify --core`와 `--all`은 코어 폴더의 `lib`, `bin`, `tests`, `skills`, `templates`, `tools`, `docs`와 루트 공개 파일(`README.md`, `.gitignore`, `requirements*.txt`)을 임시 위치로 복사해 시험합니다. 이 폴더들 안에 추적되지 않은 파일(로컬 메모, 편집기 임시 파일, 옛 상태 파일)이 있으면 복사본에 끼어 시험 결과를 흐리거나 유출 검사에 걸립니다. 깨끗한 clone에서 돌리거나 `git status`가 비었는지 먼저 확인하십시오.
-- **세션 인계 도구의 변화.** 스킬은 `ops`와 `sm-*`를 스킬 디렉터리 기준 `../../bin/`으로 부릅니다. `sm-brief`는 코어 안의 기본 검토 큐 파일을 더는 읽지 않고 `SM_REVIEW_REPORTS_PATH`만 읽습니다. 허브 브리핑의 장비 점검 자리와 opener의 장비 점검 단계가 빠져 필수 필드는 허브 9개, unit 8개이고 opener는 8단계입니다. closer의 커밋은 선택 단계가 됐습니다. `sm-handoff-target --hub`의 오류 문구는 "--hub requires the actual hub root or hub handoff directory"입니다.
-- **플러그인 캐시 설치 정리.** 세션 인계 스킬을 에이전트의 플러그인 캐시로 복사해 설치하는 방식은 지원하지 않습니다(스킬이 `../../bin/`으로 코어를 찾으므로 복사본에서는 끊깁니다). 그렇게 쓰던 허브는 같은 이름의 스킬이 캐시와 `gen-skill-links` 링크에서 두 번 보일 수 있으니, 옛 캐시 설치를 제거하고 링크 하나만 남기십시오.
-- **허브 안 코어 쓰기.** 코어 폴더 안에 상태를 두는 배치는 `allow_core_writes=yes`가 필요하고, 바이트코드는 만들지 않습니다.
-- **예약 경로로 가는 unit 심링크.** 예약 경로(코어, 상태 폴더, 등록부 등)나 허브 루트로 풀리는 unit 폴더(심링크)는 이제 읽기에서 `handoff path is reserved`로 막힙니다. 그런 unit이 있으면 `scan`의 `observation_incomplete`가 `true`가 됩니다. 옛 허브에 그런 unit이 있으면 등록부에서 지우거나 실제 폴더로 바꾸십시오.
-- **예약 경로로 풀리는 스킬 링크 폴더.** `claude_skills_dir`이나 `agents_skills_dir`을 코어, 상태 폴더, 등록부 같은 예약 경로 안으로 가는 심링크로 두었다면 `gen-skill-links`가 아무것도 쓰지 않고 종료 코드 1로 거부합니다(코어 안은 `allow_core_writes=yes`일 때만 허용).
+- **Skill link ledger.** The generator changes or removes only the links recorded in `ledger_dir/skill-links.json`. If an earlier generator kept the ledger in another place or another format, existing links are treated as "user links" and skipped with a warning until the ledger is moved to the new place or its format is matched. This is the case for links from the earlier generator that kept a `.ops-skill-links.json` ledger and absolute-path links in each target folder. The new generator does not read that ledger, so delete the old links and the old ledger and run it again. Check first with `--dry-run`.
+- **Skill link targets.** Links are made only in the two places inside the hub (`claude_skills_dir`, `agents_skills_dir`). The links that used to be made in the global skill folder in the user's home and in folders specific to other agents are left out of stage 1 (for `--global` see the `link` section above). The generator does not manage old global links, so clean them up by hand.
+- **`reserved` is a required argument.** Old scripts that call `StrictRegistryLoader`, `validate_registry` or `validate_relative(primary=True)` directly fail closed with `TypeError` unless they pass `reserved`. Switch to `load_hub_registry(hub_root)`, the standard entry for reading the registry.
+- **Approved wording of root pointers.** When `CONTEXT.md`, `DECISIONS.md` and `SESSION_LOG.md` at the hub root are pointers to the hub's source documents, the only wording the self-check approves is the minimal form (a title and one line linking to the source). A longer pointer with history added becomes a warning (`루트 중복 handoff 또는 미승인 포인터`). Cut the wording down to the minimal form.
+- **The scan root allow set.** The entries at the hub root that are not treated as strays are computed from the layout. The temporary folder, the two agent skill folders, the `ops` entry link and `.ops-layout` were added to the allow set, so something reported as a stray before may disappear; conversely, other names that used to be allowed have to be written in `scan.root_allow` in the configuration. The layout structure (root allow entries, reserved paths with their ancestors and descendants, parent folders of the layout path keys) is also left out of the unregistered candidates.
+- **The old scan entry is gone.** The old scheduler entry that ran the module directly, as in `python scan_registry.py <hub>`, no longer exists. For scheduled runs call `ops scan --log` (see the schedule definition spec above).
+- **The non-function mode of `find-python.sh` is gone.** Before, running the file without arguments or sourcing it picked the executor directly, based on `OPS_HUB_ROOT`. Now there is only the function `harness_select_executor <executor file> <base folder>`. Change wrapper scripts that called this file directly to call `bin/ops`.
+- **The executor of `verify --core` and `--all`.** Before, `<core>/executor` was read. Now the parent of the core folder is taken as the hub root and the `executor` key of that layout (default `state/executor`) is read. In a hub-style layout it is the same file.
+- **Public constants that are gone.** `ops_runtime_core.HUB_HANDOFF_PATTERN` and `HARNESS_OUTPUT_PATHS` no longer exist. Outside scripts should use `hub_handoff_pattern()` and `output_rel(<kind>)` of `harness_layout.load_layout(<hub>)`.
+- **Untracked files inside the core clone.** `verify --core` and `--all` copy `lib`, `bin`, `tests`, `skills`, `templates`, `tools` and `docs` of the core folder and the public root files (`README.md`, `README.ko.md`, `.gitignore`, `requirements*.txt`) to a temporary location and test there. Untracked files inside those folders (local notes, editor temporary files, old state files) end up in the copy and blur the test results or trip the leak check. Run from a clean clone, or check first that `git status` is empty.
+- **Changes in the session handoff tools.** Skills call `ops` and `sm-*` through `../../bin/`, relative to the skill directory. `sm-brief` no longer reads the default review queue file inside the core and reads only `SM_REVIEW_REPORTS_PATH`. The device check slot of the hub briefing and the device check step of the opener were removed, so the required fields are 9 for the hub and 8 for a unit, and the opener has 8 steps. The closer's commit became an optional step. The error text of `sm-handoff-target --hub` is "--hub requires the actual hub root or hub handoff directory".
+- **Cleaning up plugin cache installs.** Installing the session handoff skills by copying them into an agent's plugin cache is not supported (the skills find the core through `../../bin/`, which breaks in a copy). In a hub that was used that way, a skill of the same name may show up twice, from the cache and from the `gen-skill-links` link, so remove the old cache install and keep only the link.
+- **Writes inside a core in the hub.** A layout that keeps state inside the core folder needs `allow_core_writes=yes`, and no bytecode is made.
+- **Unit symlinks into reserved paths.** A unit folder (a symlink) that resolves to a reserved path (the core, the state folder, the registry and so on) or to the hub root is now blocked on read with `handoff path is reserved`. With such a unit, `observation_incomplete` of `scan` becomes `true`. If an old hub has such a unit, remove it from the registry or replace it with a real folder.
+- **Skill link folders that resolve into reserved paths.** If `claude_skills_dir` or `agents_skills_dir` is a symlink into a reserved path such as the core, the state folder or the registry, `gen-skill-links` writes nothing and refuses with exit code 1 (inside the core is allowed only with `allow_core_writes=yes`).
 
-## 알려진 한계
+## Known limits
 
-- **`OPS_HUB_ROOT` 철자 변형과 쓰기 도구.** `OPS_HUB_ROOT`를 디스크의 이름과 대소문자나 유니코드 정규형만 다르게 적으면 읽기 명령은 정상이지만, 쓰기 도구(`sm-context-write`, `sm-decision-write`, `sm-logblock`)는 거부(종료 코드 2)하고 `verify --env-contract`의 AT-31은 fail입니다. 디스크에 있는 철자 그대로 적으십시오.
-- **하드링크.** unit 안의 인계 문서를 unit 밖의 파일에 하드링크하면 그 내용이 읽힙니다. 보호 판정이 경로 기준이라 같은 inode의 다른 이름을 잡지 못합니다. unit 폴더는 신뢰할 수 있는 사람이 만든 것이어야 합니다.
-- **등록부·세팅 잠금이 지키는 범위.** `ops add-unit`과 `ops setup --complete`·`--later`는 `ledger_dir`의 `registry.lock`·`setup.lock`에 커널 잠금(`flock`)을 걸고 씁니다. 잠금은 잡은 프로세스가 끝나면(강제 종료 포함) 풀리므로 남은 잠금 파일은 다음 실행을 막지 않고, 코어는 잠금 파일을 지우지 않습니다. 같은 허브를 네트워크 파일 시스템으로 여러 기기에서 함께 쓰면 `flock`이 기기 사이에서 지켜진다고 보장하지 않습니다. 그런 허브는 한 번에 한 기기에서만 쓰도록 사람이 맞추십시오. `init`이 세팅 상태 `pending`을 쓸 때는 이 잠금을 잡지 않지만, 이미 있는 상태 파일은 덮지 않습니다.
-- **등록 도중 강제 종료.** `ops add-unit`이 등록부를 교체한 뒤 변경 원장에 한 줄을 쓰기 전에 강제 종료(`kill -9`, 전원 차단)되면 되돌릴 수 없습니다. 이때 등록부의 새 unit은 유효하고 원장에만 그 줄이 없습니다. 백업 파일(`registry_backup`)은 새 unit을 더하기 전의 등록부이며, 다음 `ops add-unit`이 백업을 그때의 등록부로 바꿉니다. 원장과 등록부를 맞춰 보려면 다음 등록 전에 사람이 백업과 비교하십시오.
-- **세팅 상태 파일의 모양.** 세팅 상태 파일(`setup_state`)이 심링크·하드링크(링크 수 2 이상)·특수 파일이면 `ops setup --complete`·`--later` 쓰기는 아무것도 쓰지 않고 실패(`E_INTERNAL`)합니다. bootstrap은 실패하지 않고 경고만 냅니다. 그 파일을 일반 파일로 바꾸거나 치우는 것은 사람이 합니다.
-- **기록 도구가 받는 에이전트.** 내장 계열이 아닌 에이전트의 자유 표기(`Cursor (GPT-9.1)` 같은 것)는 그 계열을 설정의 `handoff.agents.families`에 더했을 때만 정규화되고, 그 밖에는 미상으로 거부됩니다. 그런 에이전트는 `--agent`에 소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`을 넘겨야 합니다(README의 세션 라벨 규칙). 자유 표기에 내장 계열 이름이나 `gemini`가 들어 있으면 미상이 아니라 그 계열의 라벨로 기록됩니다(`Example Tool (Claude Opus 9.2)`는 `claude/opus-9.2`). 정규형으로 넘긴 이름은 모델 쪽 낱말 때문에 다른 계열이 되지 않습니다(`closed` 허브에서 `families`에 없는 계열의 정규형은 거부됩니다). 정책이 `open`이면 정규형 계열 이름을 모두 받으므로 같은 에이전트를 다른 이름으로 넘기면 라벨이 갈립니다. 정책이 `closed`인 허브에서는 사람이 설정에 계열을 더하기 전까지 다른 에이전트가 세팅 세션의 첫 기록과 closer 기록을 쓰지 못하며, 세팅 스킬은 이 경우 사용자에게 알리고 첫 기록 없이 완료로 넘어갑니다.
-- **`state_dir`과 `default_deny`.** 등록부의 `default_deny`가 `state_dir`을 덮지 않아도 `self-check`는 경고하지 않습니다. 예시 등록부(`templates/registry.example.yaml`)는 `state/**`를 덮습니다. `.ops-layout`으로 `state_dir`을 바꾸면 `default_deny`도 같이 바꾸십시오. `init`은 등록부를 새로 만들 때만 배치에 맞춘 `default_deny`를 쓰고, 이미 있는 등록부는 바꾸지 않습니다. 원장·로그·백업·정책 스냅샷 폴더 자체가 허브 인계 폴더나 코어 폴더를 품는 배치에서는 그 폴더가 `init`의 기본 거부에서 빠지므로 손으로 적어야 합니다.
+- **Spelling variants of `OPS_HUB_ROOT` and the write tools.** If `OPS_HUB_ROOT` differs from the name on disk only in case or in Unicode normalization form, read commands work normally, but the write tools (`sm-context-write`, `sm-decision-write`, `sm-logblock`) refuse (exit code 2) and AT-31 of `verify --env-contract` is fail. Write it exactly as it is spelled on disk.
+- **Hard links.** If a handoff document inside a unit is hard-linked to a file outside the unit, that content is read. The protection check works on paths, so it cannot catch another name of the same inode. A unit folder has to be made by someone you trust.
+- **What the registry and setup locks cover.** `ops add-unit` and `ops setup --complete` and `--later` write under a kernel lock (`flock`) on `registry.lock` and `setup.lock` in `ledger_dir`. A lock is released when the process holding it ends (a forced kill included), so a leftover lock file does not block the next run, and the core does not delete lock files. If the same hub is shared by several machines over a network file system, there is no guarantee that `flock` holds between machines. For such a hub, people have to make sure it is used from only one machine at a time. When `init` writes the setup state `pending` it does not take this lock, but it does not overwrite a state file that already exists.
+- **A forced kill during registration.** If `ops add-unit` is killed by force (`kill -9`, power loss) after it replaced the registry and before it wrote its line in the change ledger, there is no rollback. The new unit in the registry is then valid and only the ledger lacks that line. The backup file (`registry_backup`) is the registry from before the new unit was added, and the next `ops add-unit` replaces the backup with the registry of that moment. To reconcile the ledger with the registry, have a person compare with the backup before the next registration.
+- **The shape of the setup state file.** If the setup state file (`setup_state`) is a symlink, a hard link (a link count of 2 or more) or a special file, a write by `ops setup --complete` or `--later` writes nothing and fails (`E_INTERNAL`). bootstrap does not fail and only warns. Replacing that file with a regular file or clearing it away is a person's job.
+- **The agents the record tools accept.** A free-form name of an agent outside the built-in families (something like `Cursor (GPT-9.1)`) is normalized only when that family has been added to `handoff.agents.families` in the configuration; otherwise it is refused as unknown. Such an agent has to pass `--agent` the lowercase canonical form `<tool-name>` or `<tool-name>/<model>` (the session label rule in the README). If a free-form name contains a built-in family name or `gemini`, it is recorded under that family's label, not as unknown (`Example Tool (Claude Opus 9.2)` becomes `claude/opus-9.2`). A name passed in canonical form does not turn into another family because of words on the model side (in a `closed` hub the canonical form of a family that is not in `families` is refused). With the `open` policy every canonical family name is accepted, so passing the same agent under different names splits its labels. In a hub whose policy is `closed`, other agents cannot write the first record of the setup session or the closer record until a person adds the family to the configuration; in that case the setup skill tells the user and moves on to completion without the first record.
+- **`state_dir` and `default_deny`.** `self-check` does not warn when the registry's `default_deny` does not cover `state_dir`. The example registry (`templates/registry.example.yaml`) covers `state/**`. If you change `state_dir` with `.ops-layout`, change `default_deny` with it. `init` writes a `default_deny` fitted to the layout only when it makes a new registry, and does not change a registry that already exists. In a layout where a ledger, logs, backups or policy snapshot folder itself contains the hub handoff folder or the core folder, that folder is left out of the default deny that `init` writes, so list it by hand.
 
-## 실측하지 않은 것
+## Not measured
 
-- **플랫폼 Read 거부 규칙이 심링크를 거친 스킬 파일 읽기에 미치는 영향.** 예시 등록부는 코어 폴더를 `default_deny`에 넣지 않습니다. 스킬 링크(`.claude/skills/…`, `.agents/skills/…`)가 `core/skills/…`를 가리키므로, `gen-deny`가 `Read(<허브>/core/**)` 규칙을 만들면 에이전트가 스킬이 참조하는 파일을 읽지 못할 수 있습니다. 코어 폴더를 거부 영역에 넣은 허브에서 스킬 파일을 읽을 수 있는지 에이전트별로 확인하지 않았습니다.
-- **에이전트별 정책·스킬 발견(일부만 실측).** Claude Code 2.1.337과 Codex CLI 0.173.0에서 잰 결과는 README의 "에이전트를 여는 위치"에 있습니다. 재지 않은 것은 다른 버전, 다른 에이전트(사용자 전역 폴더만 읽는 에이전트 포함), Linux입니다. unit이 자체 git 저장소이면 두 에이전트 모두 허브의 스킬 링크를 보지 못했는데, 이를 푸는 방법(전역 링크 `--global`, unit별 링크)은 정하지 않았습니다. `gen-skill-links`는 두 폴더에 링크를 만들 뿐 발견 여부를 보장하지 않습니다.
-- bash 3.2 외의 bash로 `bin/ops` 패리티를 실측하지 않았습니다.
-- 다른 에이전트·운영체제 조합(Linux 등)에서 전체 시험을 돌려 보지 않았습니다.
+- **How the platform's Read deny rules affect reading skill files through a symlink.** The example registry does not put the core folder in `default_deny`. Skill links (`.claude/skills/…`, `.agents/skills/…`) point to `core/skills/…`, so if `gen-deny` made a `Read(<hub>/core/**)` rule, an agent might not be able to read the files a skill refers to. Whether skill files can be read in a hub that puts the core folder in a denied area has not been checked per agent.
+- **Policy and skill discovery per agent (measured only in part).** The results measured with Claude Code 2.1.337 and Codex CLI 0.173.0 are in the README under "Where to open the agent". Not measured: other versions, other agents (including agents that read only the user's global folders) and Linux. When a unit is its own git repository, neither agent saw the hub's skill links, and how to solve that (global links with `--global`, links per unit) is not decided. `gen-skill-links` only makes links in the two folders and does not guarantee that they are discovered.
+- The parity of `bin/ops` has not been measured with any bash other than bash 3.2.
+- The full test suite has not been run on other combinations of agent and operating system (Linux and so on).
 
-## 범위 밖으로 둔 것
+## Left out of scope
 
-전역 스킬 링크와 사용자 전역 에이전트 폴더 쓰기, 스케줄 파일 생성과 `launchctl` 호출, 허브 전용 보조 기능, PyYAML 묶음, 라이선스 파일입니다.
+Global skill links and writes to the user's global agent folders, making the schedule file and calling `launchctl`, hub-specific helper features, bundling PyYAML, and a license file.
+
+<!-- translated-from: next-steps.ko.md sha256:70b64d622fdb0b0e -->

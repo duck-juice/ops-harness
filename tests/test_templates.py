@@ -185,8 +185,9 @@ def todo_lines(brief):
     return lines
 
 
-README = lf.REPO / 'README.md'
-NEXT_STEPS = lf.REPO / 'docs' / 'next-steps.md'
+# The Korean files are the source; tests/test_doc_languages.py ties the English translations to them.
+README = lf.REPO / 'README.ko.md'
+NEXT_STEPS = lf.REPO / 'docs' / 'next-steps.ko.md'
 OPS_COMMANDS = r'(?:bootstrap|context|read|status|scan|gen-deny|self-check|verify|setup|add-unit)'
 # A bare `ops <command>` (not ./ops, not <dir>/ops): with another ops on PATH it reaches a different hub.
 BARE_OPS = re.compile(r'(?<![\w./-])ops ' + OPS_COMMANDS + r'\b')

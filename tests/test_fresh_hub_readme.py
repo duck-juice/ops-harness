@@ -1,6 +1,7 @@
 """README install block on an empty hub (FIXES C3).
 
-The bash block under the README's install section runs as written with HOME set to a temporary directory.
+The bash block under the README's install section runs as written with HOME set to a temporary directory,
+in both languages (README.ko.md is the source, README.md its translation).
 Only two lines are replaced: `git clone` becomes a copy of this core, and the PyYAML `pip install` becomes a
 .pth file pointing at the PyYAML this test interpreter already imports (no network). The block's last four
 commands (bootstrap, scan --log, self-check, verify --env-contract) must all exit 0.
@@ -19,15 +20,15 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 README = REPO / 'README.md'
-SECTION = '## 설치(수동)'
+READMES = ((README, '## Install (manual)'), (REPO / 'README.ko.md', '## 설치(수동)'))
 CLONE = re.compile(r'^git clone \S+ core$')
 PIP = re.compile(r'^state/venv/bin/python -m pip install -r core/requirements\.txt$')
 FIRST_COMMANDS = ('./ops bootstrap --json', './ops scan --log', './ops self-check', './ops verify --env-contract')
 IGNORED = shutil.ignore_patterns('.git', '__pycache__', '*.pyc', '.DS_Store')
 
 
-def install_block(text):
-    start = text.index(SECTION)
+def install_block(text, section):
+    start = text.index(section)
     fence = text.index('```bash\n', start) + len('```bash\n')
     return text[fence:text.index('\n```', fence)] + '\n'
 
@@ -51,17 +52,25 @@ def pyyaml_directory():
 @unittest.skipUnless(README.is_file(), 'README.md is not part of this copy')
 class FreshHubReadmeTests(unittest.TestCase):
     def test_readme_block_is_the_documented_sequence(self):
-        block = install_block(README.read_text(encoding='utf-8'))
-        lines = [line.strip() for line in block.splitlines() if line.strip() and not line.strip().startswith('#')]
-        self.assertEqual(sum(bool(CLONE.match(line)) for line in lines), 1)
-        self.assertEqual(sum(bool(PIP.match(line)) for line in lines), 1)
-        self.assertEqual(lines[-4:], list(FIRST_COMMANDS))
-        for needed in ('python3 -m venv state/venv', 'core/templates/registry.example.yaml', 'core/templates/hub/AGENTS.md',
-                       'ln -s AGENTS.md CLAUDE.md'):
-            self.assertIn(needed, block)
+        for readme, section in READMES:
+            with self.subTest(readme=readme.name):
+                block = install_block(readme.read_text(encoding='utf-8'), section)
+                lines = [line.strip() for line in block.splitlines() if line.strip() and not line.strip().startswith('#')]
+                self.assertEqual(sum(bool(CLONE.match(line)) for line in lines), 1)
+                self.assertEqual(sum(bool(PIP.match(line)) for line in lines), 1)
+                self.assertEqual(lines[-4:], list(FIRST_COMMANDS))
+                for needed in ('python3 -m venv state/venv', 'core/templates/registry.example.yaml',
+                               'core/templates/hub/AGENTS.md', 'ln -s AGENTS.md CLAUDE.md'):
+                    self.assertIn(needed, block)
 
     def test_readme_install_block_on_an_empty_hub(self):
-        block = install_block(README.read_text(encoding='utf-8'))
+        self.install_on_an_empty_hub(*READMES[0])
+
+    def test_korean_readme_install_block_on_an_empty_hub(self):
+        self.install_on_an_empty_hub(*READMES[1])
+
+    def install_on_an_empty_hub(self, readme, section):
+        block = install_block(readme.read_text(encoding='utf-8'), section)
         with tempfile.TemporaryDirectory(prefix='ops-readme-') as directory:
             base = Path(directory)
             home, source, tools = base / 'home', base / 'core-source', base / 'bin'

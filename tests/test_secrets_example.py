@@ -19,8 +19,9 @@ import yaml  # noqa: E402  (the core's own dependency)
 EXAMPLE = lf.REPO / 'templates' / 'secrets' / 'infisical'
 COMPOSE = EXAMPLE / 'compose.yaml'
 ENV_EXAMPLE = EXAMPLE / 'env.example'
-DOC = lf.REPO / 'docs' / 'secrets-infisical.md'
-README = lf.REPO / 'README.md'
+# Both languages (X.ko.md is the source, X.md its translation), each with the sentence that says init leaves it alone.
+DOCS = (lf.REPO / 'docs' / 'secrets-infisical.ko.md', lf.REPO / 'docs' / 'secrets-infisical.md')
+READMES = ((lf.REPO / 'README.ko.md', '`init`은 이것을 띄우지 않습니다'), (lf.REPO / 'README.md', '`init` does not start it'))
 SECRET_NAMES = ('ENCRYPTION_KEY', 'AUTH_SECRET', 'POSTGRES_PASSWORD')
 # ${NAME:?message}: Compose refuses to start when the variable is unset or empty.
 REQUIRED = re.compile(r'\$\{(ENCRYPTION_KEY|AUTH_SECRET|POSTGRES_PASSWORD):\?[^}]+\}')
@@ -88,21 +89,25 @@ class InfisicalExampleTests(unittest.TestCase):
         self.assertEqual(sorted(assigned), sorted(SECRET_NAMES + ('INFISICAL_PORT',)))
         self.assertEqual(set(assigned.values()), {''})
 
-    @unittest.skipUnless(DOC.is_file(), 'docs are not part of this copy')
+    @unittest.skipUnless(DOCS[1].is_file(), 'docs are not part of this copy')
     def test_the_document_names_the_same_versions_and_files(self):
-        doc = DOC.read_text(encoding='utf-8')
-        for name, service in self.services.items():
-            with self.subTest(service=name):
-                self.assertIn('`%s`' % service['image'], doc)
-        self.assertIn('templates/secrets/infisical/compose.yaml', doc)
-        self.assertNotIn(':latest', doc)
+        for path in DOCS:
+            doc = path.read_text(encoding='utf-8')
+            for name, service in self.services.items():
+                with self.subTest(document=path.name, service=name):
+                    self.assertIn('`%s`' % service['image'], doc)
+            with self.subTest(document=path.name):
+                self.assertIn('templates/secrets/infisical/compose.yaml', doc)
+                self.assertNotIn(':latest', doc)
 
-    @unittest.skipUnless(README.is_file() and DOC.is_file(), 'README.md is not part of this copy')
+    @unittest.skipUnless(READMES[1][0].is_file() and DOCS[1].is_file(), 'README.md is not part of this copy')
     def test_the_readme_points_to_the_example_as_optional(self):
-        readme = README.read_text(encoding='utf-8')
-        self.assertIn('docs/secrets-infisical.md', readme)
-        self.assertIn('templates/secrets/infisical/', readme)
-        self.assertIn('`init`은 이것을 띄우지 않습니다', readme)
+        for (path, sentence), document in zip(READMES, DOCS):
+            with self.subTest(readme=path.name):
+                readme = path.read_text(encoding='utf-8')
+                self.assertIn('docs/' + document.name, readme)
+                self.assertIn('templates/secrets/infisical/', readme)
+                self.assertIn(sentence, readme)
 
 
 if __name__ == '__main__':

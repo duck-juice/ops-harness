@@ -19,9 +19,9 @@ REPO = Path(__file__).resolve().parents[1]
 TOOL = REPO / 'tools' / 'leak_check.py'
 GIT = '/usr/bin/git'
 PUBLIC_DIRS = ('bin', 'lib', 'tests', 'skills', 'templates', 'tools', 'docs')
-PUBLIC_ROOT_FILES = ('README.md', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
+PUBLIC_ROOT_FILES = ('README.md', 'README.ko.md', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
 OWNED_DIRS = ('tools', 'docs', 'templates/hub')
-OWNED_FILES = ('README.md', '.gitignore', 'requirements.txt', 'requirements-dev.txt', 'tests/test_leak_check.py', 'templates/registry.example.yaml')
+OWNED_FILES = ('README.md', 'README.ko.md', '.gitignore', 'requirements.txt', 'requirements-dev.txt', 'tests/test_leak_check.py', 'templates/registry.example.yaml')
 
 # 검증 복사본처럼 tools/가 없는 곳에서는 이 파일의 시험을 건너뛴다(가져오기에서 실패하지 않는다).
 needs_tool = unittest.skipUnless(TOOL.is_file() and (REPO / 'lib' / 'layout.defaults').is_file(), 'tools/leak_check.py is not part of this copy')
@@ -687,13 +687,16 @@ class RepositoryTests(unittest.TestCase):
     def test_docs_state_the_layout_defaults(self):
         defaults = leak_check.read_defaults()
         state = defaults['state_dir']
-        text = (REPO / 'docs' / 'layout.md').read_text(encoding='utf-8')
-        readme = (REPO / 'README.md').read_text(encoding='utf-8')
-        for key, value in defaults.items():
-            expanded = value.replace('{state_dir}', state)
-            self.assertIn('| `%s` | `%s` |' % (key, expanded), text, key)
-            if key != 'allow_core_writes':
-                self.assertIn(expanded.rsplit('/', 1)[-1], readme, key)
+        # 두 언어 모두 같은 기본값을 적는다(X.ko.md가 정본, X.md가 번역).
+        for suffix in ('.ko.md', '.md'):
+            text = (REPO / 'docs' / ('layout' + suffix)).read_text(encoding='utf-8')
+            readme = (REPO / ('README' + suffix)).read_text(encoding='utf-8')
+            for key, value in defaults.items():
+                expanded = value.replace('{state_dir}', state)
+                with self.subTest(suffix=suffix, key=key):
+                    self.assertIn('| `%s` | `%s` |' % (key, expanded), text)
+                    if key != 'allow_core_writes':
+                        self.assertIn(expanded.rsplit('/', 1)[-1], readme)
 
     @unittest.skipUnless((REPO / '.gitignore').is_file(), '.gitignore is not part of this copy')
     def test_gitignore_keeps_root_records_private(self):

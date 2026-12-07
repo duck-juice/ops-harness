@@ -1,138 +1,140 @@
-# 배치(layout)
+# Layout
 
-코어가 허브 안에서 쓰는 폴더와 파일 이름은 코드에 박혀 있지 않고 배치 파일에서 옵니다. 파일은 둘입니다.
+[English](layout.md) | [한국어](layout.ko.md)
 
-- `lib/layout.defaults`: 기본 배치. 기본 디렉터리 이름이 적힌 유일한 곳입니다.
-- `<허브 루트>/.ops-layout`: 선택. 기본값 중 일부 키만 덮어씁니다.
+The folder and file names the core uses inside a hub are not hard-coded; they come from layout files. There are two.
 
-코드와 시험은 이름을 직접 쓰지 않고 `lib/harness_layout.py`(Python)와 `lib/layout.sh`(`bin/ops`용 bash 판독기)를 부릅니다. `tools/check_layout_literals.py`가 `lib/`와 `bin/`에 기본 이름 리터럴이 새는지 검사합니다.
+- `lib/layout.defaults`: the default layout. It is the only place where the default directory names are written.
+- `<hub root>/.ops-layout`: optional. It overrides only some keys of the defaults.
 
-## 키
+Code and tests do not spell the names themselves; they call `lib/harness_layout.py` (Python) and `lib/layout.sh` (the bash reader for `bin/ops`). `tools/check_layout_literals.py` checks that no default-name literal leaks into `lib/` or `bin/`.
 
-값은 모두 허브 루트 기준 상대 경로입니다. 아래 기본값은 `lib/layout.defaults`와 같아야 하며 시험이 대조합니다.
+## Keys
 
-| 키 | 기본값 | 뜻 |
+Every value is a path relative to the hub root. The defaults below must match `lib/layout.defaults`, and a test compares them.
+
+| Key | Default | Meaning |
 |---|---|---|
-| `registry` | `workspace/registry.yaml` | 등록부(파일) |
-| `config` | `workspace/config.yaml` | 설정(파일, 선택) |
-| `hub_handoff_dir` | `workspace/hub` | 허브 단위 인계 문서 폴더 |
-| `projects_dir` | `workspace/project` | 프로젝트(unit) 폴더 |
-| `skills_dir` | `workspace/skills` | 스킬 원본 |
-| `mcp_dir` | `workspace/mcp` | MCP 서버 정의 |
-| `vault_dir` | `workspace/vault` | 자료 |
-| `state_dir` | `state` | 실행 상태 폴더. 코어가 쓰는 곳 |
-| `executor` | `state/executor` | 실행기 파일(파일, `state_dir` 아래) |
-| `ledger_dir` | `state/ledger` | 원장(확인 기록, 거부 규칙 소유, 스킬 링크, 세팅 상태, 등록부 변경과 잠금) |
-| `logs_dir` | `state/logs` | 로그 |
-| `backups_dir` | `state/backups` | 백업(`ops add-unit` 직전의 등록부) |
-| `policy_snapshot_dir` | `state/policy-snapshot` | 정책 스냅샷 |
-| `registry_report` | `state/REGISTRY.md` | `ops scan`이 만드는 등록부 보고서(파일) |
-| `schedule` | `state/launchd/ops-scan.plist` | 스케줄 정의 파일(파일, 다음 단계에서 생성) |
-| `tmp_dir` | `tmp` | 임시 폴더 |
-| `claude_skills_dir` | `.claude/skills` | 스킬 링크 대상(Claude Code) |
-| `agents_skills_dir` | `.agents/skills` | 스킬 링크 대상(Codex) |
-| `allow_core_writes` | `no` | 코어 폴더 안에 쓰는 배치를 허용할지(`yes` 또는 `no`) |
+| `registry` | `workspace/registry.yaml` | The registry (a file) |
+| `config` | `workspace/config.yaml` | Configuration (a file, optional) |
+| `hub_handoff_dir` | `workspace/hub` | The folder of hub-level handoff documents |
+| `projects_dir` | `workspace/project` | The project (unit) folder |
+| `skills_dir` | `workspace/skills` | Skill sources |
+| `mcp_dir` | `workspace/mcp` | MCP server definitions |
+| `vault_dir` | `workspace/vault` | Reference material |
+| `state_dir` | `state` | The runtime state folder. Where the core writes |
+| `executor` | `state/executor` | The executor file (a file, under `state_dir`) |
+| `ledger_dir` | `state/ledger` | Ledger (confirmation records, deny rule ownership, skill links, setup state, registry changes and locks) |
+| `logs_dir` | `state/logs` | Logs |
+| `backups_dir` | `state/backups` | Backups (the registry just before `ops add-unit`) |
+| `policy_snapshot_dir` | `state/policy-snapshot` | Policy snapshot |
+| `registry_report` | `state/REGISTRY.md` | The registry report that `ops scan` writes (a file) |
+| `schedule` | `state/launchd/ops-scan.plist` | The schedule definition file (a file, to be generated in a later stage) |
+| `tmp_dir` | `tmp` | Temporary folder |
+| `claude_skills_dir` | `.claude/skills` | Where skill links go (Claude Code) |
+| `agents_skills_dir` | `.agents/skills` | Where skill links go (Codex) |
+| `allow_core_writes` | `no` | Whether a layout that writes inside the core folder is allowed (`yes` or `no`) |
 
-`lib/layout.defaults`에서 `state_dir` 아래 키는 `{state_dir}/…` 형태로 적혀 있습니다. 이 참조는 `layout.defaults` 안에서만, 값의 첫 세그먼트로만 쓸 수 있습니다. 그래서 `.ops-layout`에 `state_dir=run`만 적어도 `executor`, `ledger_dir`, `logs_dir`, `backups_dir`, `policy_snapshot_dir`, `registry_report`, `schedule`이 `run/…`으로 따라갑니다.
+In `lib/layout.defaults` the keys under `state_dir` are written in the form `{state_dir}/…`. This reference can be used only inside `layout.defaults` and only as the first segment of a value. So writing just `state_dir=run` in `.ops-layout` makes `executor`, `ledger_dir`, `logs_dir`, `backups_dir`, `policy_snapshot_dir`, `registry_report` and `schedule` follow as `run/…`.
 
-## 상태 폴더의 파일
+## Files in the state folder
 
-코어가 상태 폴더에 쓰는 파일은 종류마다 위치가 정해져 있습니다(`lib/harness_layout.py`의 `OUTPUTS`). 위치는 배치 키 아래의 고정 파일 이름이라 `ledger_dir`이나 `backups_dir`을 옮기면 따라갑니다. 쓰기는 `FixedHarnessOutput`으로만 하고, 코드는 `layout.output_rel(<종류>)`로 경로를 구합니다.
+Each kind of file the core writes into the state folder has a fixed location (`OUTPUTS` in `lib/harness_layout.py`). A location is a fixed file name under a layout key, so it follows when `ledger_dir` or `backups_dir` is moved. Writes go only through `FixedHarnessOutput`, and code gets the path from `layout.output_rel(<kind>)`.
 
-| 종류 | 기본 위치 | 쓰는 것 |
+| Kind | Default location | What is written |
 |---|---|---|
-| `registry_report` | `state/REGISTRY.md` | `ops scan`의 등록부 보고서. 그 자리에 이미 있는 파일은 첫 바이트가 생성 표식(`<!-- generated by ops scan; do not edit; source of truth: `)일 때만 바꾸고, 아니면 쓰지 않고 `E_INTERNAL`로 실패합니다 |
-| `scan_log` | `state/logs/scan.log` | `ops scan --log`의 실행 기록 |
+| `registry_report` | `state/REGISTRY.md` | The registry report of `ops scan`. A file already at that place is replaced only when its first bytes are the generated marker (`<!-- generated by ops scan; do not edit; source of truth: `); otherwise nothing is written and the command fails with `E_INTERNAL` |
+| `scan_log` | `state/logs/scan.log` | The run record of `ops scan --log` |
 | `policy_snapshot` | `state/policy-snapshot/snapshot.json` | `ops self-check --record-policy-snapshot` |
-| `high_confirm` | `state/ledger/high-confirm.log` | high unit 읽기 확인 원장 |
-| `deny_ledger`, `deny_pending`, `deny_lock` | `state/ledger/gen-deny.json`, `gen-deny.pending.json`, `gen-deny.lock` | `ops gen-deny`의 소유 원장, 진행 중 저널, 잠금 |
-| `skill_links` | `state/ledger/skill-links.json` | `gen-skill-links`의 링크 소유 원장 |
-| `setup_state` | `state/ledger/setup.json` | 세팅 상태(`pending`, `deferred`, `done`). `init`이 등록부를 새로 만들 때 `pending`을 쓰고, `ops setup --complete`·`--later`가 바꿉니다. 없으면 세팅 신호가 없습니다 |
-| `setup_lock` | `state/ledger/setup.lock` | `ops setup --complete`·`--later`가 세팅 상태를 읽고 바꾸는 동안 잡는 잠금 |
-| `registry_lock` | `state/ledger/registry.lock` | `ops add-unit`이 등록부를 바꾸는 동안 잡는 잠금 |
-| `registry_changes` | `state/ledger/registry-changes.log` | `ops add-unit`의 변경 원장. 등록 한 건마다 JSON 한 줄(`ts`, `action`, `name`, `primary_path`, `confirmed`, `before_sha256`, `after_sha256`) |
-| `registry_backup` | `state/backups/registry.prev.yaml` | `ops add-unit`이 쓰기 직전의 등록부. 다음 등록 때 새것으로 바뀝니다 |
+| `high_confirm` | `state/ledger/high-confirm.log` | The confirmation ledger for reading high units |
+| `deny_ledger`, `deny_pending`, `deny_lock` | `state/ledger/gen-deny.json`, `gen-deny.pending.json`, `gen-deny.lock` | The ownership ledger, in-progress journal and lock of `ops gen-deny` |
+| `skill_links` | `state/ledger/skill-links.json` | The link ownership ledger of `gen-skill-links` |
+| `setup_state` | `state/ledger/setup.json` | The setup state (`pending`, `deferred`, `done`). `init` writes `pending` when it makes a new registry, and `ops setup --complete` and `--later` change it. Without the file there is no setup signal |
+| `setup_lock` | `state/ledger/setup.lock` | The lock held while `ops setup --complete` or `--later` reads and changes the setup state |
+| `registry_lock` | `state/ledger/registry.lock` | The lock held while `ops add-unit` changes the registry |
+| `registry_changes` | `state/ledger/registry-changes.log` | The change ledger of `ops add-unit`. One line of JSON per registration (`ts`, `action`, `name`, `primary_path`, `confirmed`, `before_sha256`, `after_sha256`) |
+| `registry_backup` | `state/backups/registry.prev.yaml` | The registry just before `ops add-unit` writes. The next registration replaces it with a new one |
 
-두 잠금(`setup_lock`, `registry_lock`)은 커널 잠금(`flock`)입니다. 잠금 파일은 없으면 만들고 지우지 않으며 내용에는 뜻이 없습니다. 잠금은 잡은 프로세스가 끝나면(강제 종료 포함) 풀리므로, 남은 잠금 파일은 다음 실행을 막지 않고 살아 있는 쓰기가 잡고 있을 때만 다른 실행이 `E_INTERNAL`(종료 코드 70)로 실패합니다. 잠금 파일이 심링크·하드링크·디렉터리 같은 일반 파일이 아닌 것이면 쓰지 않고 실패합니다.
+The two locks (`setup_lock`, `registry_lock`) are kernel locks (`flock`). A lock file is made if missing, is never deleted, and its contents mean nothing. A lock is released when the process holding it ends (a forced kill included), so a leftover lock file does not block the next run, and another run fails with `E_INTERNAL` (exit code 70) only while a live writer holds it. If a lock file is something other than a regular file, such as a symlink, a hard link or a directory, nothing is written and the run fails.
 
-등록부 자체(`registry` 키)는 상태 폴더 밖이고, 코어에서 등록부를 쓰는 것은 `ops add-unit`뿐입니다. 세팅 상태 파일은 `init`도 쓰는데, `init`은 PyYAML 없이 돌아야 해서 같은 형식을 직접 씁니다.
+The registry itself (the `registry` key) is outside the state folder, and `ops add-unit` is the only thing in the core that writes it. The setup state file is also written by `init`; since `init` has to run without PyYAML, it writes the same format directly.
 
-## 파일 문법
+## File syntax
 
-`lib/layout.defaults`와 `.ops-layout`은 같은 문법입니다.
+`lib/layout.defaults` and `.ops-layout` share one syntax.
 
-- UTF-8, 8 KiB 이하, 줄 끝은 LF입니다. CR과 NUL은 금지입니다.
-- 빈 줄과 `#`으로 시작하는 줄은 무시합니다. 나머지는 `key=value`이고 key는 `[a-z_]+`, value는 첫 `=` 뒤부터 줄 끝까지입니다. value는 앞뒤 공백이 없어야 하고 비어 있으면 안 됩니다.
-- 같은 키가 두 번 나오거나 모르는 키가 있으면 오류입니다.
-- 경로 값은 정규화된 리터럴 상대 경로여야 합니다. 절대 경로, `~`, 드라이브 문자, `.`·`..`·빈 세그먼트, 백슬래시, 글롭 문자(`*?[]{}`), 끝의 `/`가 있으면 오류입니다.
-- 플래그 값은 `yes` 또는 `no`입니다.
-- `layout.defaults`는 모든 키를 가져야 합니다. `.ops-layout`은 일부만 적고 값에 중괄호를 쓸 수 없습니다.
-- `.ops-layout`은 일반 파일이어야 합니다. 심링크이거나 링크 수가 1이 아니면 오류입니다. 덮어쓰기 파일 위치를 바꾸는 환경 변수는 없습니다.
+- UTF-8, 8 KiB at most, LF line endings. CR and NUL are forbidden.
+- Blank lines and lines that start with `#` are ignored. The rest are `key=value`, where key is `[a-z_]+` and value runs from after the first `=` to the end of the line. A value must have no leading or trailing whitespace and must not be empty.
+- A key that appears twice or an unknown key is an error.
+- A path value must be a normalized, literal relative path. An absolute path, `~`, a drive letter, a `.`, `..` or empty segment, a backslash, a glob character (`*?[]{}`) or a trailing `/` is an error.
+- A flag value is `yes` or `no`.
+- `layout.defaults` must have every key. `.ops-layout` lists only some and cannot use braces in values.
+- `.ops-layout` must be a regular file. A symlink, or a link count other than 1, is an error. There is no environment variable that moves the override file.
 
-`bin/ops`는 실행기를 찾기 전에 `lib/layout.sh`로 같은 문법을 모든 키에 대해 검사합니다. 배치 오류는 `E_REGISTRY_INVALID`(4, "hub layout is invalid")이고, 실행기를 쓸 수 없는 것은 `E_INTERNAL`(70)입니다. 오류 우선순위는 사용법(2), 배치·등록부(4), 실행기·의존성(70)입니다.
+Before it looks for the executor, `bin/ops` checks the same syntax for every key with `lib/layout.sh`. A layout error is `E_REGISTRY_INVALID` (4, "hub layout is invalid"), and an unusable executor is `E_INTERNAL` (70). Errors take priority as usage (2), layout and registry (4), executor and dependencies (70).
 
-`lib/layout.sh`는 실행기를 고르기 전에 `state_dir`과 `executor`가 unit이 놓일 수 있는 경로 키(`projects_dir`, `skills_dir`, `mcp_dir`, `vault_dir`, `tmp_dir`, `claude_skills_dir`, `agents_skills_dir`)와 같거나 조상·자손인지도 봅니다. 비교는 어휘 비교에 ASCII 대소문자 접기이고, 걸리면 실행기가 있든 없든 4입니다(등록부 없이 도는 `verify --core`와 `--all`만 배치 오류를 70으로 냅니다). Python의 같은 검사와 결과가 같습니다.
+Before it picks the executor, `lib/layout.sh` also checks whether `state_dir` and `executor` equal, contain or sit inside one of the path keys where a unit can be placed (`projects_dir`, `skills_dir`, `mcp_dir`, `vault_dir`, `tmp_dir`, `claude_skills_dir`, `agents_skills_dir`). The comparison is lexical with ASCII case folding, and a hit is 4 whether or not an executor exists (only `verify --core` and `--all`, which run without a registry, report a layout error as 70). The result is the same as the same check in Python.
 
-Python만 하는 검사는 실행기가 있을 때 4로 끝나고, 실행기가 없으면 이 검사까지 도달하지 못해 70입니다. 해당하는 것은 UTF-8이 아닌 파일, 위 키와 `state_dir`·`executor` 사이가 아닌 예약 경로 겹침(예: `tmp_dir`이 `hub_handoff_dir`의 조상, 코어 폴더가 `projects_dir` 아래), 비ASCII 대소문자나 NFC/NFD만 다른 `state_dir` 겹침, 파일 키 규칙(허브 파일과의 겹침 포함), `allow_core_writes` 위반입니다.
+The checks that only Python makes end with 4 when an executor exists; without one, the run never reaches them and the result is 70. They are: a file that is not UTF-8, a reserved-path overlap that is not between the keys above and `state_dir` or `executor` (for example `tmp_dir` as an ancestor of `hub_handoff_dir`, or the core folder under `projects_dir`), a `state_dir` overlap that differs only in non-ASCII case or in NFC/NFD, the file key rules (including overlap with hub files) and a violation of `allow_core_writes`.
 
-**실행기는 등록부 검사보다 먼저 실행됩니다.** `bin/ops`의 의존성 탐침과 `sm-*`·`gen-skill-links`의 재실행은 등록부를 읽기 전에 `<state_dir>/executor`가 가리키는 프로그램을 실행합니다. 그래서 `state_dir`은 unit이 될 수 있는 폴더(외부에서 받은 clone 등)를 가리키면 안 됩니다. 위 경로 키와의 겹침은 bash가 막지만, 그 키들 밖에 등록한 unit 폴더(예: `apps/alpha`)를 `state_dir`로 지정한 경우는 등록부를 읽어야 알 수 있어서 실행기가 먼저 돈 뒤 등록부 검사가 4로 거부합니다. 비ASCII 대소문자나 NFC/NFD만 다르게 적어 위 경로 키와 겹치게 한 `state_dir`도 bash가 잡지 못하므로, `bin/ops`에서는 실행기가 먼저 돈 뒤 Python 검사가 4로 거부합니다.
+**The executor runs before the registry is checked.** The dependency probe of `bin/ops` and the re-run of `sm-*` and `gen-skill-links` execute the program that `<state_dir>/executor` names before the registry is read. So `state_dir` must not point to a folder that could be a unit (a clone received from outside, for instance). Bash blocks an overlap with the path keys above, but a unit folder registered outside those keys (for example `apps/alpha`) given as `state_dir` can be known only by reading the registry, so the executor runs first and the registry check then refuses with 4. Bash also cannot catch a `state_dir` written to overlap the path keys above with only a non-ASCII case or NFC/NFD difference, so with `bin/ops` the executor runs first and the Python check then refuses with 4.
 
-## 허브 루트와 코어
+## The hub root and the core
 
-- 코어 폴더는 진입 스크립트의 심링크를 끝까지 푼 실제 경로에서 `bin/`의 부모입니다. 이름은 보지 않습니다.
-- 허브 루트는 `OPS_HUB_ROOT`(절대 경로, 끝의 `/` 하나는 떼고 그대로 씀)이거나, 없으면 코어 폴더의 실제 부모입니다. 위로 올라가며 찾지 않고 `PATH`에서 `ops`를 찾지도 않습니다.
-- `<허브 루트>/<registry>`가 일반 파일이어야 합니다. 아니면 `E_REGISTRY_INVALID`(`OPS_HUB_ROOT`가 있으면 "OPS_HUB_ROOT has no registry", 없으면 "hub root cannot be determined")입니다.
-- 코어가 허브 루트 아래 어느 깊이에 있어도 됩니다. 판정은 경로 문자열이 아니라 파일 식별(장치·inode)로 하므로 대소문자만 다른 경로로 열어도 같은 코어로 봅니다. 코어가 허브 루트 밖이면 코어 예약과 코어 안 쓰기 검사는 걸리지 않습니다. 허브 루트가 코어 폴더 자체이면 오류입니다.
-- 개발용 코어 checkout을 unit 폴더 안에 두고 `OPS_HUB_ROOT`로 그 허브를 가리키면 막힙니다. `projects_dir` 같은 unit 경로 키 아래이면 4("hub layout is invalid", 실행기가 없으면 70), 그 키들 밖에 등록한 unit 폴더 아래이면 4("registry YAML or schema is invalid")입니다. 개발용 checkout은 허브 밖에 두십시오.
-- `OPS_HUB_ROOT`를 디스크의 이름과 대소문자나 유니코드 정규형(NFC/NFD)만 다르게 적어도 같은 허브로 봅니다. 대소문자를 구분하지 않는 파일시스템에서는 허브 루트 아래 상대 경로를 디스크 철자 기준으로 계산합니다.
-- 실행기는 `<허브 루트>/<executor>`이고 `state_dir` **아래**여야 합니다(`state_dir` 자체는 안 됩니다). 실행기를 고르기 전에는 Python이 아직 돌지 않으므로 bash와 Python이 같은 규칙을 강제합니다.
-- `verify --core`와 `--all`은 등록부가 필요 없습니다. 코어 폴더의 부모를 허브 루트로 보고 그 위치의 배치에서 실행기를 읽습니다(`OPS_HUB_ROOT`는 무시).
+- The core folder is the parent of `bin/` in the real path of the entry script with its symlinks fully resolved. Its name is not looked at.
+- The hub root is `OPS_HUB_ROOT` (an absolute path, used as it is after one trailing `/` is removed) or, when that is not set, the real parent of the core folder. Nothing searches upward for it, and `ops` is not looked up on `PATH` either.
+- `<hub root>/<registry>` must be a regular file. Otherwise the result is `E_REGISTRY_INVALID` ("OPS_HUB_ROOT has no registry" when `OPS_HUB_ROOT` is set, "hub root cannot be determined" when it is not).
+- The core may sit at any depth under the hub root. The decision is made by file identity (device and inode), not by the path string, so a path that differs only in case is seen as the same core. If the core is outside the hub root, the core reservation and the check on writes inside the core do not apply. A hub root that is the core folder itself is an error.
+- Putting a development checkout of the core inside a unit folder and pointing at that hub with `OPS_HUB_ROOT` is blocked. Under a unit path key such as `projects_dir` it is 4 ("hub layout is invalid"; 70 without an executor), and under a unit folder registered outside those keys it is 4 ("registry YAML or schema is invalid"). Keep a development checkout outside the hub.
+- An `OPS_HUB_ROOT` that differs from the name on disk only in case or in Unicode normalization form (NFC/NFD) is seen as the same hub. On a case-insensitive file system, relative paths under the hub root are computed from the spelling on disk.
+- The executor is `<hub root>/<executor>` and must be **under** `state_dir` (`state_dir` itself is not allowed). Python is not running yet before the executor is picked, so bash and Python enforce the same rule.
+- `verify --core` and `--all` need no registry. They take the parent of the core folder as the hub root and read the executor from the layout at that location (`OPS_HUB_ROOT` is ignored).
 
-## 예약 경로와 보호 판정
+## Reserved paths and the protection check
 
-**예약 경로**는 다음 값입니다. 다른 항목의 하위는 접어서 정렬합니다.
+**Reserved paths** are the following values. An entry that lies under another is folded into it, and the list is sorted.
 
-- 예약 키 11개의 값: `registry`, `config`, `executor`, `schedule`, `hub_handoff_dir`, `state_dir`, `ledger_dir`, `logs_dir`, `backups_dir`, `policy_snapshot_dir`, `registry_report`
-- 코어 폴더(허브 루트 아래에 있을 때 그 상대 경로)
+- The values of the 11 reserved keys: `registry`, `config`, `executor`, `schedule`, `hub_handoff_dir`, `state_dir`, `ledger_dir`, `logs_dir`, `backups_dir`, `policy_snapshot_dir`, `registry_report`
+- The core folder (its relative path, when it is under the hub root)
 - `.ops-layout`
 
-기본 배치에서는 코어 폴더(`core` 등), `state`, `workspace/registry.yaml`, `workspace/config.yaml`, `workspace/hub`, `.ops-layout`입니다. 그래서 `workspace`, `state`, 코어 폴더는 unit이 될 수 없고 `workspace/project/alpha`는 될 수 있습니다.
+In the default layout these are the core folder (`core` or whatever it is called), `state`, `workspace/registry.yaml`, `workspace/config.yaml`, `workspace/hub` and `.ops-layout`. So `workspace`, `state` and the core folder cannot be units, while `workspace/project/alpha` can.
 
-보호는 세 겹입니다.
+The protection has three layers.
 
-1. **등록 시점.** `StrictRegistryLoader(path, *, reserved)`와 `validate_registry(source, *, reserved)`의 `reserved`는 기본값 없는 필수 키워드 인자입니다. 빠뜨리거나 `None`·문자열을 주면 `TypeError`로 닫힙니다. unit의 `primary_path`가 예약 경로와 같거나 조상·자손이면(NFC와 대소문자 접기 비교) "harness cannot be a unit"으로 `E_REGISTRY_INVALID`(4)입니다. 허브 루트 자체(`.`)로 풀리는 경로도 거부합니다. 표준 진입은 `load_hub_registry(hub_root)`입니다.
-2. **읽기·쓰기 시점.** `PolicyGuard.validate_path`가 해석된 unit 루트를 예약 경로와 조상까지 비교하고, 대상은 자신과 자손만 비교합니다. 예약 경로의 해석된 실경로와 같거나 그 안이거나 그 위여도 막습니다. 걸리면 `PolicyBlocked`("handoff path is reserved")입니다. unit 폴더를 심링크로 `state`나 코어로 이어 우회하는 길을 막습니다.
-3. **허브 인계 문서.** 위 검사 밖의 별도 분기로만 읽습니다. 상대 경로가 `hub_handoff_dir/` 뒤에 `CONTEXT`, `DECISIONS`, `SESSION_LOG`(와 `.archive`·`-archive-…` 변형) `.md` 이름 패턴에 맞아야 하고, 실경로가 `<허브 루트>/<hub_handoff_dir>` 안이어야 합니다.
+1. **At registration.** The `reserved` of `StrictRegistryLoader(path, *, reserved)` and `validate_registry(source, *, reserved)` is a required keyword argument with no default. Leaving it out, or giving `None` or a string, fails closed with `TypeError`. If a unit's `primary_path` equals a reserved path or is its ancestor or descendant (compared after NFC and case folding), the result is `E_REGISTRY_INVALID` (4) with "harness cannot be a unit". A path that resolves to the hub root itself (`.`) is refused too. The standard entry is `load_hub_registry(hub_root)`.
+2. **At read and write.** `PolicyGuard.validate_path` checks whether the resolved unit root equals a reserved path, is inside one or is above one, and checks the target only for equalling a reserved path or being inside one. It also blocks a path that equals, is inside or is above the resolved real path of a reserved path. A hit is `PolicyBlocked` ("handoff path is reserved"). This closes the way around through a unit folder symlinked to `state` or to the core.
+3. **Hub handoff documents.** They are read only through a separate branch outside the checks above. The relative path must match the name pattern of `hub_handoff_dir/` followed by `CONTEXT`, `DECISIONS` or `SESSION_LOG` (and the `.archive` and `-archive-…` variants) and `.md`, and the real path must be inside `<hub root>/<hub_handoff_dir>`.
 
-그 밖의 보호는 그대로입니다.
+The other protections are unchanged.
 
-- 거부 규칙(`meta.default_deny`와 unit의 `do_not_read`)은 배치와 무관합니다. 그래서 `registry_revision`과 `gen-deny` 규칙은 배치를 바꿔도 같습니다.
-- 대소문자 탐침(파일시스템이 대소문자를 구분하는지 보는 검사)은 `registry` 값의 첫 세그먼트로 합니다.
-- 출력 파일(원장, 로그, 정책 스냅샷, 등록부 보고서)은 첫 세그먼트를 새로 만들지 않습니다. 첫 경로 요소(기본 배치에서는 `state_dir`, `ledger_dir=records`처럼 상태 폴더 밖에 둔 출력 폴더는 그 첫 요소)는 `init`이 만들거나 손으로 만듭니다. 없으면 쓰기는 `E_INTERNAL`로 막힙니다. 심링크 부모는 금지이고 `O_NOFOLLOW`로 엽니다.
-- `bin/ops`는 인터프리터를 처음 띄우는 실행기 의존성 탐침보다 먼저 `PYTHONDONTWRITEBYTECODE=1`을 내보냅니다. 그래서 코어 폴더에도, 인터프리터의 사용자 캐시(macOS 기본 Python의 `~/Library/Caches/com.apple.python`)에도 바이트코드가 생기지 않습니다.
+- The deny rules (`meta.default_deny` and a unit's `do_not_read`) do not depend on the layout. So `registry_revision` and the `gen-deny` rules stay the same when the layout changes.
+- The case probe (the check of whether the file system is case-sensitive) uses the first segment of the `registry` value.
+- Output files (ledger, logs, policy snapshot, registry report) never create their first segment. The first path element (`state_dir` in the default layout; for an output folder kept outside the state folder, as with `ledger_dir=records`, its own first element) is made by `init` or by hand. Without it, writes are blocked with `E_INTERNAL`. A symlinked parent is forbidden and files are opened with `O_NOFOLLOW`.
+- `bin/ops` exports `PYTHONDONTWRITEBYTECODE=1` before the executor dependency probe, which is the first thing to start an interpreter. So no bytecode appears in the core folder or in the interpreter's per-user cache (`~/Library/Caches/com.apple.python` for the macOS system Python).
 
-## 검증 규칙
+## Validation rules
 
-`.ops-layout`을 읽을 때 코어는 다음을 검사해 하나라도 어기면 오류로 닫습니다.
+When it reads `.ops-layout`, the core checks the following and fails closed if any one is broken.
 
-- 모든 경로 값의 형식.
-- `executor`는 `state_dir` 아래입니다.
-- 코어가 허브 루트 아래에 있을 때, 쓰기 키(`state_dir`, `ledger_dir`, `logs_dir`, `backups_dir`, `policy_snapshot_dir`, `registry_report`, `hub_handoff_dir`, `claude_skills_dir`, `agents_skills_dir`, `tmp_dir`)의 값이 코어 폴더와 같거나 그 아래이면 `allow_core_writes=yes`가 필요합니다.
-- 예약 키가 아닌 모든 경로 키(`projects_dir`, `skills_dir`, `mcp_dir`, `vault_dir`, `tmp_dir`, `claude_skills_dir`, `agents_skills_dir`)는 예약 경로와 같거나 조상·자손이면 안 됩니다.
-- 파일 키(`registry`, `config`, `executor`, `schedule`, `registry_report`)는 다른 경로 키와 같거나 그 조상이면 안 됩니다.
-- 파일 키와 고정 출력(위 "상태 폴더의 파일")은 사람과 에이전트가 쓰는 허브 파일과 같거나 그 조상·자손이면 안 됩니다. 허브 파일은 허브 인계 문서 세 개(`<hub_handoff_dir>/CONTEXT.md`, `DECISIONS.md`, `SESSION_LOG.md`)와 그 보관 파일(허브 인계 문서로 읽는 이름: `CONTEXT.archive.md`, `SESSION_LOG-archive.md`, `DECISIONS-archive-<접미사>.md` 같은 `.archive`·`-archive`·`-archive-<접미사>` 변형, 대소문자 무시), 정책 `AGENTS.md`, 포인터 `CLAUDE.md`, 진입 링크 `ops`입니다. 예를 들어 `registry_report=workspace/hub/CONTEXT.md`나 `registry_report=workspace/hub/CONTEXT.archive.md`는 스캔이 인계 문서나 그 보관 파일을 보고서로 덮으므로 오류입니다. 이 검사는 Python만 합니다(`lib/layout.sh`는 하지 않습니다).
+- The format of every path value.
+- `executor` is under `state_dir`.
+- When the core is under the hub root, a write key (`state_dir`, `ledger_dir`, `logs_dir`, `backups_dir`, `policy_snapshot_dir`, `registry_report`, `hub_handoff_dir`, `claude_skills_dir`, `agents_skills_dir`, `tmp_dir`) whose value is the core folder or under it needs `allow_core_writes=yes`.
+- No path key that is not a reserved key (`projects_dir`, `skills_dir`, `mcp_dir`, `vault_dir`, `tmp_dir`, `claude_skills_dir`, `agents_skills_dir`) may equal a reserved path or be its ancestor or descendant.
+- A file key (`registry`, `config`, `executor`, `schedule`, `registry_report`) must not equal another path key or be its ancestor.
+- File keys and the fixed outputs (see "Files in the state folder" above) must not equal a hub file that people and agents write, nor be its ancestor or descendant. The hub files are the three hub handoff documents (`<hub_handoff_dir>/CONTEXT.md`, `DECISIONS.md`, `SESSION_LOG.md`) and their archive files (the names read as hub handoff documents: the `.archive`, `-archive` and `-archive-<suffix>` variants such as `CONTEXT.archive.md`, `SESSION_LOG-archive.md` and `DECISIONS-archive-<suffix>.md`, case ignored), the policy `AGENTS.md`, the pointer `CLAUDE.md` and the entry link `ops`. For example `registry_report=workspace/hub/CONTEXT.md` or `registry_report=workspace/hub/CONTEXT.archive.md` is an error, because the scan would overwrite a handoff document or its archive file with the report. Only Python makes this check (`lib/layout.sh` does not).
 
 ## allow_core_writes
 
-기본값 `no`에서는 코어 폴더 안에 상태를 쓰는 배치를 만들 수 없습니다. 코어를 `git clone`한 폴더라서 상태 파일이 clone 안에 섞이면 안 되기 때문입니다. 코어 폴더 안에 등록부와 상태를 두던 기존 배치를 그대로 쓰려면 `yes`로 두고 코어 안에 생기는 파일은 `.gitignore`가 막습니다(이 저장소의 `.gitignore`가 그 목록을 담고 있습니다).
+With the default `no`, a layout that writes state inside the core folder cannot be made. The core is a folder made by `git clone`, and state files must not get mixed into the clone. To keep using an older layout that held the registry and state inside the core folder, set it to `yes`; `.gitignore` then keeps out the files that appear inside the core (the `.gitignore` of this repository holds that list).
 
-## 허브 루트 영역과 scan 허용 집합
+## Hub root entries and the scan allow set
 
-`ops scan`은 허브 루트의 알 수 없는 항목을 이물 후보로 보고합니다. 허용 집합은 모든 경로 키 값의 첫 세그먼트, 코어 폴더, `ops`, `.ops-layout`, 루트 정책·인계 파일(`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `DECISIONS.md`, `SESSION_LOG.md`)에 설정의 `scan.root_allow`를 더한 것입니다.
+`ops scan` reports unknown entries at the hub root as stray candidates. The allow set is the first segment of every path key value, the core folder, `ops`, `.ops-layout` and the root policy and handoff files (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `DECISIONS.md`, `SESSION_LOG.md`), plus `scan.root_allow` from the configuration.
 
-## 허브식 덮어쓰기 예시
+## Override example for a hub-style layout
 
-코어를 `<허브>/.ops-harness`에 두고 등록부, 설정, 실행기, 인계 문서, 상태가 모두 그 안에 있는 허브가 있습니다. `<허브>/.ops-layout`을 다음처럼 쓰면 이 배치를 그대로 표현합니다. 코어 이름은 적지 않습니다(진입 경로에서 구합니다).
+Some hubs keep the core at `<hub>/.ops-harness`, with the registry, configuration, executor, handoff documents and state all inside it. Writing `<hub>/.ops-layout` as follows expresses that layout as it is. The core's name is not written (it is taken from the entry path).
 
 ```
 registry=.ops-harness/registry.yaml
@@ -149,21 +151,23 @@ schedule=.ops-harness/launchd/com.example.ops-scan.plist
 allow_core_writes=yes
 ```
 
-`projects_dir`와 `skills_dir`은 기본값과 같아서 적지 않았습니다. `schedule`의 라벨은 자기 것으로 바꿉니다. 이 배치에서는 `.ops-harness` 하나가 예약 경로이고 허브 인계 문서도 그 안에 있습니다. 그래서 등록부의 `default_deny`에 `.ops-harness/**` 전체를 넣으면 허브 인계 문서 읽기와 쓰기도 거부됩니다(이전 코어와 같은 동작). 이 배치에서는 `.ops-harness/ledger/**`, `.ops-harness/logs/**`처럼 상태 하위 폴더를 따로 적으십시오. `init`이 새로 만드는 등록부는 이렇게 나눠 적습니다(상태 폴더가 허브 인계 폴더나 코어를 품으면 원장·로그·백업·정책 스냅샷 폴더만 넣습니다). 같은 허브를 `state_dir`만 옮기는 식으로 일부만 바꾸려면 필요한 키만 적습니다.
+`projects_dir` and `skills_dir` are the same as the defaults, so they are not written. Change the label of `schedule` to your own. In this layout `.ops-harness` alone is the reserved path, and the hub handoff documents are inside it too. So putting all of `.ops-harness/**` in the registry's `default_deny` also denies reading and writing the hub handoff documents (the same behavior as the earlier core). In this layout, list the state subfolders separately, as in `.ops-harness/ledger/**` and `.ops-harness/logs/**`. The registry that `init` newly makes lists them this way (when the state folder contains the hub handoff folder or the core, only the ledger, logs, backups and policy snapshot folders are listed). To change only part of the same hub, for instance moving just `state_dir`, write only the keys you need.
 
 ```
 state_dir=run
 ```
 
-이렇게 하면 `run/executor`, `run/ledger`, `run/REGISTRY.md` 등이 됩니다.
+This gives `run/executor`, `run/ledger`, `run/REGISTRY.md` and so on.
 
-## 심링크 금지의 영향
+## What the symlink ban means
 
-- `state_dir`(와 그 아래 실행기 부모)는 심링크일 수 없습니다. 실행기 검사가 파일과 부모의 심링크를 거부하므로 `E_INTERNAL`(70)이 됩니다.
-- `workspace`를 다른 곳으로 심링크하면 등록부는 읽혀도 unit 읽기가 "handoff path escapes unit"으로 막히고, 설정 읽기도 실패합니다. unit 폴더, 인계 문서, 등록부, 설정, 실행기, `.ops-layout`은 심링크가 아닌 실제 파일·폴더여야 합니다.
-- 허브를 다른 디스크로 옮기려면 심링크 대신 폴더째 옮기십시오. 옮긴 뒤에는 `ops gen-deny`가 만든 규칙(허브 절대 경로 포함)을 다시 생성합니다.
-- 스킬 링크(`.claude/skills`, `.agents/skills` 아래 링크)는 이 금지의 예외입니다. 생성기가 만드는 상대 심링크이고, 소유 원장에 적힌 것만 생성기가 바꿉니다. 링크를 만들 폴더의 실경로가 허브 밖이거나 예약 경로(코어, 상태, 등록부, 허브 인계 문서 폴더 등)와 같거나 그 안이면 생성기는 아무것도 쓰지 않고 거부합니다. 코어는 `allow_core_writes=yes`일 때만 이 거부에서 빠집니다.
+- `state_dir` (and the executor's parent under it) cannot be a symlink. The executor check refuses a symlinked file or parent, so the result is `E_INTERNAL` (70).
+- If `workspace` is symlinked to another place, the registry can still be read but reading units is blocked with "handoff path escapes unit", and reading the configuration fails too. Unit folders, handoff documents, the registry, the configuration, the executor and `.ops-layout` must be real files and folders, not symlinks.
+- To move a hub to another disk, move the whole folder instead of symlinking. After the move, generate the rules made by `ops gen-deny` again (they contain the absolute hub path).
+- Skill links (the links under `.claude/skills` and `.agents/skills`) are the exception to this ban. They are relative symlinks made by the generator, and the generator changes only those recorded in the ownership ledger. If the real path of a folder where links would be made is outside the hub, or equals or is inside a reserved path (the core, the state folder, the registry, the hub handoff folder and so on), the generator writes nothing and refuses. The core is exempt from this refusal only with `allow_core_writes=yes`.
 
-## 시험용 배치
+## Test layouts
 
-시험은 `OPS_TEST_LAYOUT=default|legacy`로 배치를 고릅니다. `default`는 위 기본 배치, `legacy`는 위 허브식 예시와 같은 키의 `.ops-layout`(스케줄 라벨은 합성 이름)입니다. `tests/run.sh`는 두 배치를 모두 돌립니다. 시험 코드는 `tests/layout_fixture.py`의 헬퍼로 경로를 얻고 디렉터리 이름을 직접 쓰지 않습니다.
+Tests pick a layout with `OPS_TEST_LAYOUT=default|legacy`. `default` is the default layout above, and `legacy` is an `.ops-layout` with the same keys as the hub-style example above (the schedule label is a synthetic name). `tests/run.sh` runs both layouts. Test code gets paths from the helpers in `tests/layout_fixture.py` and does not spell directory names itself.
+
+<!-- translated-from: layout.ko.md sha256:b6fe64318c2739ac -->

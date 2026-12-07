@@ -19,8 +19,9 @@ from harness_layout import OVERRIDE_NAME, LayoutError, load_layout
 HARNESS = Path(__file__).resolve().parents[1]
 # Parts of the core copied for an isolated run; absent optional parts are skipped.
 CORE_COPY_PARTS = ('lib', 'bin', 'tests', 'skills', 'templates', 'tools', 'docs')
-# Public root files the suites check (README install block, ignore rules, requirements); absent ones are skipped.
-CORE_COPY_FILES = ('README.md', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
+# Public root files the suites check (README install block in both languages, ignore rules, requirements);
+# absent ones are skipped.
+CORE_COPY_FILES = ('README.md', 'README.ko.md', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
 # Test children never read the caller's git configuration.
 CHILD_GIT_ENV = {'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
 POLICY_INPUT_NAMES = ('AGENTS.md', 'AGENTS.good.md', 'AGENTS.bad.md')

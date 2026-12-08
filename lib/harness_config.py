@@ -96,7 +96,10 @@ def validate_config(value, defaults=None):
         closed_keys(target, {'runtime', 'settings_path', 'adapter'}, {'runtime', 'settings_path', 'adapter'})
         if any(type(v) is not str or not v or '\x00' in v for v in target.values()):
             raise ValueError('invalid deny target')
-        if not Path(target['settings_path']).is_absolute():
+        # '~/' names the user's home, where a settings file reaches sessions opened in any folder.
+        if target['settings_path'].startswith('~/'):
+            validate_relative(target['settings_path'][2:])
+        elif not Path(target['settings_path']).is_absolute():
             validate_relative(target['settings_path'])
     for name, argv in cfg['verify']['projects'].items():
         if type(name) is not str or not name:

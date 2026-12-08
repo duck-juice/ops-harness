@@ -257,15 +257,19 @@ policy:
 version: 1
 deny_targets:
   - runtime: claude-code
-    settings_path: .claude/settings.json
+    settings_path: ~/.claude/settings.json
     adapter: claude-code
 ```
 
 Things to watch.
 
+- Where to write the rules: rules written into `.claude/settings.json` in the hub folder reach only a session opened at the hub root, because a session opened in a project folder reads that folder's settings (measured with Claude Code 2.1.339; a folder that is its own git repository behaved the same). To block whatever folder a session is opened in, write them into the user settings `~/.claude/settings.json` as in the example above. `~/` is the home folder of the user who runs `ops`. The generator leaves the other settings and the hand-written rules in that file alone, changes only the rules it made, and rewrites the file with two-space indentation.
+- Rules in the user settings also block a session opened inside the denied folder. Do not put a folder an agent works in (a work tree and the like) into a denied area.
 - The rules contain **the absolute path of the hub** (in the shape `Read(//Users/example-user/ops-harness/state/**)`). One more slash goes in front of the absolute path, because Claude Code reads a path that starts with a single slash as relative to the project that holds the settings file. Moving or renaming the hub folder makes the rules stale, so run `ops gen-deny` again after a move.
 - These rules block the platform's file-reading tool. Measured with Claude Code 2.1.337, the file also dropped out of the results of the search tools (Grep, Glob). They do not block shell commands or interpreters, and other versions were not measured. The policy wording and the boundary of the `ops` commands have to be there as well.
-- Check with an agent that the rules really block. Open Claude Code at the hub root and ask it to read `state/executor` with its file-reading tool: the read must be denied. If the file is read, run `ops gen-deny` again. The single-slash rules an earlier release wrote (`Read(/Users/…)`) do not block, and running it again makes the generator rewrite its own rules in the new shape.
+- Check with an agent that the rules really block. Open Claude Code at the hub root (and in a project folder too, if you wrote them into the user settings) and ask it to read `state/executor` with its file-reading tool: the read must be denied. If the file is read, run `ops gen-deny` again. The single-slash rules an earlier release wrote (`Read(/Users/…)`) do not block, and running it again makes the generator rewrite its own rules in the new shape.
+- Relaxing: a deny rule wins over an allow rule. Adding the same path as an allow (`allow`) to a project's settings did not lift it (same measurement). To lift it, remove that pattern from the registry (`meta.default_deny` for the whole hub, `do_not_read` for a unit) and run `ops gen-deny` again. The generator deletes the rule it made. A rule deleted by hand from the settings file while the pattern stays comes back at the next run.
+- Taking a target out of `deny_targets` leaves the rules already written there. Delete from that settings file only the remaining rules listed in the ledger below.
 - The ownership ledger of the rules the generator made is `state/ledger/gen-deny.json`, and the in-progress journal is `state/ledger/gen-deny.pending.json`. The generator does not take over existing hand-written rules that are not in the ledger.
 
 ## Session handoff tools and skills
@@ -352,4 +356,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`doctor`, `index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:63bd745b5fb84abc -->
+<!-- translated-from: README.ko.md sha256:5b437eca4b376838 -->

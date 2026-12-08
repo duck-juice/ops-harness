@@ -17,6 +17,14 @@ NOTICE = '이 규칙은 플랫폼의 파일 읽기 도구만 막는다. 셸 명�
 SUPPORTED = {'claude-read', 'claude', 'claude-code'}
 
 
+def target_path(root, settings_path):
+    """A target's settings file: '~/' is the user's home (HOME), a relative path is under the hub, an absolute one as is."""
+    if settings_path.startswith('~/'):
+        return Path.home() / settings_path[2:]
+    path = Path(settings_path)
+    return path if path.is_absolute() else Path(root) / path
+
+
 def rules_for(registry, root, adapter):
     if adapter not in SUPPORTED:
         return None
@@ -80,9 +88,7 @@ def run(hub_root, registry, config, options):
         new_ledger = dict(version=1, targets=dict(ledger['targets']))
         seen = set()
         for target in targets:
-            path = Path(target['settings_path'])
-            if not path.is_absolute():
-                path = root / path
+            path = target_path(root, target['settings_path'])
             key = str(path.absolute())
             if key in seen:
                 raise RuntimeFailure('duplicate deny target')

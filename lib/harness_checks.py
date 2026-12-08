@@ -14,7 +14,7 @@ from hub_observations import json_bytes
 from portfolio_status import parse_context, parse_session_log, date_basis
 from harness_decisions import HubDecisions
 from scan_registry import collect
-from gen_deny import rules_for, _read_json, NOTICE
+from gen_deny import rules_for, target_path, _read_json, NOTICE
 
 HUB_HANDOFF_DOCS = ('CONTEXT', 'DECISIONS', 'SESSION_LOG')
 
@@ -78,9 +78,7 @@ def run(hub_root, registry, config, options):
         ledger = json.loads(raw_ledger) if raw_ledger is not None else {'targets':{}}
         for target in config['deny_targets']:
             desired = rules_for(registry, root, target['adapter'])
-            path = Path(target['settings_path'])
-            if not path.is_absolute():
-                path = root / path
+            path = target_path(root, target['settings_path'])
             if desired is None:
                 continue
             settings = _read_json(path, {})

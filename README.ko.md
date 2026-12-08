@@ -348,6 +348,6 @@ python3 -B tools/leak_check.py --git . --blocklist <차단 목록> --require-blo
 
 ## 라이선스와 미정 사항
 
-- 라이선스: **미정**입니다. 라이선스 파일이 없으므로 정해지기 전에는 재사용 권한이 없습니다.
+- 라이선스: MIT입니다. 전문은 [`LICENSE`](LICENSE)에 있습니다.
 - PyYAML 묶음: 미정입니다. 지금은 `requirements.txt`로 직접 설치합니다(시험·개발용 고정 버전은 `requirements-dev.txt`).
 - 범위 밖: 전역 스킬 링크(`--global`), 스케줄 파일 생성, 남은 새 명령(`doctor`, `index`, `update`, `link`).

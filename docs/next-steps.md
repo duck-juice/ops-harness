@@ -90,7 +90,7 @@ For now it is a plain `import yaml` and nothing is bundled. If it is bundled ins
 - The executor checks in `lib/find-python.sh` and `lib/harness_verify.py`: decide whether to drop `yaml` from `import yaml, hashlib, json, fcntl`. With bundling the executor needs only the standard library.
 - `bin/check-dev-deps.sh`, `requirements.txt`, `requirements-dev.txt`, and the install steps in the README and this document (the venv and pip steps go away).
 - Tests: the `tests/*.py` that use `import yaml` directly (helpers that build registries). They are adjusted to import the bundled copy. The premise changes for the items that test protected paths with the `-S` interpreter.
-- License notice: the license text of the bundled PyYAML is shipped along with it. The core's own license is not decided yet.
+- License notice: the license text of the bundled PyYAML is shipped along with it. The core's own license is MIT and is in `LICENSE` at the repository root.
 - `tools/leak_check.py`: bundled outside code may trip the shape rules (email addresses, long hashes and so on), so the reason is written in the allow list (`tools/leak_allow.txt`).
 
 ## When a hub on the older layout moves over
@@ -133,6 +133,6 @@ The core in this repository is arranged so that it does not search upward for th
 
 ## Left out of scope
 
-Global skill links and writes to the user's global agent folders, making the schedule file and calling `launchctl`, hub-specific helper features, bundling PyYAML, and a license file.
+Global skill links and writes to the user's global agent folders, making the schedule file and calling `launchctl`, hub-specific helper features, and bundling PyYAML.
 
-<!-- translated-from: next-steps.ko.md sha256:798f8241f0d24ba5 -->
+<!-- translated-from: next-steps.ko.md sha256:b86fd596618296af -->

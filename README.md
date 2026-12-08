@@ -348,8 +348,8 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 
 ## License and open items
 
-- License: **not decided**. There is no license file, so until one is chosen there is no permission to reuse.
+- License: MIT. The full text is in [`LICENSE`](LICENSE).
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`doctor`, `index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:7ce5262cb4a93159 -->
+<!-- translated-from: README.ko.md sha256:63bd745b5fb84abc -->

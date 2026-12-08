@@ -90,7 +90,7 @@
 - `lib/find-python.sh`와 `lib/harness_verify.py`의 실행기 검사: `import yaml, hashlib, json, fcntl`에서 `yaml`을 뺄지 정합니다. 묶으면 실행기는 표준 라이브러리만 있으면 됩니다.
 - `bin/check-dev-deps.sh`, `requirements.txt`, `requirements-dev.txt`, README와 이 문서의 설치 단계(venv·pip 단계가 사라짐).
 - 시험: `import yaml`을 직접 쓰는 `tests/*.py`(등록부를 만드는 헬퍼). 묶은 사본으로 import하게 맞춥니다. `-S` 인터프리터로 보호 경로를 시험하는 항목은 전제가 바뀝니다.
-- 라이선스 고지: 묶은 PyYAML의 라이선스 문구를 함께 둡니다. 코어의 라이선스는 아직 미정입니다.
+- 라이선스 고지: 묶은 PyYAML의 라이선스 문구를 함께 둡니다. 코어의 라이선스는 MIT이며 저장소 루트의 `LICENSE`에 있습니다.
 - `tools/leak_check.py`: 묶은 외부 코드가 모양 규칙(이메일, 긴 해시 등)에 걸릴 수 있으므로 허용 목록(`tools/leak_allow.txt`)에 사유를 적어 둡니다.
 
 ## 기존 배치를 쓰던 허브가 옮길 때
@@ -133,4 +133,4 @@
 
 ## 범위 밖으로 둔 것
 
-전역 스킬 링크와 사용자 전역 에이전트 폴더 쓰기, 스케줄 파일 생성과 `launchctl` 호출, 허브 전용 보조 기능, PyYAML 묶음, 라이선스 파일입니다.
+전역 스킬 링크와 사용자 전역 에이전트 폴더 쓰기, 스케줄 파일 생성과 `launchctl` 호출, 허브 전용 보조 기능, PyYAML 묶음입니다.

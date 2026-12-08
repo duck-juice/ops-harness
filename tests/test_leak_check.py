@@ -19,9 +19,9 @@ REPO = Path(__file__).resolve().parents[1]
 TOOL = REPO / 'tools' / 'leak_check.py'
 GIT = '/usr/bin/git'
 PUBLIC_DIRS = ('bin', 'lib', 'tests', 'skills', 'templates', 'tools', 'docs')
-PUBLIC_ROOT_FILES = ('README.md', 'README.ko.md', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
+PUBLIC_ROOT_FILES = ('README.md', 'README.ko.md', 'LICENSE', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
 OWNED_DIRS = ('tools', 'docs', 'templates/hub')
-OWNED_FILES = ('README.md', 'README.ko.md', '.gitignore', 'requirements.txt', 'requirements-dev.txt', 'tests/test_leak_check.py', 'templates/registry.example.yaml')
+OWNED_FILES = ('README.md', 'README.ko.md', 'LICENSE', '.gitignore', 'requirements.txt', 'requirements-dev.txt', 'tests/test_leak_check.py', 'templates/registry.example.yaml')
 
 # 검증 복사본처럼 tools/가 없는 곳에서는 이 파일의 시험을 건너뛴다(가져오기에서 실패하지 않는다).
 needs_tool = unittest.skipUnless(TOOL.is_file() and (REPO / 'lib' / 'layout.defaults').is_file(), 'tools/leak_check.py is not part of this copy')

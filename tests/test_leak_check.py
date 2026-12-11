@@ -546,6 +546,22 @@ class GitModeTests(Base):
         self.assertEqual(len(hits), 1, result.stdout)
         self.assertIn(':message', hits[0])
 
+    def test_owner_exception_covers_only_the_repository_url_in_files(self):
+        put(self.repo, 'README.md', 'git clone https://github.com/OwnerHandle/repo.git core\n')
+        self.commit(email=noreply('ownerhandle'))
+        lines = ('ownerhandle',)
+        self.assertEqual(self.check(blocklist_lines=lines).returncode, 1)
+        self.assertEqual(self.check('--owner', 'ownerhandle', blocklist_lines=lines).returncode, 0)
+
+    def test_owner_exception_does_not_cover_other_places_in_files(self):
+        put(self.repo, 'README.md', 'https://github.com/ownerhandle/repo\nmade by ownerhandle\n'
+            'see github.com/ownerhandle\nhttps://notgithub.com/ownerhandle/repo\n')
+        self.commit(email=noreply('ownerhandle'))
+        result = self.check('--owner', 'ownerhandle', blocklist_lines=('ownerhandle',))
+        self.assertEqual(result.returncode, 1)
+        hits = sorted(l.split()[2] for l in result.stdout.splitlines() if l.startswith('FAIL blocklist'))
+        self.assertEqual(hits, ['README.md:2', 'README.md:3', 'README.md:4'], result.stdout)
+
     def test_author_name_is_checked_against_blocklist(self):
         self.commit(name='Zorgblat Person')
         result = self.check(blocklist_lines=('zorgblat',))

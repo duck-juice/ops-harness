@@ -12,7 +12,8 @@
   --allow-file PATH       허용 목록(기본: 이 스크립트 옆의 leak_allow.txt).
   --git-bin PATH          git 실행 파일(기본 /usr/bin/git).
   --owner HANDLE          공개 계정 핸들. 작성자 noreply 주소, 원격 URL, 핸들과 정확히 같은
-                          작성자·커미터 이름에서만 예외로 둔다(커밋 메시지는 예외가 아니다).
+                          작성자·커미터 이름, 파일 본문의 'github.com/<핸들>/' 에서만 예외로 둔다
+                          (커밋 메시지와 그 밖의 본문 자리는 예외가 아니다).
   --public                원격 URL 소유자가 차단 목록에 걸리면 WARN 대신 FAIL로 본다.
   --json                  결과를 JSON 한 덩어리로 낸다.
 
@@ -316,19 +317,28 @@ def is_allowed(finding, allow):
     return any(fnmatch.fnmatchcase(finding.path, path) and rule in ('*', finding.rule) for path, rule in allow)
 
 
+def strip_owner_repo_url(text, owner):
+    """파일 본문에서 공개 계정의 저장소 주소 'github.com/<핸들>/' 의 핸들만 지운다."""
+    if not owner:
+        return text
+    return re.sub(r'(?<![A-Za-z0-9_\-.])(github\.com/)' + re.escape(owner) + r'(?=/)', r'\1', text, flags=re.I)
+
+
 class Scanner:
-    def __init__(self, rules, blocklist):
+    def __init__(self, rules, blocklist, owner=None):
         self.rules = rules
         self.blocklist = blocklist
+        self.owner = owner
 
-    def scan_text(self, path, text, base_line=1, decoded=False):
+    def scan_text(self, path, text, base_line=1, decoded=False, owner_urls=False):
         findings = []
         for offset, line in enumerate(text.split('\n')):
             number = 0 if decoded else base_line + offset
             for rule, value in self.rules.fail_hits(line):
                 findings.append(Finding('FAIL', rule, path, number, mask(value)))
             if self.blocklist is not None:
-                for value in self.blocklist.matches(line):
+                checked = strip_owner_repo_url(line, self.owner) if owner_urls else line
+                for value in self.blocklist.matches(checked):
                     findings.append(Finding('FAIL', 'blocklist', path, number, mask(value)))
             for rule, value in self.rules.warn_hits(line):
                 findings.append(Finding('WARN', rule, path, number, mask(value)))
@@ -362,7 +372,7 @@ class Scanner:
             text = data.decode('utf-8')
         except UnicodeDecodeError:
             return [Finding('FAIL', 'binary-or-non-utf8', path, 0, '-')]
-        findings = self.scan_text(path, text)
+        findings = self.scan_text(path, text, owner_urls=True)
         if path.lower().endswith('.json'):
             seen = {(f.rule, f.sample) for f in findings}
             findings.extend(self.scan_json_values(path, text, seen))
@@ -581,7 +591,7 @@ def execute(args):
             raise BlocklistRequired('차단 목록이 필요하지만 없습니다')
         sys.stderr.write('경고: 개인 차단 목록 미적용(모양 규칙만 검사합니다)\n')
     allow = load_allow(args.allow_file or DEFAULT_ALLOW)
-    scanner = Scanner(rules, blocklist)
+    scanner = Scanner(rules, blocklist, args.owner)
     if args.git:
         git_bin = args.git_bin if os.path.isfile(args.git_bin) else (shutil.which('git') or args.git_bin)
         raw, files = git_scan(target, scanner, rules, git_bin, args.owner, args.public)

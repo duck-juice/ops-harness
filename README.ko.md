@@ -49,11 +49,11 @@
 
 ## 설치
 
-허브로 쓸 빈 폴더 안에 이 저장소를 `core/`로 받고 `init`을 실행합니다. `<owner>`는 이 저장소의 소유자 이름으로 바꾸십시오.
+허브로 쓸 빈 폴더 안에 이 저장소를 `core/`로 받고 `init`을 실행합니다.
 
 ```bash
 mkdir -p "$HOME/ops-harness" && cd "$HOME/ops-harness"
-git clone https://github.com/<owner>/ops-harness.git core && core/bin/init
+git clone https://github.com/duck-juice/ops-harness.git core && core/bin/init
 ```
 
 `init`이 하는 일입니다. 이미 있는 것은 건너뛰고 덮어쓰지 않으므로 다시 실행해도 결과가 같습니다. 빠진 것이 생겼을 때 다시 실행하면 빠진 것만 만듭니다.
@@ -79,13 +79,13 @@ git clone https://github.com/<owner>/ops-harness.git core && core/bin/init
 
 ## 설치(수동)
 
-아래 블록은 빈 허브를 처음부터 만들고 첫 명령까지 실행합니다. `<owner>`는 이 저장소의 소유자 이름으로 바꾸십시오.
+아래 블록은 빈 허브를 처음부터 만들고 첫 명령까지 실행합니다.
 
 ```bash
 # 1. 허브 폴더를 만들고 이 저장소를 core/ 로 받습니다.
 export HUB="$HOME/ops-harness"
 mkdir -p "$HUB" && cd "$HUB"
-git clone https://github.com/<owner>/ops-harness.git core
+git clone https://github.com/duck-juice/ops-harness.git core
 
 # 2. 허브 루트의 진입점: 상대 심링크.
 ln -s core/bin/ops ops

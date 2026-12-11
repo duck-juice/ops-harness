@@ -49,11 +49,11 @@ The core folder may sit at any depth under the hub root (`init` is the exception
 
 ## Install
 
-Clone this repository as `core/` inside an empty folder that will be the hub, then run `init`. Replace `<owner>` with the name of this repository's owner.
+Clone this repository as `core/` inside an empty folder that will be the hub, then run `init`.
 
 ```bash
 mkdir -p "$HOME/ops-harness" && cd "$HOME/ops-harness"
-git clone https://github.com/<owner>/ops-harness.git core && core/bin/init
+git clone https://github.com/duck-juice/ops-harness.git core && core/bin/init
 ```
 
 This is what `init` does. It skips what already exists and never overwrites, so running it again gives the same result. If something goes missing, running it again makes only what is missing.
@@ -79,13 +79,13 @@ If you say not now, it is recorded as "later" (`./ops setup --later --confirmed 
 
 ## Install (manual)
 
-The block below builds an empty hub from nothing and runs the first commands. Replace `<owner>` with the name of this repository's owner.
+The block below builds an empty hub from nothing and runs the first commands.
 
 ```bash
 # 1. Make the hub folder and clone this repository as core/.
 export HUB="$HOME/ops-harness"
 mkdir -p "$HUB" && cd "$HUB"
-git clone https://github.com/<owner>/ops-harness.git core
+git clone https://github.com/duck-juice/ops-harness.git core
 
 # 2. The entry point at the hub root: a relative symlink.
 ln -s core/bin/ops ops
@@ -356,4 +356,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`doctor`, `index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:5b437eca4b376838 -->
+<!-- translated-from: README.ko.md sha256:63db2c6bcd32f8fb -->

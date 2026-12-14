@@ -13,6 +13,17 @@
 
 문서는 영어와 한국어로 있습니다. 스킬 본문, 허브 정책과 인계 문서 템플릿, 일부 출력 문구는 이번 판에서 한국어뿐입니다(아래 "언어").
 
+## 함께 쓰면 더 좋은 도구들
+
+**기록은 Markdown에, 기억은 Hindsight에, 비밀은 Infisical에.**
+
+두 도구 없이도 하네스를 쓸 수 있습니다. `bin/init`은 두 서비스를 설치하거나 연결하지 않습니다.
+
+| 이런 일이 잦다면 | 함께 쓰는 방법 |
+|---|---|
+| “지난번에도 배포가 멈췄는데, 어떻게 해결했지?” | [Hindsight](https://hindsight.ai/oss/)로 여러 프로젝트의 장애 기록과 결정을 검색한 뒤 원문에서 현재 절차를 확인합니다. [직접 연결해 보기](docs/hindsight.ko.md) |
+| “테스트할 때마다 API 키를 채팅에 붙여 넣어야 하나?” | [Infisical](https://github.com/Infisical/infisical)에 키를 보관하고 필요한 명령에만 전달하도록 설정합니다. [자체 호스팅 예시](docs/secrets-infisical.ko.md)를 제공하며 하네스에는 키 주입 명령이 없습니다. |
+
 ## 요구사항
 
 - Python 3.9 이상. 실행 중 `fcntl`을 쓰므로 Windows에서는 쓸 수 없습니다. macOS와 Linux를 대상으로 합니다.
@@ -347,6 +358,7 @@ python3 -B tools/leak_check.py --git . --blocklist <차단 목록> --require-blo
 ## 문서
 
 - `docs/layout.ko.md`: 배치 키와 파일 문법, 상태 폴더의 파일, 예약 경로와 보호 판정, 기존 허브식 배치를 쓰는 덮어쓰기 예시.
+- `docs/hindsight.ko.md`에서 가상 장애 기록으로 이전 결정을 검색하고 원문을 확인하는 방법을 설명합니다.
 - `docs/secrets-infisical.ko.md`: 비밀 관리 선택지로 Infisical을 같은 기기에서 직접 호스팅하는 구성 예시, 백업과 복원, 시험한 범위.
 - `docs/next-steps.ko.md`: 구현된 `init`·`add-unit`의 위치, 아직 없는 명령(`doctor`, `index`, `update`, `link`), 스케줄 정의 사양, PyYAML를 묶을 때 바뀌는 곳, 기존 배치에서 옮길 때의 변화.
 

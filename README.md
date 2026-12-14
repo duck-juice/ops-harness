@@ -13,6 +13,17 @@ This repository holds only the core. The registry, the projects and the runtime 
 
 The documents are in English and Korean. The skill text, the hub policy and handoff document templates, and part of the command output are Korean only in this release (see "Languages" below).
 
+## Optional integrations
+
+**Keep records in Markdown, memory in Hindsight, and secrets in Infisical.**
+
+You can use the harness without either tool. `bin/init` does not install or connect either service.
+
+| If you often ask… | How the tool helps |
+|---|---|
+| “The deployment stalled again. How did we fix it last time?” | Search incident reports and decisions across projects with [Hindsight](https://hindsight.ai/oss/), then check the source for the current procedure. [Connect it yourself](docs/hindsight.md) |
+| “Do I have to paste the API key into chat every time I run a test?” | Store the key in [Infisical](https://github.com/Infisical/infisical) and configure it to pass the key only to the command that needs it. We provide a [self-hosting example](docs/secrets-infisical.md). The harness has no command for injecting keys. |
+
 ## Requirements
 
 - Python 3.9 or later. It uses `fcntl` at run time, so it does not work on Windows. macOS and Linux are the targets.
@@ -347,6 +358,7 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 ## Documents
 
 - `docs/layout.md`: layout keys and file syntax, the files in the state folder, reserved paths and the protection check, and an override example for the older hub-style layout.
+- `docs/hindsight.md` shows how to find a past decision and verify its source using a fictional incident.
 - `docs/secrets-infisical.md`: an example setup that self-hosts Infisical on the same machine as one option for secret management, backup and restore, and what was tested.
 - `docs/next-steps.md`: where the implemented `init` and `add-unit` live, the commands that do not exist yet (`doctor`, `index`, `update`, `link`), the schedule definition spec, what changes if PyYAML is bundled, and what changes when moving from the older layout.
 
@@ -356,4 +368,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`doctor`, `index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:63db2c6bcd32f8fb -->
+<!-- translated-from: README.ko.md sha256:ecc67250492145f0 -->

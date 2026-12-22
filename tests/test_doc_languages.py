@@ -30,6 +30,8 @@ SWITCH = '[English](%s) | [한국어](%s)'
 SWITCH_LINE = 2
 # The last line of a translation. Sixteen hex digits: the leak check reads forty or more as a leaked hash.
 STAMP = re.compile(r'^<!-- translated-from: (\S+) sha256:([0-9a-f]{16}) -->$')
+PICTURE = re.compile(r'!\[([^\]]*)\]\(([^)\s]+)\)')
+MERMAID = re.compile(r'^```mermaid\n(.*?)^```$', re.M | re.S)
 PLACEHOLDER = re.compile(r'<[^<>`]*>')
 SPAN = re.compile(r'`([^`\n]+)`')
 DOC_REFERENCE = re.compile(r'docs/[A-Za-z0-9-]+(?:\.ko)?\.md')
@@ -247,6 +249,35 @@ class DocumentLanguageTests(unittest.TestCase):
         korean = sorted('docs/' + path.name for path in DOCS.glob('*' + SOURCE_SUFFIX))
         self.assertEqual(sorted(listed[source]), korean)
         self.assertEqual(sorted(listed[translation]), sorted(same_language_names(name) for name in korean))
+
+    def test_each_readme_shows_the_pictures_of_its_own_language(self):
+        source, translation = documents()[0]
+        shown = {path: PICTURE.findall(path.read_text(encoding='utf-8')) for path in (source, translation)}
+        self.assertTrue(shown[source])
+        self.assertEqual([place for _, place in shown[translation]],
+                         [place.replace('.ko.svg', '.svg') for _, place in shown[source]])
+        named = {place for pictures in shown.values() for _, place in pictures}
+        self.assertEqual(sorted(named), sorted('docs/images/' + path.name for path in (DOCS / 'images').iterdir()))
+        for path, pictures in shown.items():
+            korean = path == source
+            for alt, place in pictures:
+                with self.subTest(readme=path.name, picture=place):
+                    self.assertEqual(place.endswith('.ko.svg'), korean)
+                    picture = (REPO / place).read_text(encoding='utf-8')
+                    self.assertEqual(bool(HANGUL.search(alt)), korean)
+                    self.assertEqual(bool(HANGUL.search(picture)), korean)
+                    # The text for people who cannot see the picture is the same in both places.
+                    self.assertIn('>%s</desc>' % alt, picture)
+
+    def test_diagrams_are_the_same_shape_in_both_languages(self):
+        source, translation = documents()[0]
+        shapes = []
+        for path in (source, translation):
+            blocks = MERMAID.findall(path.read_text(encoding='utf-8'))
+            self.assertEqual(len(blocks), 2, path.name)
+            shapes.append([[re.sub(r'(accTitle|accDescr): .*|"[^"]*"|\|[^|]*\|', r'\1', line)
+                            for line in block.split('\n')] for block in blocks])
+        self.assertEqual(shapes[0], shapes[1])
 
     def test_named_documents_exist(self):
         texts = [path for pair in pairs() for path in pair]

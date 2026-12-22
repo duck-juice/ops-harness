@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="852" viewBox="0 0 640 852" role="img" aria-labelledby="t d" lang="en">
+<title id="t">How ops-harness is laid out</title>
+<desc id="d">An AI agent follows the policy and skills of one hub folder. It uses the ops commands and session tools in core/ to get a briefing and to record its work. It edits project files directly. workspace/ holds the registry and the projects, each with its own CONTEXT, DECISIONS and SESSION_LOG. state/ holds ledgers, logs and backups.</desc>
+<style>
+  text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; font-size: 23px; fill: #1f2328 }
+  .h { font-size: 27px; font-weight: 600 }
+  .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+  .s { fill: #4d5561 }
+  .c { text-anchor: middle }
+  .bg { fill: #ffffff; stroke: #d1d9e0 }
+  .hub { fill: #f3f5f8; stroke: #aab4c0; stroke-width: 2 }
+  .box { fill: #ffffff; stroke: #aab4c0; stroke-width: 1.5 }
+  .core { fill: #dcebff; stroke: #0969da; stroke-width: 2 }
+  .agent { fill: #1f2328 }
+  .agent-t { fill: #ffffff }
+  .ln { fill: none; stroke: #0969da; stroke-width: 3 }
+  .ln2 { fill: none; stroke: #59636e; stroke-width: 3; stroke-dasharray: 8 6 }
+  .hd { fill: #0969da }
+  .hd2 { fill: #59636e }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #f0f6fc }
+    .s { fill: #b4bdc8 }
+    .bg { fill: #0d1117; stroke: #3d444d }
+    .hub { fill: #161b22; stroke: #656c76 }
+    .box { fill: #0d1117; stroke: #656c76 }
+    .core { fill: #12304f; stroke: #4493f8 }
+    .agent { fill: #f0f6fc }
+    .agent-t { fill: #1f2328 }
+    .ln { stroke: #4493f8 }
+    .ln2 { stroke: #9198a1 }
+    .hd { fill: #4493f8 }
+    .hd2 { fill: #9198a1 }
+  }
+</style>
+<rect class="bg" x="1" y="1" width="638" height="850" rx="14"/>
+
+<!-- agent -->
+<rect class="agent" x="24" y="24" width="592" height="88" rx="12"/>
+<text class="h agent-t c" x="320" y="60">AI agent</text>
+<text class="agent-t c" x="320" y="93">follows the hub policy and skills</text>
+
+<!-- hub -->
+<rect class="hub" x="24" y="202" width="592" height="626" rx="14"/>
+<text class="h" x="44" y="242">Your hub: one folder</text>
+
+<!-- agent <-> core: briefing and records -->
+<path class="ln" d="M330 126V248"/>
+<path class="hd" d="M330 114l-8 15h16zM330 260l-8 -15h16z"/>
+<text x="348" y="148">briefing</text>
+<text x="348" y="178">and records</text>
+
+<!-- agent -> project files -->
+<path class="ln2" d="M500 114V430"/>
+<path class="hd2" d="M500 446l-9 -16h18z"/>
+<text x="518" y="148">edits files</text>
+<text x="518" y="178">directly</text>
+
+<!-- core -->
+<rect class="core" x="44" y="262" width="366" height="150" rx="10"/>
+<text class="h m" x="62" y="298">core/</text>
+<text x="62" y="332">find the project,</text>
+<text x="62" y="363">check handoff reads,</text>
+<text x="62" y="394">write the records</text>
+<path class="ln" d="M330 426V434"/>
+<path class="hd" d="M330 414l-8 13h16zM330 446l-8 -13h16z"/>
+
+<!-- workspace -->
+<rect class="box" x="44" y="448" width="552" height="272" rx="10"/>
+<text class="h m" x="62" y="485">workspace/</text>
+<text class="s" x="62" y="518">registry.yaml lists the projects</text>
+<rect class="hub" x="62" y="536" width="164" height="88" rx="8"/>
+<text class="c" x="144" y="568">Project A</text>
+<rect class="core" x="99" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="133" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="167" y="582" width="22" height="28" rx="3"/>
+<rect class="hub" x="238" y="536" width="164" height="88" rx="8"/>
+<text class="c" x="320" y="568">Project B</text>
+<rect class="core" x="275" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="309" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="343" y="582" width="22" height="28" rx="3"/>
+<rect class="hub" x="414" y="536" width="164" height="88" rx="8"/>
+<text class="c" x="496" y="568">Project C</text>
+<rect class="core" x="451" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="485" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="519" y="582" width="22" height="28" rx="3"/>
+<text class="s" x="62" y="660">Handoff documents in each project</text>
+<text class="m" x="62" y="695" font-size="21" style="font-size:21px">CONTEXT DECISIONS SESSION_LOG</text>
+
+<!-- state -->
+<rect class="box" x="44" y="736" width="552" height="72" rx="10"/>
+<text class="h m" x="62" y="781">state/</text>
+<text class="s" x="190" y="780">ledgers, logs, backups</text>
+</svg>

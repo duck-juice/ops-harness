@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="852" viewBox="0 0 640 852" role="img" aria-labelledby="t d" lang="ko">
+<title id="t">ops-harness의 구조</title>
+<desc id="d">AI 에이전트는 허브 폴더 하나의 정책과 스킬을 따릅니다. core/의 ops 명령과 세션 도구로 브리핑을 받고 작업을 기록합니다. 프로젝트 파일은 직접 고칩니다. workspace/에는 등록부와 프로젝트가 있고 프로젝트마다 CONTEXT, DECISIONS, SESSION_LOG가 있습니다. state/에는 원장, 로그, 백업이 있습니다.</desc>
+<style>
+  text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; font-size: 23px; fill: #1f2328 }
+  .h { font-size: 27px; font-weight: 600 }
+  .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+  .s { fill: #4d5561 }
+  .c { text-anchor: middle }
+  .bg { fill: #ffffff; stroke: #d1d9e0 }
+  .hub { fill: #f3f5f8; stroke: #aab4c0; stroke-width: 2 }
+  .box { fill: #ffffff; stroke: #aab4c0; stroke-width: 1.5 }
+  .core { fill: #dcebff; stroke: #0969da; stroke-width: 2 }
+  .agent { fill: #1f2328 }
+  .agent-t { fill: #ffffff }
+  .ln { fill: none; stroke: #0969da; stroke-width: 3 }
+  .ln2 { fill: none; stroke: #59636e; stroke-width: 3; stroke-dasharray: 8 6 }
+  .hd { fill: #0969da }
+  .hd2 { fill: #59636e }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #f0f6fc }
+    .s { fill: #b4bdc8 }
+    .bg { fill: #0d1117; stroke: #3d444d }
+    .hub { fill: #161b22; stroke: #656c76 }
+    .box { fill: #0d1117; stroke: #656c76 }
+    .core { fill: #12304f; stroke: #4493f8 }
+    .agent { fill: #f0f6fc }
+    .agent-t { fill: #1f2328 }
+    .ln { stroke: #4493f8 }
+    .ln2 { stroke: #9198a1 }
+    .hd { fill: #4493f8 }
+    .hd2 { fill: #9198a1 }
+  }
+</style>
+<rect class="bg" x="1" y="1" width="638" height="850" rx="14"/>
+
+<!-- agent -->
+<rect class="agent" x="24" y="24" width="592" height="88" rx="12"/>
+<text class="h agent-t c" x="320" y="60">AI 에이전트</text>
+<text class="agent-t c" x="320" y="93">허브의 정책과 스킬을 따릅니다</text>
+
+<!-- hub -->
+<rect class="hub" x="24" y="202" width="592" height="626" rx="14"/>
+<text class="h" x="44" y="242">내 허브: 폴더 하나</text>
+
+<!-- agent <-> core: briefing and records -->
+<path class="ln" d="M330 126V248"/>
+<path class="hd" d="M330 114l-8 15h16zM330 260l-8 -15h16z"/>
+<text x="348" y="148">브리핑과</text>
+<text x="348" y="178">기록</text>
+
+<!-- agent -> project files -->
+<path class="ln2" d="M500 114V430"/>
+<path class="hd2" d="M500 446l-9 -16h18z"/>
+<text x="518" y="148">파일은</text>
+<text x="518" y="178">직접 수정</text>
+
+<!-- core -->
+<rect class="core" x="44" y="262" width="366" height="150" rx="10"/>
+<text class="h m" x="62" y="298">core/</text>
+<text x="62" y="332">프로젝트를 찾고</text>
+<text x="62" y="363">인계 문서 읽기를 검사하고</text>
+<text x="62" y="394">기록을 씁니다</text>
+<path class="ln" d="M330 426V434"/>
+<path class="hd" d="M330 414l-8 13h16zM330 446l-8 -13h16z"/>
+
+<!-- workspace -->
+<rect class="box" x="44" y="448" width="552" height="272" rx="10"/>
+<text class="h m" x="62" y="485">workspace/</text>
+<text class="s" x="62" y="518">registry.yaml에 프로젝트 등록</text>
+<rect class="hub" x="62" y="536" width="164" height="88" rx="8"/>
+<text class="c" x="144" y="568">프로젝트 A</text>
+<rect class="core" x="99" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="133" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="167" y="582" width="22" height="28" rx="3"/>
+<rect class="hub" x="238" y="536" width="164" height="88" rx="8"/>
+<text class="c" x="320" y="568">프로젝트 B</text>
+<rect class="core" x="275" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="309" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="343" y="582" width="22" height="28" rx="3"/>
+<rect class="hub" x="414" y="536" width="164" height="88" rx="8"/>
+<text class="c" x="496" y="568">프로젝트 C</text>
+<rect class="core" x="451" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="485" y="582" width="22" height="28" rx="3"/>
+<rect class="core" x="519" y="582" width="22" height="28" rx="3"/>
+<text class="s" x="62" y="660">프로젝트마다 두는 인계 문서</text>
+<text class="m" x="62" y="695" font-size="21" style="font-size:21px">CONTEXT DECISIONS SESSION_LOG</text>
+
+<!-- state -->
+<rect class="box" x="44" y="736" width="552" height="72" rx="10"/>
+<text class="h m" x="62" y="781">state/</text>
+<text class="s" x="190" y="780">원장, 로그, 백업</text>
+</svg>

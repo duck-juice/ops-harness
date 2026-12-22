@@ -2,7 +2,7 @@
 
 [English](next-steps.md) | [한국어](next-steps.ko.md)
 
-이 문서는 구현된 설치·등록 명령이 어디에 있는지, 아직 없는 기능의 사양 초안과 끼울 자리, 그리고 기존 배치를 쓰던 허브가 옮길 때 알아 둘 변화를 적습니다. 아직 없는 기능(`doctor`, `index`, `update`, `link`, 전역 스킬 링크)의 구현은 이 저장소의 범위 밖입니다.
+이 문서는 구현된 설치·등록 명령이 어디에 있는지, 아직 없는 기능의 사양 초안과 끼울 자리, 그리고 기존 배치를 쓰던 허브가 옮길 때 알아 둘 변화를 적습니다. 아직 없는 기능(`index`, `update`, `link`, 전역 스킬 링크)의 구현은 이 저장소의 범위 밖입니다.
 
 ## 새 명령을 끼울 자리
 
@@ -16,24 +16,16 @@
 
 새 명령이 `state/`에 쓰면 `FixedHarnessOutput`(`OUTPUTS` 표에 종류를 더함)을 쓰고, 등록부를 쓰는 명령은 아래 구현된 `add-unit`의 규칙(잠금, 변경 감지, 백업, 원자 교체, 변경 원장)을 따릅니다. `lib/layout.defaults` 밖의 어떤 곳에도 기본 디렉터리 이름을 적지 않습니다(`tools/check_layout_literals.py`가 검사).
 
-## 구현된 것: init, add-unit, setup
+## 구현된 것: init, add-unit, setup, doctor, 플러그인
 
-처음 쓰는 사람의 순서(`init` 한 줄 → 허브 루트에서 에이전트를 열면 세팅 세션)를 이루는 세 부분입니다. 사용법과 응답은 README의 "설치", "프로젝트 등록(add-unit)", "세팅 상태"에 있습니다.
+앞의 네 항목은 처음 쓰는 사람의 순서(`init` 한 줄 → 허브 루트에서 에이전트를 열면 세팅 세션)를 이루는 부분입니다. 사용법과 응답은 README의 "설치", "프로젝트 등록(add-unit)", "세팅 상태"에 있습니다.
 
 - **`init`**: `bin/init`(얇은 진입점)과 `lib/hub_init.py`. 표준 라이브러리만으로 시작하고 바이트코드를 쓰지 않습니다. 경로는 전부 `harness_layout.load_layout(root)`에서 구하고, 있는 것은 건너뛰며 덮어쓰지 않습니다(멱등). 상태 폴더나 그 부모가 심링크면 거부하고, 배치가 허용하지 않으면 코어 폴더 안에 쓰지 않습니다. PyYAML 없이 돌아야 하므로 `setup_state`를 import하지 않고 세팅 상태 파일을 같은 형식으로 직접 씁니다. 등록부를 새로 만든 경우에만 `pending`을 씁니다. 파일은 같은 폴더의 임시 이름(`.<이름>.<16진수 16자>`)에 쓴 뒤 하드링크로 게시하고 임시 이름을 지웁니다. 그 사이에서 멈춰 링크 수가 2로 남은 파일은 다음 실행이 같은 inode를 가리키는 그 모양의 임시 이름만 지워 고칩니다(`--dry-run`은 지우지 않고 그 이름을 링크 수에서 빼고 판정하며, 동시에 돈 다른 실행이 자기 임시 이름을 먼저 지웠으면 게시한 것으로 봅니다). 등록부의 `default_deny`는 배치의 실제 경로로 만듭니다(허브 인계 폴더와 코어 폴더는 넣지 않고, 원장·로그·백업·정책 스냅샷 폴더는 상태 폴더 밖에 있어도 넣습니다). 그 뒤에 비밀 파일 이름 패턴(`hub_init.SECRET_FILE_DENY`)을 붙입니다. 설정의 `handoff.labels`가 기본과 다르면 실행기로 설정을 읽어 새로 만드는 허브 인계 문서의 제목을 바꿉니다(`lib/handoff_templates.py`). 이미 있는 venv는 지우지 않고, 쓸 수 없으면(3.9 미만 Python의 venv 포함) `venv.broken-<번호>`로 옮긴 뒤 새로 만듭니다. 옮기는 것은 `pyvenv.cfg`가 일반 파일로 있는 폴더뿐이고, 배치의 경로 키가 venv 자리와 같거나 그 안이면 아무것도 쓰기 전에 거부합니다. 허브 루트에 이 코어로 가는 링크가 아닌 `ops`가 있으면 바꾸지 않고 실패합니다.
 - **`ops add-unit`**: `lib/registry_add.py`. 등록부에 쓰는 유일한 명령입니다. 합성한 새 등록부를 `validate_registry(..., reserved=layout.reserved_paths())`로 검사하고, `registry_lock` 잠금 → `registry.assert_unchanged()` → (`--scaffold`이면) 폴더와 인계 문서 만들기 → `registry_backup` → 같은 폴더 임시 파일과 원자 교체 → 다시 읽어 새 unit 확인 → `registry_changes` 한 줄 → 잠금 해제 순서로 씁니다. 교체 뒤에 실패하거나 중단되면(`KeyboardInterrupt`, `SystemExit` 포함) 이전 등록부로 되돌리고, 되돌리지 못하면 오류 메시지에 그 사실을 적습니다. 되돌리는 동안 들어온 SIGINT는 주 스레드에서 미뤄 두었다가 되돌리기를 마친 뒤 원래 처리기로 넘깁니다. 등록부가 이전 상태로 돌아가면 이번 실행의 scaffold 생성물도 거두되, 만든 뒤 내용이 바뀐 문서와 비어 있지 않은 폴더는 남기고 오류 메시지에 적습니다. 주석을 잃지 않도록 다시 직렬화하지 않고 텍스트로 끼웁니다. `--scaffold`의 쓰기 경로 검사는 `PolicyGuard`를 재사용합니다.
 - **`ops setup`**: `lib/setup_state.py`. 세팅 상태 파일(`setup_state`)을 읽고 쓰며, `bootstrap`은 `bootstrap_signal`로 `data.setup`을 싣습니다. 상태 파일을 읽지 못해도 bootstrap은 실패하지 않고 경고만 냅니다.
 - **세팅 세션**: `skills/setup/SKILL.md`(링크 이름 `session-manager-setup`)와 허브 정책 템플릿의 시작 절차. 에이전트가 등록부에 쓰는 길은 `ops add-unit` 하나이고 프로젝트마다 사용자 확인을 받습니다. 허브 밖 폴더는 옮기는 명령을 제안하고 확인받은 것만 옮기며 지우지 않습니다.
-
-## doctor
-
-`verify --env-contract`를 확장한 읽기 전용 진단입니다. 항목마다 `{id, status, reason}`을 돌려주고 `fail`이 있으면 종료 코드 1입니다.
-
-- 실행기 파일 규칙, `import yaml, hashlib, json, fcntl`, Python 3.9 이상.
-- 배치 파일 문법과 검증 규칙(`docs/layout.ko.md`), 등록부 닫힌 스키마(`load_hub_registry`), 설정 검증.
-- 정책 문구 P1~P7과 금지 패턴(`policy_content_results`).
-- `state/` 하위 폴더 존재와 심링크 여부, `.ops-layout` 파일 형식.
-- 스킬 링크 원장과 실제 링크의 일치, `gen-deny` 저널(`gen-deny.pending.json`)이 남아 있는지.
+- **`ops doctor`**: `lib/hub_doctor.py`. 읽기 전용 진단입니다. 항목마다 `{id, status, reason}`을 돌려주고 `fail`이 있으면 종료 코드 1입니다. 한 항목이 깨져도 나머지를 계속 보고, 깨진 항목에 기대는 것은 `not_run`입니다. 배치나 실행기가 깨져 Python을 띄울 수 없으면 `bin/ops`가 같은 모양으로 직접 답하므로, 항목 목록은 두 곳이 같아야 합니다(`tests/test_doctor.py`가 비교).
+- **Claude Code 플러그인**: `plugins/ops-harness-hub`와 `.claude-plugin/marketplace.json`. 스킬은 `skills/*/SKILL.md`에서 `tools/build_plugin.py`로 만들므로 손으로 고치지 않습니다. 훅과 스킬은 `scripts/hub-run`과 `scripts/session-start`를 거쳐 허브의 코어를 부르고, 호출자의 환경 변수를 넘기지 않습니다. 훅은 코어의 `bin/sm-session-start`(`lib/session_brief.py`)를 부릅니다.
 
 ## index, update
 
@@ -106,9 +98,9 @@
 - **`find-python.sh` 비함수 모드 삭제.** 이전에는 파일을 인자 없이 실행하거나 source 하면 `OPS_HUB_ROOT` 기준으로 실행기를 직접 골랐습니다. 이제는 함수 `harness_select_executor <실행기 파일> <기준 폴더>`만 있습니다. 이 파일을 직접 부르던 래퍼 스크립트는 `bin/ops` 호출로 바꾸십시오.
 - **`verify --core`·`--all`의 실행기.** 이전에는 `<코어>/executor`를 읽었습니다. 이제는 코어 폴더의 부모를 허브 루트로 보고 그 배치의 `executor` 키(기본 `state/executor`)를 읽습니다. 허브식 배치에서는 같은 파일입니다.
 - **없어진 공개 상수.** `ops_runtime_core.HUB_HANDOFF_PATTERN`과 `HARNESS_OUTPUT_PATHS`는 없습니다. 바깥 스크립트는 `harness_layout.load_layout(<허브>)`의 `hub_handoff_pattern()`과 `output_rel(<종류>)`를 쓰십시오.
-- **코어 clone 안의 추적되지 않은 파일.** `verify --core`와 `--all`은 코어 폴더의 `lib`, `bin`, `tests`, `skills`, `templates`, `tools`, `docs`와 루트 공개 파일(`README.md`, `README.ko.md`, `.gitignore`, `requirements*.txt`)을 임시 위치로 복사해 시험합니다. 이 폴더들 안에 추적되지 않은 파일(로컬 메모, 편집기 임시 파일, 옛 상태 파일)이 있으면 복사본에 끼어 시험 결과를 흐리거나 유출 검사에 걸립니다. 깨끗한 clone에서 돌리거나 `git status`가 비었는지 먼저 확인하십시오.
+- **코어 clone 안의 추적되지 않은 파일.** `verify --core`와 `--all`은 코어 폴더의 `lib`, `bin`, `tests`, `skills`, `templates`, `tools`, `docs`, `plugins`, `.claude-plugin`, `.github`와 루트 공개 파일(`README.md`, `README.ko.md`, `LICENSE`, `VERSION`, `.gitignore`, `requirements*.txt`)을 임시 위치로 복사해 시험합니다. 이 폴더들 안에 추적되지 않은 파일(로컬 메모, 편집기 임시 파일, 옛 상태 파일)이 있으면 복사본에 끼어 시험 결과를 흐리거나 유출 검사에 걸립니다. 깨끗한 clone에서 돌리거나 `git status`가 비었는지 먼저 확인하십시오.
 - **세션 인계 도구의 변화.** 스킬은 `ops`와 `sm-*`를 스킬 디렉터리 기준 `../../bin/`으로 부릅니다. `sm-brief`는 코어 안의 기본 검토 큐 파일을 더는 읽지 않고 `SM_REVIEW_REPORTS_PATH`만 읽습니다. 허브 브리핑의 장비 점검 자리와 opener의 장비 점검 단계가 빠져 필수 필드는 허브 9개, unit 8개이고 opener는 8단계입니다. closer의 커밋은 선택 단계가 됐습니다. `sm-handoff-target --hub`의 오류 문구는 "--hub requires the actual hub root or hub handoff directory"입니다.
-- **플러그인 캐시 설치 정리.** 세션 인계 스킬을 에이전트의 플러그인 캐시로 복사해 설치하는 방식은 지원하지 않습니다(스킬이 `../../bin/`으로 코어를 찾으므로 복사본에서는 끊깁니다). 그렇게 쓰던 허브는 같은 이름의 스킬이 캐시와 `gen-skill-links` 링크에서 두 번 보일 수 있으니, 옛 캐시 설치를 제거하고 링크 하나만 남기십시오.
+- **플러그인 캐시 설치 정리.** `skills/`의 파일을 에이전트의 플러그인 캐시로 직접 복사해 설치하는 방식은 지원하지 않습니다(스킬이 `../../bin/`으로 코어를 찾으므로 복사본에서는 끊깁니다). Claude Code에서는 `ops-harness-hub` 플러그인을 쓰십시오(README의 "Claude Code 플러그인"). 그렇게 쓰던 허브는 같은 이름의 스킬이 캐시와 `gen-skill-links` 링크에서 두 번 보일 수 있으니, 옛 캐시 설치를 제거하십시오.
 - **허브 안 코어 쓰기.** 코어 폴더 안에 상태를 두는 배치는 `allow_core_writes=yes`가 필요하고, 바이트코드는 만들지 않습니다.
 - **예약 경로로 가는 unit 심링크.** 예약 경로(코어, 상태 폴더, 등록부 등)나 허브 루트로 풀리는 unit 폴더(심링크)는 이제 읽기에서 `handoff path is reserved`로 막힙니다. 그런 unit이 있으면 `scan`의 `observation_incomplete`가 `true`가 됩니다. 옛 허브에 그런 unit이 있으면 등록부에서 지우거나 실제 폴더로 바꾸십시오.
 - **예약 경로로 풀리는 스킬 링크 폴더.** `claude_skills_dir`이나 `agents_skills_dir`을 코어, 상태 폴더, 등록부 같은 예약 경로 안으로 가는 심링크로 두었다면 `gen-skill-links`가 아무것도 쓰지 않고 종료 코드 1로 거부합니다(코어 안은 `allow_core_writes=yes`일 때만 허용).
@@ -127,9 +119,9 @@
 
 - **플랫폼 Read 거부 규칙이 심링크를 거친 스킬 파일 읽기에 미치는 영향.** 예시 등록부는 코어 폴더를 `default_deny`에 넣지 않습니다. 스킬 링크(`.claude/skills/…`, `.agents/skills/…`)가 `core/skills/…`를 가리키므로, `gen-deny`가 `Read(/<허브>/core/**)` 규칙을 만들면 에이전트가 스킬이 참조하는 파일을 읽지 못할 수 있습니다. 코어 폴더를 거부 영역에 넣은 허브에서 스킬 파일을 읽을 수 있는지 에이전트별로 확인하지 않았습니다.
 - **거부 규칙의 문법(Claude Code 2.1.337만 실측).** 생성한 규칙이 읽기 도구를 막고 검색 도구의 결과에서 파일을 빼는 것은 그 버전에서만 쟀습니다(README의 gen-deny 절). 다른 버전과 다른 에이전트가 같은 문법을 받는지는 확인하지 않았습니다.
-- **에이전트별 정책·스킬 발견(일부만 실측).** Claude Code 2.1.337과 Codex CLI 0.173.0에서 잰 결과는 README의 "에이전트를 여는 위치"에 있습니다. 재지 않은 것은 다른 버전, 다른 에이전트(사용자 전역 폴더만 읽는 에이전트 포함), Linux입니다. unit이 자체 git 저장소이면 두 에이전트 모두 허브의 스킬 링크를 보지 못했는데, 이를 푸는 방법(전역 링크 `--global`, unit별 링크)은 정하지 않았습니다. `gen-skill-links`는 두 폴더에 링크를 만들 뿐 발견 여부를 보장하지 않습니다.
+- **에이전트별 정책·스킬 발견(일부만 실측).** Claude Code 2.1.337과 Codex CLI 0.173.0에서 잰 결과는 README의 "에이전트를 여는 위치"에 있습니다. 재지 않은 것은 다른 버전, 다른 에이전트(사용자 전역 폴더만 읽는 에이전트 포함), Linux입니다. unit이 자체 git 저장소이면 두 에이전트 모두 허브의 스킬 링크를 보지 못했습니다. Claude Code에서는 `ops-harness-hub` 플러그인으로 풀립니다. Codex에서 푸는 방법(전역 링크 `--global`, unit별 링크)은 정하지 않았습니다. `gen-skill-links`는 두 폴더에 링크를 만들 뿐 발견 여부를 보장하지 않습니다.
 - bash 3.2 외의 bash로 `bin/ops` 패리티를 실측하지 않았습니다.
-- 다른 에이전트·운영체제 조합(Linux 등)에서 전체 시험을 돌려 보지 않았습니다.
+- 전체 시험은 macOS와 Linux(Debian 컨테이너)에서 돌렸습니다. 다른 배포판은 확인하지 않았습니다. 플러그인을 실제 Claude Code 세션에서 써 본 것은 macOS뿐입니다.
 
 ## 범위 밖으로 둔 것
 

@@ -2,18 +2,57 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-ops-harness is a core that registers many projects (units) in one hub and lets AI agents read them safely and pick up the work where it was left. It has four parts.
+ops-harness is a core that registers many projects (units) in one hub and lets AI agents read them safely and pick up the work where it was left.
+
+![An AI agent follows the policy and skills of one hub folder. It uses the ops commands and session tools in core/ to get a briefing and to record its work. It edits project files directly. workspace/ holds the registry and the projects, each with its own CONTEXT, DECISIONS and SESSION_LOG. state/ holds ledgers, logs and backups.](docs/images/overview.svg)
+
+It has five parts.
 
 - The install command (`bin/init`): makes an empty hub in one step. It creates the folders, the Python environment, the policy, the pointer and the skill links, and leaves a "setup needed" mark.
-- Ten `ops` commands: they read the registry and return the unit list, handoff documents and status as JSON, and they enforce the read boundary (denied areas, sensitivity confirmation) in code. `add-unit` is the only command that adds a unit to the registry, and `setup` records how far setup has gone.
-- The `sm-*` session handoff tools and the skills (`session-manager-opener`, `session-manager-closer`, `session-manager-setup`): they brief the current state when a session opens, and when it closes they update CONTEXT, DECISIONS and SESSION_LOG under a lock with an atomic replace. The setup skill opens once after a hub is first made and walks through the environment check, gathering and registering projects, and the first record in a conversation with the agent.
+- Eleven `ops` commands: they read the registry and return the unit list, handoff documents and status as JSON, and they enforce the read boundary (denied areas, sensitivity confirmation) in code. `add-unit` is the only command that adds a unit to the registry, and `setup` records how far setup has gone. `doctor` is a read-only diagnosis of the hub installation.
+- The `sm-*` session handoff tools and the skills (`session-manager-opener`, `session-manager-closer`, `session-manager-setup`, `session-manager-doctor`): they brief when a session opens and record when it closes (see "How it works" below). The setup skill opens once after a hub is first made and walks through the environment check, gathering and registering projects, and the first record in a conversation with the agent. The doctor skill explains the result of `ops doctor` and fixes only what you confirm.
 - The skill link generator (`bin/gen-skill-links`): exposes the hub's skills as relative symlinks in the folders where agents look for them.
+- The Claude Code plugin (`plugins/ops-harness-hub`, optional): gives you the same skills whichever folder you open, and tells you the state of the hub in a few lines when a session opens.
 
 > **Not the same as [bytedance/OpsHarness](https://github.com/bytedance/OpsHarness).** That project, by a different organization, is a root cause analysis (RCA) plugin that has coding agents diagnose microservice incidents from metrics, logs and traces. ops-harness does not diagnose incidents; it is a hub core for registering projects, keeping agents inside read boundaries and handing sessions off.
 
 This repository holds only the core. The registry, the projects and the runtime state live in your own hub folder. Installing is the one line under "Install" below, and the steps that build the same result by hand are under "Install (manual)" (what is left to do is in `docs/next-steps.md`).
 
-The documents are in English and Korean. The skill text, the hub policy and handoff document templates, and part of the command output are Korean only in this release (see "Languages" below).
+The documents and the skills are in English and Korean. The hub policy and handoff document templates, and part of the command output, are Korean only in this release (see "Languages" below).
+
+## How it works
+
+### Carrying a session on
+
+The next session starts from the documents the last one left. They are updated under a lock with an atomic replace.
+
+```mermaid
+flowchart TB
+  accTitle: How one session leads to the next
+  accDescr: Opening a session gives a briefing from the handoff documents. After the work, closing the session updates them. The next session starts from those documents.
+  open["<b>Open</b><br/>brief the current state"] --> work["<b>Work</b>"]
+  work --> close["<b>Close</b><br/>record what changed"]
+  close --> docs[("CONTEXT<br/>DECISIONS<br/>SESSION_LOG")]
+  docs -->|next session| open
+```
+
+### The read boundary
+
+`ops read` checks two things before it returns a handoff document. Approval does not open a denied area.
+
+```mermaid
+flowchart TB
+  accTitle: How a handoff read is allowed, held for confirmation or denied
+  accDescr: For a project with high sensitivity, ops read asks for the user's confirmation. It then returns the text only if the document is registered and outside the denied areas, and denies it otherwise. Confirmation does not open a denied area.
+  ask["Agent: ops read"] --> high{{"High<br/>sensitivity?"}}
+  high -->|yes| confirm["<b>Confirm</b><br/>user must approve"]
+  high -->|no| allowed{{"Registered document,<br/>outside denied areas?"}}
+  confirm -->|approved| allowed
+  allowed -->|yes| ok["<b>Allow</b><br/>return the text"]
+  allowed -->|no| no["<b>Deny</b><br/>no text"]
+```
+
+The check applies only to reads that go through the `ops` commands. It is not isolation at the operating system level: it does not stop an agent with a shell under the same user from opening a file directly.
 
 ## Optional integrations
 
@@ -90,6 +129,35 @@ When `init` finishes, **open an agent in this hub folder.** Following the policy
 
 If you say not now, it is recorded as "later" (`./ops setup --later --confirmed "<reason>"`), and from then on the agent does not offer setup first. Ask the agent for setup at any time and it opens again. The setup session does not read the contents of project files; it uses only folder names and your answers.
 
+## The Claude Code plugin (optional)
+
+The plugin `ops-harness-hub` adds the same four skills (`ops-harness-hub:setup`, `ops-harness-hub:opener`, `ops-harness-hub:closer`, `ops-harness-hub:doctor`) and a note at the start of a session to Claude Code. The skills are visible whichever folder you open, so they also work in a project folder that is its own git repository. It does not contain the core: it calls the core inside your hub, which must be 0.2.0 or later. The harness works the same without the plugin.
+
+```bash
+claude plugin marketplace add duck-juice/ops-harness
+claude plugin install ops-harness-hub@ops-harness-hub
+```
+
+After installing, tell Claude Code "set up the hub". If you have a hub it saves where it is; if not, it shows the commands that make one and runs them after you confirm.
+
+- The session start hook gives the registered project names and what needs attention in a few lines, only in a session opened inside the hub. Outside the hub it prints nothing, and a failure does not block the session.
+- With the plugin, the same skills show up twice at the hub root. `core/bin/gen-skill-links --claude-core-links off` removes only the core's skill links in `.claude/skills/`. The links in `.agents/skills/`, which Codex uses, and the links of your own skills stay. The choice is kept in the ledger and holds for later runs.
+- To go back, run `core/bin/gen-skill-links --claude-core-links on` and remove the plugin with `claude plugin uninstall ops-harness-hub@ops-harness-hub`. The hub does not change.
+- Where the hub's place is saved, and the rules about environment variables and owners, are in the [plugin README](plugins/ops-harness-hub/README.md).
+
+## Upgrading from v0.1.0
+
+The formats of the registry, the configuration, the handoff documents and the state files do not change. Run this at the hub root.
+
+```bash
+git -C core status --short
+git -C core pull --ff-only
+core/bin/init
+./ops doctor
+```
+
+If the first command prints anything, stop and see first whether you changed something in the core folder yourself. `init` skips what exists and adds the link of the new skill `doctor`. It does not change an existing `AGENTS.md`. To use the plugin as well, run the two install lines above after this.
+
 ## Install (manual)
 
 The block below builds an empty hub from nothing and runs the first commands.
@@ -151,10 +219,12 @@ Open the agent **at the hub root**. The policy (`AGENTS.md`) and the skill links
 
 - Keep `CLAUDE.md` as a relative symlink to `AGENTS.md` (install step 6). The measured version of Claude Code reads `AGENTS.md` even without `CLAUDE.md`, but with the symlink a version that reads only `CLAUDE.md` gets the same policy.
 - Do not write `CLAUDE.md` as a sentence such as "read AGENTS.md" or as an `@AGENTS.md` import line. With such a `CLAUDE.md`, Claude Code did not read `AGENTS.md` on its own. The import line was resolved only when the agent was opened at the hub root, not when it was opened in a unit folder.
-- Codex opened in a unit folder gets neither the hub policy nor the skills. Claude Code opened in a unit that is its own git repository gets the policy but does not see the skills.
+- Codex opened in a unit folder gets neither the hub policy nor the skills. Claude Code opened in a unit that is its own git repository gets the policy but does not see the skills. The table is for skill links alone; with the plugin installed, the `ops-harness-hub:` skills are visible whichever folder you open.
 - Other versions and other agents were not measured. To check for yourself, put one line with an arbitrary marker in `AGENTS.md` and ask the agent to tell you its value without using tools. For skills, ask whether `session-manager-opener` is in its list.
 
 ## When you are stuck
+
+First run `./ops doctor` at the hub root. It changes nothing and gives `pass`, `warn`, `fail` or `not_run` with a reason for each item. Ask the agent to "diagnose the hub" and the doctor skill explains the result.
 
 - `E_INTERNAL executor or dependencies unavailable` (exit code 70): a problem with the executor file (`state/executor`) or with PyYAML. The executor file is missing, is not one line, is a symlink, names a Python that cannot be run, or that Python is older than 3.9 or cannot `import yaml, hashlib, json, fcntl`. If you installed with `init`, running `core/bin/init` again makes only what is missing, and if the default venv the executor file points to (`state/venv`) cannot be used (the venv was deleted, a changed Python left `bin/python` a broken link, it was made with a Python older than 3.9, or it has neither PyYAML nor pip), the old venv is moved to `state/venv.broken-<number>` and a new one is made. Look at the moved folder and delete it yourself. If the executor file points to a Python other than the default venv and that Python is gone or cannot load PyYAML, `init` without options does not overwrite the file and stops. In that case `core/bin/init --executor <python path>` with a Python that has PyYAML changes the executor file to that path. If you installed by hand, go over step 4 (venv and PyYAML) and step 5 (the executor file) of the manual procedure again and see whether `state/venv/bin/python -c 'import yaml'` works. When `sm-*` prints the same words as one line on stderr, the cause is the same. However, `sm-*` and `gen-skill-links`, when started with a Python that lacks PyYAML or is older than 3.9, print the same words and 70 also for an `.ops-layout` error or when the hub root cannot be determined, so if the executor is fine, use `ops bootstrap --json` to see whether it is a layout error.
 - `hub root cannot be determined` or `OPS_HUB_ROOT has no registry` (`E_REGISTRY_INVALID`, exit code 4): the hub root could not be determined, or that root has no registry (`workspace/registry.yaml`). The hub root is `OPS_HUB_ROOT` (an absolute path) or the parent of the core folder, so check that you cloned the core inside the hub folder and that you copied the registry.
@@ -176,6 +246,7 @@ Below, `ops` means the entry link `./ops` at the hub root. Call it as `./ops <co
 | `ops scan [--log]` | Refreshes the registry report (`state/REGISTRY.md`; if a file that is not a scan-made report sits there, it is not replaced and the command fails with `E_INTERNAL`), and observes unregistered candidates and handoff document drift |
 | `ops gen-deny` | Writes the registry's deny rules into the agent settings files (with an ownership ledger and a recovery journal) |
 | `ops self-check [--record-policy-snapshot HUB-D-NNNN]` | Runs the checklist and compares against the policy snapshot |
+| `ops doctor [--json]` | A read-only diagnosis of the hub installation: executor, layout, registry, configuration, policy wording, folders, entry link, skill links, deny rule journal, version. The exit code is 1 if anything is `fail`. It answers even when the layout or the executor is broken |
 | `ops verify <mode>` | `--core`, `--all` (the test suites), `--env-contract [--policy-file <file>]` (executor and policy wording), `--project <unit> --confirmed "<target and purpose>"` (runs the registered verification command), `--scan --confirmed "<target and purpose>"` (runs `scan` twice and compares) |
 | `ops setup [--json]` | Shows the setup state. `--complete --confirmed "<summary>"` records it as done and `--later --confirmed "<reason>"` as deferred (see "Setup state" below) |
 | `ops add-unit [--json] [--dry-run] [--scaffold] --confirmed "<target and purpose>"` | Adds one unit to the registry from one JSON object on stdin. The only command that writes the registry (see "Registering a project" below) |
@@ -297,6 +368,7 @@ Things to watch.
 | `sm-context-write`, `sm-decision-write`, `sm-logblock`, `sm-rollover` | Updating and archiving CONTEXT, DECISIONS and SESSION_LOG under a lock |
 | `sm-label` | Normalizes agent labels |
 | `sm-registry-sync`, `sm-hub-signals` | Unit observation and collecting status signals |
+| `sm-session-start` | The short note that the plugin's session start hook calls for. It only reads |
 
 Behavior worth knowing.
 
@@ -308,7 +380,7 @@ Behavior worth knowing.
 
 **Session label rule.** The agent label that `sm-logblock` writes in a SESSION_LOG block header (`### date | label`) is `family` or `family/model` (lowercase, at most one slash). The handoff record tools (`sm-context-write`, `sm-logblock`) judge the name given with `--agent` by the `handoff.agents` policy of the hub configuration, in this order. (1) If the lowercased name is the canonical form `family` or `family/model` (a family is 2 to 32 lowercase letters, digits and hyphens starting with a letter), the family is not guessed from words on the model side. If the family is a built-in family name or is in `handoff.agents.families`, it becomes the label exactly as written whatever the policy (`codex/o3` stays `codex/o3`, `codex/o3--mini-` stays `codex/o3--mini-`), and if it is `unknown`, the label is unknown. If the family is a reserved word that is not a family name, such as `gemini` or `agy`, go to (2). Any other family becomes the label as it is when the policy is `open` and is unknown when it is `closed` (`opencode/claude-opus-9.2`, not being in `families`, is refused in a `closed` hub and is not turned into `claude/opus-9.2`). (2) Otherwise the built-in rules (`lib/agent_label.py`) reduce a free-form name. The built-in families are `claude`, `codex`, `hermes`, `antigravity`, `grok` and `openai`, and the spellings `gemini` and `agy` are normalized to the `antigravity` family (`Claude (Opus 9.2)` becomes `claude/opus-9.2`). Names in `handoff.agents.families` are looked up at this step too. A name written outside the parentheses is read as one word, hyphens included, and is looked up before the built-in names (with `cursor` added, `Cursor (GPT-9.1)` becomes `cursor/gpt-9.1` and `Cursor (Gemini 9.1 Pro)` becomes `cursor/gemini-9.1-pro`; with `claude-code` added, `Claude-Code (Opus 9.2)` becomes `claude-code/opus-9.2`). If `antigravity` or `agy` is written separately outside that name, the family is `antigravity`, and a name that appears only inside the parentheses is looked up with the same word boundary after the built-in names (even with `cursor` added, the family of `Cursor-Pro (GPT-9.1)` and of `Tool (my-cursor GPT-9.1)` is not `cursor`). A free-form name that contains a built-in family name or `gemini` is reduced to that family (`Example Tool (Claude Opus 9.2)`, from a tool that is not in `families`, becomes `claude/opus-9.2`), so a tool outside the built-in families has to pass the canonical form instead of a free-form name. (3) If the family still cannot be decided, the label is `unknown` and the record is refused. The default policy is `open`, so an agent outside the built-in families can write the first record of the setup session and the closer record by passing `--agent` the lowercase canonical form `<tool-name>` or `<tool-name>/<model>` (for example `example-tool/gpt-9.1`). A hub whose policy is `closed` accepts only the built-in families and the families in `handoff.agents.families`, so to use another agent a person adds its family to the configuration. Whether a name is accepted can be seen beforehand from the exit code of `sm-label --strict '<AI name>'` (0 accepted, 3 unknown) or with `--dry-run` of `sm-logblock`. `sm-label` first follows the same entry rule as the other `sm-*` tools (the executor rule under "Behavior worth knowing" above), so if PyYAML cannot be imported and the executor cannot be used either, it ends with exit code 70 before it judges anything. After that it follows the configuration of the hub found by the same rules as the other tools, and if the hub or the configuration cannot be read, it prints one line on stderr and judges by the default policy. `--force-unknown` of `sm-logblock` only allows an unknown record, and that block fails later checks (`--check`), so it is not a substitute for passing the canonical form or adding a family. The check (`sm-logblock --check`) reads headers under the same policy as newly written blocks (with `open`, every canonical family that is not `unknown`; with `closed`, the built-in families and `handoff.agents.families`).
 
-The skills are `skills/opener/SKILL.md`, `skills/closer/SKILL.md` and `skills/setup/SKILL.md` (the setup session). Commands inside a skill call `ops` and `sm-*` through `../../bin/`, relative to the real path of the skill directory. So skills must be exposed only through links; if they are copied and installed elsewhere, such as an agent's plugin cache, their position relative to the core is lost and they do not work. The location of the hub handoff documents follows the output of `sm-handoff-target <hub root> --hub`. The closer's commit is an optional step and is skipped outside a git repository.
+The skills are `skills/opener/SKILL.md`, `skills/closer/SKILL.md`, `skills/setup/SKILL.md` (the setup session) and `skills/doctor/SKILL.md` (the diagnosis). Agents read the English edition and answer in the user's language. Commands inside a skill call `ops` and `sm-*` through `../../bin/`, relative to the real path of the skill directory. So these files must be exposed only through links; if they are copied elsewhere, their position relative to the core is lost and they do not work. The plugin's skills are made from these files with only the command part changed (`tools/build_plugin.py`), so they do work from the plugin cache. The location of the hub handoff documents follows the output of `sm-handoff-target <hub root> --hub`. The closer's commit is an optional step and is skipped outside a git repository.
 
 To let agents find them, run `core/bin/gen-skill-links` at the hub root (check first with `--dry-run`). The links are made as relative symlinks in `.claude/skills/` and `.agents/skills/`, and only links recorded in the ownership ledger (`state/ledger/skill-links.json`) are replaced or removed. That Claude Code and Codex opened at the hub root find the skills behind these links has been confirmed (see "Where to open the agent" above). Other combinations are noted in `docs/next-steps.md`.
 
@@ -331,7 +403,7 @@ The tests run only in temporary hubs. Run them with a Python that has PyYAML.
 OPS_TEST_PYTHON="$HUB/state/venv/bin/python" core/tests/run.sh
 ```
 
-`tests/run.sh` runs the tests once per layout (`OPS_TEST_LAYOUTS`, default `default legacy`). Each layout takes a few minutes. A single file is run with `python -B -m unittest` from the `tests/` folder.
+`tests/run.sh` runs the tests once per layout (`OPS_TEST_LAYOUTS`, default `default legacy`). Each layout takes a few minutes. Several test files run at once, and `OPS_TEST_JOBS` sets how many (by default half the processors, at most 4). A single file is run with `python -B -m unittest` from the `tests/` folder.
 
 ## Leak check
 
@@ -350,11 +422,12 @@ python3 -B tools/leak_check.py --git . --blocklist <blocklist> --require-blockli
 
 ## Languages
 
-The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*.ko.md`) is the source and the English edition (`README.md`, `docs/*.md`) is its translation. Where they differ, the Korean edition is right.
+The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*.ko.md`, and the `.ko.md` files of `skills/` and the plugin README) is the source and the English edition (the `.md` in the same place) is its translation. Where they differ, the Korean edition is right.
 
 - The English edition follows the Korean one line for line and carries, on its last line, a hash stamp of the Korean file it was translated from. After changing the Korean edition, bring the English one up to date and then set the stamp to the new value. Until then a test (`tests/test_doc_languages.py`) fails, and its failure message gives the new value.
 - In the JSON that the `ops` commands print, the keys, error codes and error messages are English. Some values are Korean, such as the check names of `ops self-check`.
-- The guidance and errors that `init`, `sm-*` and `gen-skill-links` print for people, the skill text, and the hub policy and handoff document templates are Korean only in this release.
+- The guidance and errors that `init`, `sm-*` and `gen-skill-links` print for people, and the hub policy and handoff document templates are Korean only in this release.
+- The picture also comes once per language (`docs/images/overview.ko.svg`, `docs/images/overview.svg`).
 - A hub that works in English can change the policy wording (see "Policy wording is fixed in Korean" above) and the title and field labels of the handoff documents (`handoff.labels`) in the configuration. The field names and status values of the decision record (DECISIONS) are fixed in Korean.
 
 ## Documents
@@ -362,12 +435,12 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - `docs/layout.md`: layout keys and file syntax, the files in the state folder, reserved paths and the protection check, and an override example for the older hub-style layout.
 - `docs/hindsight.md` shows how to find a past decision and verify its source using a fictional incident.
 - `docs/secrets-infisical.md`: an example setup that self-hosts Infisical on the same machine as one option for secret management, backup and restore, and what was tested.
-- `docs/next-steps.md`: where the implemented `init` and `add-unit` live, the commands that do not exist yet (`doctor`, `index`, `update`, `link`), the schedule definition spec, what changes if PyYAML is bundled, and what changes when moving from the older layout.
+- `docs/next-steps.md`: where the implemented `init`, `add-unit` and `doctor` live, the commands that do not exist yet (`index`, `update`, `link`), the schedule definition spec, what changes if PyYAML is bundled, and what changes when moving from the older layout.
 
 ## License and open items
 
 - License: MIT. The full text is in [`LICENSE`](LICENSE).
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
-- Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`doctor`, `index`, `update`, `link`).
+- Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:a3069433e10ffcc3 -->
+<!-- translated-from: README.ko.md sha256:2699074df114d68a -->

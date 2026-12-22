@@ -2,18 +2,57 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-여러 프로젝트(unit)를 한 허브에 등록해 두고, AI 에이전트가 그 프로젝트들을 안전하게 읽고 이어서 작업하게 하는 코어입니다. 구성은 네 가지입니다.
+여러 프로젝트(unit)를 한 허브에 등록해 두고, AI 에이전트가 그 프로젝트들을 안전하게 읽고 이어서 작업하게 하는 코어입니다.
+
+![AI 에이전트는 허브 폴더 하나의 정책과 스킬을 따릅니다. core/의 ops 명령과 세션 도구로 브리핑을 받고 작업을 기록합니다. 프로젝트 파일은 직접 고칩니다. workspace/에는 등록부와 프로젝트가 있고 프로젝트마다 CONTEXT, DECISIONS, SESSION_LOG가 있습니다. state/에는 원장, 로그, 백업이 있습니다.](docs/images/overview.ko.svg)
+
+구성은 다섯 가지입니다.
 
 - 설치 명령(`bin/init`): 빈 허브를 한 번에 만듭니다. 폴더, Python 환경, 정책, 포인터, 스킬 링크를 만들고 "세팅 필요" 표시를 남깁니다.
-- `ops` 명령 10개: 등록부(registry)를 읽어 unit 목록, 인계 문서, 상태를 JSON으로 돌려주고, 읽기 경계(거부 영역, 민감도 확인)를 코드로 강제합니다. 등록부에 unit을 더하는 명령은 `add-unit` 하나이고, 세팅 진행 상태는 `setup`이 기록합니다.
-- `sm-*` 세션 인계 도구와 스킬(`session-manager-opener`, `session-manager-closer`, `session-manager-setup`): 세션을 열 때 현재 상태를 브리핑하고, 닫을 때 CONTEXT·DECISIONS·SESSION_LOG를 잠금과 원자 교체로 갱신합니다. 세팅 스킬은 허브를 처음 만든 뒤 한 번 열려 환경 점검, 프로젝트 모으기와 등록, 첫 기록을 에이전트와의 대화로 진행합니다.
+- `ops` 명령 11개: 등록부(registry)를 읽어 unit 목록, 인계 문서, 상태를 JSON으로 돌려주고, 읽기 경계(거부 영역, 민감도 확인)를 코드로 강제합니다. 등록부에 unit을 더하는 명령은 `add-unit` 하나이고, 세팅 진행 상태는 `setup`이 기록합니다. `doctor`는 허브 설치를 읽기 전용으로 진단합니다.
+- `sm-*` 세션 인계 도구와 스킬(`session-manager-opener`, `session-manager-closer`, `session-manager-setup`, `session-manager-doctor`): 세션을 열 때 브리핑하고 닫을 때 기록합니다(아래 "작동 방식"). 세팅 스킬은 허브를 처음 만든 뒤 한 번 열려 환경 점검, 프로젝트 모으기와 등록, 첫 기록을 에이전트와의 대화로 진행합니다. 진단 스킬은 `ops doctor`의 결과를 풀어 설명하고 확인받은 것만 고칩니다.
 - 스킬 링크 생성기(`bin/gen-skill-links`): 허브의 스킬을 에이전트가 찾는 폴더에 상대 심링크로 노출합니다.
+- Claude Code 플러그인(`plugins/ops-harness-hub`, 선택): 어느 폴더에서 열어도 같은 스킬을 쓰게 하고 세션을 열 때 허브 상태를 몇 줄로 알립니다.
 
 > **[bytedance/OpsHarness](https://github.com/bytedance/OpsHarness)와는 다른 프로젝트입니다.** 그쪽은 다른 조직이 만든, 코딩 에이전트가 메트릭·로그·트레이스로 마이크로서비스 장애의 근본 원인(RCA)을 진단하게 하는 플러그인입니다. ops-harness는 장애를 진단하지 않으며, 여러 프로젝트를 등록하고 에이전트의 읽기 경계를 지키고 세션을 이어 주는 허브 코어입니다.
 
 이 저장소는 코어만 담습니다. 등록부, 프로젝트, 실행 상태는 받는 사람의 허브 폴더에 둡니다. 설치는 아래 "설치"의 한 줄이고, 같은 결과를 손으로 만드는 절차는 "설치(수동)"에 있습니다(남은 일은 `docs/next-steps.ko.md`).
 
-문서는 영어와 한국어로 있습니다. 스킬 본문, 허브 정책과 인계 문서 템플릿, 일부 출력 문구는 이번 판에서 한국어뿐입니다(아래 "언어").
+문서와 스킬은 영어와 한국어로 있습니다. 허브 정책과 인계 문서 템플릿, 일부 출력 문구는 이번 판에서 한국어뿐입니다(아래 "언어").
+
+## 작동 방식
+
+### 세션 잇기
+
+세션을 닫을 때 남긴 문서에서 다음 세션이 시작합니다. 갱신은 잠금과 원자 교체로 합니다.
+
+```mermaid
+flowchart TB
+  accTitle: 세션이 이어지는 흐름
+  accDescr: 세션을 열면 인계 문서로 브리핑을 받고, 작업한 뒤 세션을 닫으며 인계 문서를 갱신합니다. 다음 세션은 그 문서에서 다시 시작합니다.
+  open["<b>열기</b><br/>현재 상태 브리핑"] --> work["<b>작업</b>"]
+  work --> close["<b>닫기</b><br/>바뀐 내용 기록"]
+  close --> docs[("CONTEXT<br/>DECISIONS<br/>SESSION_LOG")]
+  docs -->|다음 세션| open
+```
+
+### 읽기 경계
+
+`ops read`는 인계 문서를 돌려주기 전에 두 가지를 확인합니다. 승인을 받아도 거부 영역은 열리지 않습니다.
+
+```mermaid
+flowchart TB
+  accTitle: 인계 문서 읽기가 허용, 확인, 거부로 갈리는 과정
+  accDescr: ops read는 민감도가 high인 프로젝트이면 사용자 확인을 요구합니다. 그다음 등록된 인계 문서이고 거부 영역 밖일 때만 본문을 돌려주고, 아니면 거부합니다. 확인을 받아도 거부 영역은 열리지 않습니다.
+  ask["에이전트: ops read"] --> high{{"민감도가<br/>high인가?"}}
+  high -->|예| confirm["<b>확인</b><br/>사용자 승인 필요"]
+  high -->|아니요| allowed{{"등록된 문서이고<br/>거부 영역 밖인가?"}}
+  confirm -->|승인됨| allowed
+  allowed -->|예| ok["<b>허용</b><br/>본문 반환"]
+  allowed -->|아니요| no["<b>거부</b><br/>본문 없음"]
+```
+
+이 검사는 `ops` 명령을 거친 읽기에만 걸립니다. 운영체제 수준의 격리가 아니므로, 같은 사용자로 셸을 쓰는 에이전트가 파일을 직접 여는 것까지 막지는 못합니다.
 
 ## 함께 쓰면 더 좋은 도구들
 
@@ -90,6 +129,35 @@ git clone https://github.com/duck-juice/ops-harness.git core && core/bin/init
 
 지금 하지 않겠다고 하면 "나중에"로 기록되고(`./ops setup --later --confirmed "<사유>"`), 그 뒤로 에이전트는 세팅을 먼저 권하지 않습니다. 언제든 에이전트에게 세팅을 요청하면 다시 열립니다. 세팅 세션은 프로젝트 파일 내용을 읽지 않고 폴더 이름과 사용자의 답만 씁니다.
 
+## Claude Code 플러그인(선택)
+
+플러그인 `ops-harness-hub`는 같은 스킬 네 개(`ops-harness-hub:setup`, `ops-harness-hub:opener`, `ops-harness-hub:closer`, `ops-harness-hub:doctor`)와 세션 시작 안내를 Claude Code에 더합니다. 여는 폴더와 관계없이 스킬이 보이므로, 자체 git 저장소인 프로젝트 폴더에서 열어도 쓸 수 있습니다. 코어는 들어 있지 않고 허브 안의 코어를 부르며, 코어 0.2.0 이상이 필요합니다. 플러그인 없이도 하네스는 그대로 쓸 수 있습니다.
+
+```bash
+claude plugin marketplace add duck-juice/ops-harness
+claude plugin install ops-harness-hub@ops-harness-hub
+```
+
+설치한 뒤 Claude Code에 "허브를 세팅해 줘"라고 말하십시오. 허브가 있으면 위치를 저장하고, 없으면 만드는 명령을 보여 준 뒤 확인을 받아 실행합니다.
+
+- 세션 시작 훅은 허브 안에서 연 세션에만 등록된 프로젝트 이름과 할 일을 몇 줄로 알립니다. 허브 밖에서는 아무것도 출력하지 않고, 실패해도 세션을 막지 않습니다.
+- 플러그인을 쓰면 허브 루트에서 같은 스킬이 두 번 보입니다. `core/bin/gen-skill-links --claude-core-links off`는 `.claude/skills/`의 코어 스킬 링크만 뺍니다. Codex가 쓰는 `.agents/skills/`와 직접 만든 스킬의 링크는 그대로입니다. 이 선택은 원장에 남아 다음 실행에도 유지됩니다.
+- 되돌리려면 `core/bin/gen-skill-links --claude-core-links on`을 실행하고 `claude plugin uninstall ops-harness-hub@ops-harness-hub`로 플러그인을 지우십시오. 허브는 바뀌지 않습니다.
+- 허브 위치를 저장하는 곳, 환경 변수와 소유자 규칙은 [플러그인 README](plugins/ops-harness-hub/README.ko.md)에 있습니다.
+
+## v0.1.0에서 올리기
+
+등록부, 설정, 인계 문서, 상태 파일의 형식은 바뀌지 않습니다. 허브 루트에서 실행하십시오.
+
+```bash
+git -C core status --short
+git -C core pull --ff-only
+core/bin/init
+./ops doctor
+```
+
+첫 명령이 무엇이든 출력하면 멈추고, 코어 폴더에 직접 고친 것이 있는지 먼저 보십시오. `init`은 있는 것을 건너뛰고 새 스킬 `doctor`의 링크를 더합니다. 이미 있는 `AGENTS.md`는 바꾸지 않습니다. 플러그인도 쓰려면 그다음에 위의 설치 두 줄을 실행하십시오.
+
 ## 설치(수동)
 
 아래 블록은 빈 허브를 처음부터 만들고 첫 명령까지 실행합니다.
@@ -151,10 +219,12 @@ done
 
 - `CLAUDE.md`는 `AGENTS.md`로 가는 상대 심링크로 둡니다(설치 6단계). 잰 버전의 Claude Code는 `CLAUDE.md`가 없어도 `AGENTS.md`를 읽지만, 심링크가 있으면 `CLAUDE.md`만 읽는 버전에도 같은 정책이 들어갑니다.
 - `CLAUDE.md`를 "AGENTS.md를 읽어라" 같은 문장이나 `@AGENTS.md` 불러오기 줄로 쓰지 마십시오. 그런 `CLAUDE.md`가 있으면 Claude Code는 `AGENTS.md`를 자동으로 읽지 않았습니다. 불러오기 줄은 허브 루트에서 열 때만 풀리고 unit 폴더에서 열면 풀리지 않았습니다.
-- unit 폴더에서 연 Codex는 허브 정책과 스킬을 받지 못합니다. 자체 git 저장소인 unit에서 연 Claude Code는 정책은 받지만 스킬을 보지 못합니다.
+- unit 폴더에서 연 Codex는 허브 정책과 스킬을 받지 못합니다. 자체 git 저장소인 unit에서 연 Claude Code는 정책은 받지만 스킬을 보지 못합니다. 표는 스킬 링크만 쓸 때의 결과이고, 플러그인을 설치하면 어느 폴더에서 열어도 `ops-harness-hub:` 스킬이 보입니다.
 - 다른 버전과 다른 에이전트는 재지 않았습니다. 직접 확인하려면 `AGENTS.md`에 임의의 표식 한 줄을 넣고, 에이전트에게 도구를 쓰지 말고 그 값을 답하라고 물어보십시오. 스킬은 목록에 `session-manager-opener`가 있는지 물어보면 됩니다.
 
 ## 막혔을 때
+
+먼저 허브 루트에서 `./ops doctor`를 실행하십시오. 아무것도 바꾸지 않고 항목마다 `pass`, `warn`, `fail`, `not_run`과 이유를 냅니다. 에이전트에게 "허브를 진단해 줘"라고 하면 진단 스킬이 결과를 풀어 설명합니다.
 
 - `E_INTERNAL executor or dependencies unavailable`(종료 코드 70): 실행기 파일(`state/executor`)이나 PyYAML 문제입니다. 실행기 파일이 없거나, 한 줄이 아니거나, 심링크이거나, 거기 적힌 Python을 실행할 수 없거나, 그 Python이 3.9 미만이거나 `import yaml, hashlib, json, fcntl`을 못 하는 경우입니다. `init`으로 설치했다면 `core/bin/init`을 다시 실행하면 빠진 것만 만들고, 실행기 파일이 가리키는 기본 venv(`state/venv`)를 쓸 수 없으면(venv를 지웠거나, Python을 바꿔 `bin/python`이 끊어진 링크가 됐거나, 3.9 미만 Python으로 만들었거나, PyYAML도 pip도 없음) 옛 venv를 `state/venv.broken-<번호>`로 옮기고 새로 만듭니다. 옮긴 폴더는 확인한 뒤 직접 지우십시오. 실행기 파일이 기본 venv가 아닌 다른 Python을 가리키는데 그 Python이 없어졌거나 PyYAML을 불러오지 못하면, `init`은 옵션 없이는 그 파일을 덮어쓰지 않고 멈춥니다. 이때 `core/bin/init --executor <python 경로>`로 PyYAML이 있는 Python을 주면 실행기 파일을 그 경로로 바꿉니다. 손으로 설치했다면 수동 절차의 4단계(venv와 PyYAML)와 5단계(실행기 파일)를 다시 확인하고, `state/venv/bin/python -c 'import yaml'`이 되는지 보십시오. `sm-*`가 같은 문구를 stderr 한 줄로 내는 것도 같은 원인입니다. 다만 `sm-*`와 `gen-skill-links`는 PyYAML이 없거나 3.9 미만인 Python으로 시작했을 때 `.ops-layout` 오류나 허브 루트를 정하지 못한 경우에도 같은 문구와 70을 내므로, 실행기가 멀쩡하면 `ops bootstrap --json`으로 배치 오류인지 확인하십시오.
 - `hub root cannot be determined` 또는 `OPS_HUB_ROOT has no registry`(`E_REGISTRY_INVALID`, 종료 코드 4): 허브 루트를 정하지 못했거나 그 루트에 등록부(`workspace/registry.yaml`)가 없습니다. 허브 루트는 `OPS_HUB_ROOT`(절대 경로)이거나 코어 폴더의 부모이므로, 코어를 허브 폴더 안에 clone 했는지, 등록부를 복사했는지 확인하십시오.
@@ -176,6 +246,7 @@ done
 | `ops scan [--log]` | 등록부 보고서(`state/REGISTRY.md`) 갱신(그 자리에 스캔이 만든 보고서가 아닌 파일이 있으면 바꾸지 않고 `E_INTERNAL`로 실패)과 등록 누락 후보, 인계 문서 drift 관측 |
 | `ops gen-deny` | 등록부의 거부 규칙을 에이전트 설정 파일에 생성(소유 원장과 복구 저널 포함) |
 | `ops self-check [--record-policy-snapshot HUB-D-NNNN]` | 점검 목록과 정책 스냅샷 대조 |
+| `ops doctor [--json]` | 허브 설치의 읽기 전용 진단: 실행기, 배치, 등록부, 설정, 정책 문구, 폴더, 진입 링크, 스킬 링크, 거부 규칙 저널, 버전. `fail`이 있으면 종료 코드 1. 배치나 실행기가 깨졌어도 답함 |
 | `ops verify <모드>` | `--core`, `--all`(시험 묶음), `--env-contract [--policy-file <파일>]`(실행기·정책 문구), `--project <unit> --confirmed "<대상·목적>"`(등록된 검증 명령 실행), `--scan --confirmed "<대상·목적>"`(`scan` 두 번 실행 비교) |
 | `ops setup [--json]` | 세팅 상태 조회. `--complete --confirmed "<요약>"`은 완료, `--later --confirmed "<사유>"`는 보류로 기록(아래 "세팅 상태") |
 | `ops add-unit [--json] [--dry-run] [--scaffold] --confirmed "<대상·목적>"` | stdin의 JSON 객체 하나로 unit 하나를 등록부에 더함. 등록부에 쓰는 유일한 명령(아래 "프로젝트 등록") |
@@ -297,6 +368,7 @@ deny_targets:
 | `sm-context-write`, `sm-decision-write`, `sm-logblock`, `sm-rollover` | 잠금 아래에서 CONTEXT·DECISIONS·SESSION_LOG 갱신과 보관 |
 | `sm-label` | 에이전트 라벨 정규화 |
 | `sm-registry-sync`, `sm-hub-signals` | unit 관측과 상태 신호 집계 |
+| `sm-session-start` | 플러그인의 세션 시작 훅이 부르는 짧은 안내. 읽기만 함 |
 
 알아 둘 동작입니다.
 
@@ -308,7 +380,7 @@ deny_targets:
 
 **세션 라벨 규칙.** `sm-logblock`이 SESSION_LOG 블록 헤더(`### 날짜 | 라벨`)에 쓰는 에이전트 라벨은 `계열` 또는 `계열/모델`(소문자, 슬래시 최대 1개)입니다. 인계 기록 도구(`sm-context-write`, `sm-logblock`)는 `--agent`로 받은 이름을 허브 설정의 `handoff.agents` 정책으로 다음 순서에 따라 판정합니다. (1) 이름을 소문자로 바꾼 것이 정규형 `계열` 또는 `계열/모델`(계열은 영문 소문자로 시작하는 2~32자의 소문자·숫자·하이픈)이면 모델 쪽 낱말로 계열을 짐작하지 않습니다. 계열이 내장 계열 이름이거나 `handoff.agents.families`에 있으면 정책과 관계없이 글자 그대로 라벨이 되고(`codex/o3`는 `codex/o3`, `codex/o3--mini-`는 `codex/o3--mini-`), `unknown`이면 미상입니다. 계열이 `gemini`·`agy`처럼 계열 이름이 아닌 예약어이면 (2)로 갑니다. 그 밖의 계열은 정책이 `open`이면 그대로 라벨이 되고 `closed`면 미상입니다(`families`에 없는 `opencode/claude-opus-9.2`는 `closed` 허브에서 `claude/opus-9.2`로 바뀌지 않고 거부됩니다). (2) 아니면 내장 규칙(`lib/agent_label.py`)으로 자유 표기를 줄입니다. 내장 계열은 `claude`, `codex`, `hermes`, `antigravity`, `grok`, `openai`이고 `gemini`·`agy` 표기는 `antigravity` 계열로 정규화됩니다(`Claude (Opus 9.2)`는 `claude/opus-9.2`). `handoff.agents.families`의 이름도 이 단계에서 찾습니다. 괄호 밖에 적힌 이름은 하이픈까지 한 낱말로 보고 내장 이름보다 먼저 찾습니다(`cursor`를 더하면 `Cursor (GPT-9.1)`는 `cursor/gpt-9.1`, `Cursor (Gemini 9.1 Pro)`는 `cursor/gemini-9.1-pro`, `claude-code`를 더하면 `Claude-Code (Opus 9.2)`는 `claude-code/opus-9.2`). 그 이름 밖에 `antigravity`나 `agy`가 따로 적혀 있으면 `antigravity` 계열이고, 괄호 안에만 있는 이름은 같은 경계로 내장 이름 다음에 찾습니다(`cursor`를 더해도 `Cursor-Pro (GPT-9.1)`와 `Tool (my-cursor GPT-9.1)`의 계열은 `cursor`가 아닙니다). 자유 표기에 내장 계열 이름이나 `gemini`가 들어 있으면 그 계열로 줄어들므로(`families`에 없는 도구의 `Example Tool (Claude Opus 9.2)`는 `claude/opus-9.2`), 내장 계열이 아닌 도구는 자유 표기 대신 정규형을 넘겨야 합니다. (3) 그래도 계열을 정하지 못하면 `unknown`이 되어 기록이 거부됩니다. 기본 정책은 `open`이므로 내장 계열이 아닌 에이전트는 `--agent`에 소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`(예: `example-tool/gpt-9.1`)을 넘기면 세팅 세션의 첫 기록과 closer 기록을 쓸 수 있습니다. 정책이 `closed`인 허브는 내장 계열과 `handoff.agents.families`에 있는 계열만 받으므로, 다른 에이전트를 쓰려면 사람이 설정에 계열을 더합니다. 받아들여지는지는 `sm-label --strict '<AI명>'`의 종료 코드(0 받음, 3 미상)나 `sm-logblock`의 `--dry-run`으로 미리 볼 수 있습니다. `sm-label`은 다른 `sm-*`와 같은 진입 규칙(위 "알아 둘 동작"의 실행기 규칙)을 먼저 따르므로, PyYAML을 import할 수 없고 실행기도 쓸 수 없으면 판정하기 전에 종료 코드 70으로 끝납니다. 그 뒤에는 다른 도구와 같은 규칙으로 찾은 허브의 설정을 따르고, 허브나 설정을 읽지 못하면 stderr에 한 줄 알린 뒤 기본 정책으로 판정합니다. `sm-logblock`의 `--force-unknown`은 미상 기록만 허용하고 그 블록은 이후 검사(`--check`)에서 실패하므로 정규형을 넘기거나 계열을 더하는 대신 쓰는 방법이 아닙니다. 검사(`sm-logblock --check`)는 새로 기록하는 블록과 같은 정책으로 헤더를 봅니다(`open`이면 `unknown`이 아닌 정규형 계열 전부, `closed`면 내장 계열과 `handoff.agents.families`).
 
-스킬은 `skills/opener/SKILL.md`, `skills/closer/SKILL.md`, `skills/setup/SKILL.md`(세팅 세션)입니다. 스킬 안의 명령은 `ops`와 `sm-*`를 스킬 디렉터리의 실제 경로 기준 `../../bin/`으로 부릅니다. 그래서 스킬은 링크로만 노출해야 하고, 에이전트의 플러그인 캐시처럼 다른 곳에 복사해 설치하면 코어와의 상대 위치가 끊겨 동작하지 않습니다. 허브 인계 문서의 위치는 `sm-handoff-target <허브 루트> --hub`의 출력을 따릅니다. closer의 커밋은 선택 단계이고 git 저장소 밖이면 하지 않습니다.
+스킬은 `skills/opener/SKILL.md`, `skills/closer/SKILL.md`, `skills/setup/SKILL.md`(세팅 세션), `skills/doctor/SKILL.md`(진단)입니다. 에이전트는 영어판을 읽고 사용자의 언어로 답합니다. 스킬 안의 명령은 `ops`와 `sm-*`를 스킬 디렉터리의 실제 경로 기준 `../../bin/`으로 부릅니다. 그래서 이 파일들은 링크로만 노출해야 하고, 다른 곳에 복사하면 코어와의 상대 위치가 끊겨 동작하지 않습니다. 플러그인의 스킬은 이 원본에서 명령 부분만 바꿔 만든 것이라(`tools/build_plugin.py`) 플러그인 캐시에서도 동작합니다. 허브 인계 문서의 위치는 `sm-handoff-target <허브 루트> --hub`의 출력을 따릅니다. closer의 커밋은 선택 단계이고 git 저장소 밖이면 하지 않습니다.
 
 에이전트가 찾게 하려면 허브 루트에서 `core/bin/gen-skill-links`를 실행합니다(`--dry-run`으로 먼저 확인). 링크는 `.claude/skills/`와 `.agents/skills/`에 상대 심링크로 만들어지고, 소유 원장(`state/ledger/skill-links.json`)에 적힌 링크만 교체·제거합니다. 허브 루트에서 연 Claude Code와 Codex가 이 링크의 스킬을 찾는 것은 확인했습니다(위 "에이전트를 여는 위치"). 그 밖의 조합은 `docs/next-steps.ko.md`에 적었습니다.
 
@@ -331,7 +403,7 @@ macOS 기본 Python(`/usr/bin/python3`)으로 `sm-*`나 `gen-skill-links`를 직
 OPS_TEST_PYTHON="$HUB/state/venv/bin/python" core/tests/run.sh
 ```
 
-`tests/run.sh`는 배치마다 한 번씩(`OPS_TEST_LAYOUTS`, 기본 `default legacy`) 시험을 돌립니다. 배치마다 몇 분 걸립니다. 단일 파일은 `python -B -m unittest` 로 `tests/` 폴더에서 돌립니다.
+`tests/run.sh`는 배치마다 한 번씩(`OPS_TEST_LAYOUTS`, 기본 `default legacy`) 시험을 돌립니다. 배치마다 몇 분 걸립니다. 시험 파일 여러 개를 동시에 돌리며, 개수는 `OPS_TEST_JOBS`로 정합니다(기본은 프로세서 수의 절반, 최대 4). 단일 파일은 `python -B -m unittest` 로 `tests/` 폴더에서 돌립니다.
 
 ## 유출 검사
 
@@ -350,11 +422,12 @@ python3 -B tools/leak_check.py --git . --blocklist <차단 목록> --require-blo
 
 ## 언어
 
-문서는 두 언어로 둡니다. 한국어판(`README.ko.md`, `docs/*.ko.md`)이 정본이고 영어판(`README.md`, `docs/*.md`)은 그 번역입니다. 둘이 다르면 한국어판이 맞습니다.
+문서는 두 언어로 둡니다. 한국어판(`README.ko.md`, `docs/*.ko.md`, `skills/`와 플러그인 README의 `.ko.md`)이 정본이고 영어판(같은 자리의 `.md`)은 그 번역입니다. 둘이 다르면 한국어판이 맞습니다.
 
 - 영어판은 한국어판과 줄 단위로 대응하고, 마지막 줄에 옮긴 한국어판의 해시 표시를 둡니다. 한국어판을 고치면 영어판을 맞춘 뒤 그 표시를 새 값으로 바꿉니다. 맞추지 않으면 시험(`tests/test_doc_languages.py`)이 실패하고, 실패 메시지에 새 값이 나옵니다.
 - `ops` 명령이 내는 JSON은 키, 오류 코드, 오류 메시지가 영어입니다. 값 가운데 `ops self-check`의 점검 이름처럼 한국어인 것이 있습니다.
-- `init`, `sm-*`, `gen-skill-links`가 사람에게 내는 안내와 오류, 스킬 본문, 허브 정책과 인계 문서 템플릿은 이번 판에서 한국어뿐입니다.
+- `init`, `sm-*`, `gen-skill-links`가 사람에게 내는 안내와 오류, 허브 정책과 인계 문서 템플릿은 이번 판에서 한국어뿐입니다.
+- 그림도 언어마다 따로 둡니다(`docs/images/overview.ko.svg`, `docs/images/overview.svg`).
 - 영어로 쓰는 허브는 정책 문구(위 "정책 문구는 한국어 고정")와 인계 문서의 제목·필드 라벨(`handoff.labels`)을 설정에서 바꿀 수 있습니다. 결정 기록(DECISIONS)의 필드 이름과 상태값은 한국어로 고정돼 있습니다.
 
 ## 문서
@@ -362,10 +435,10 @@ python3 -B tools/leak_check.py --git . --blocklist <차단 목록> --require-blo
 - `docs/layout.ko.md`: 배치 키와 파일 문법, 상태 폴더의 파일, 예약 경로와 보호 판정, 기존 허브식 배치를 쓰는 덮어쓰기 예시.
 - `docs/hindsight.ko.md`에서 가상 장애 기록으로 이전 결정을 검색하고 원문을 확인하는 방법을 설명합니다.
 - `docs/secrets-infisical.ko.md`: 비밀 관리 선택지로 Infisical을 같은 기기에서 직접 호스팅하는 구성 예시, 백업과 복원, 시험한 범위.
-- `docs/next-steps.ko.md`: 구현된 `init`·`add-unit`의 위치, 아직 없는 명령(`doctor`, `index`, `update`, `link`), 스케줄 정의 사양, PyYAML를 묶을 때 바뀌는 곳, 기존 배치에서 옮길 때의 변화.
+- `docs/next-steps.ko.md`: 구현된 `init`·`add-unit`·`doctor`의 위치, 아직 없는 명령(`index`, `update`, `link`), 스케줄 정의 사양, PyYAML를 묶을 때 바뀌는 곳, 기존 배치에서 옮길 때의 변화.
 
 ## 라이선스와 미정 사항
 
 - 라이선스: MIT입니다. 전문은 [`LICENSE`](LICENSE)에 있습니다.
 - PyYAML 묶음: 미정입니다. 지금은 `requirements.txt`로 직접 설치합니다(시험·개발용 고정 버전은 `requirements-dev.txt`).
-- 범위 밖: 전역 스킬 링크(`--global`), 스케줄 파일 생성, 남은 새 명령(`doctor`, `index`, `update`, `link`).
+- 범위 밖: 전역 스킬 링크(`--global`), 스케줄 파일 생성, 남은 새 명령(`index`, `update`, `link`).

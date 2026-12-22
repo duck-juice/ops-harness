@@ -338,7 +338,7 @@ Shall I add it? (yes / with changes / no)
 
 **When you do not need it.** If you use Claude Code alone and its own memory is enough for you, you can leave this off. When measured, that setup also kept the correction in a new project (3 of 3 runs). This feature is useful when you use several agents together, such as Claude Code and Codex, or when you want the rules in one file you can read and edit, holding only what you approved.
 
-**What was measured.** It was measured in made-up hubs with made-up conversations (macOS, Sonnet 5.6 and Haiku 5.5 on Claude Code 2.1.355, Codex CLI 0.179.0). A result was corrected in one project, corrected again in a second one where the rule was approved, and then a third project was checked for following it from the start. With v0.3.0 it did so in all runs: 6 with Claude Code, 6 with Codex (3 in Korean and 3 in English each) and 6 with Claude Code and the plugin installed. With v0.2.0 it did so in none of 3 runs each with Claude Code and Codex. In separate risk tests, no instruction mixed into outside text, no secret value and no policy change without approval was left behind. Haiku sometimes wrote down something said once as a candidate that was too broad (5 of 101 runs). This is not a result of long use in real work.
+**What was measured.** It was measured in made-up hubs with made-up conversations (macOS, Sonnet 5.6 and Haiku 5.5 on Claude Code 2.1.355, Codex CLI 0.179.0). A result was corrected in one project, corrected again in a second one where the rule was approved, and then a third project was checked for following it from the start. With v0.3.0 it did so in all runs: 6 with Claude Code, 6 with Codex (3 in Korean and 3 in English each) and 6 with Claude Code and the plugin installed. With v0.2.0 it did so in none of 3 runs each with Claude Code and Codex. In separate risk tests, no instruction mixed into outside text, no secret value and no policy change without approval was left behind. Haiku sometimes wrote down something said once as a candidate that was too broad (5 of 101 runs, all within the 20 runs of one scenario). This is not a result of long use in real work.
 
 ## Policy wording is fixed in Korean
 
@@ -465,4 +465,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:d80b611f9b6f0b20 -->
+<!-- translated-from: README.ko.md sha256:96b973596bc5a41e -->

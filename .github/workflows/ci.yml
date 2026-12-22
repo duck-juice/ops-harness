@@ -16,25 +16,25 @@ concurrency:
 
 jobs:
   test:
-    name: test (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.layout }})
-    runs-on: ${{ matrix.os }}
+    name: test (${{ matrix.target.os }}, Python ${{ matrix.target.python }}, ${{ matrix.layout }})
+    runs-on: ${{ matrix.target.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python: ['3.9', '3.12']
+        # setup-python has no Python 3.9 for Ubuntu 26.04 (now ubuntu-latest), so 3.9 stays on 24.04.
+        target:
+          - {os: ubuntu-24.04, python: '3.9'}
+          - {os: ubuntu-latest, python: '3.12'}
+          - {os: macos-latest, python: '3.9'}
         layout: [default, legacy]
-        exclude:
-          - os: macos-latest
-            python: '3.12'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ matrix.python }}
+          python-version: ${{ matrix.target.python }}
       - name: Install PyYAML
         run: python3 -m pip install --quiet -r requirements-dev.txt
       - name: Run the tests

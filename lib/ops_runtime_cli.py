@@ -12,16 +12,16 @@ try:
         RegistryInvalid, RoutingProjection, RuntimeFailure, SCHEMA_VERSION, StrictRegistryLoader,
         UsageError, hub_layout, validate_confirmation)
 except ImportError:
-    known = {'bootstrap','context','read','status','scan','gen-deny','self-check','verify','setup','add-unit'}
+    known = {'bootstrap','context','read','status','scan','gen-deny','self-check','verify','setup','add-unit','doctor'}
     command = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in known else None
     sys.stdout.write(json.dumps({'schema_version':'2.0','command':command,'error':{'code':'E_INTERNAL','message':'runtime core or dependencies unavailable'}}, separators=(',',':'))+'\n')
     raise SystemExit(70)
 
-COMMANDS = {'bootstrap', 'context', 'read', 'status', 'scan', 'gen-deny', 'self-check', 'verify', 'setup', 'add-unit'}
+COMMANDS = {'bootstrap', 'context', 'read', 'status', 'scan', 'gen-deny', 'self-check', 'verify', 'setup', 'add-unit', 'doctor'}
 # A blank --confirmed is judged by ASCII whitespace only, the same rule bin/ops applies before Python starts.
 ASCII_SPACE = ' \t\n\v\f\r'
 HANDLERS = {'status':'portfolio_status', 'scan':'scan_registry', 'gen-deny':'gen_deny', 'self-check':'harness_checks', 'verify':'harness_verify',
-            'setup':'setup_state', 'add-unit':'registry_add'}
+            'setup':'setup_state', 'add-unit':'registry_add', 'doctor':'hub_doctor'}
 
 
 def _error(command, code, message, revision=None, data=None):
@@ -51,7 +51,7 @@ def parse_args(argv):
     command, args = argv[0], list(argv[1:])
     result = {'json':False}
     positional = {'bootstrap':0, 'context':1, 'read':2, 'status':0, 'scan':0, 'gen-deny':0, 'self-check':0, 'verify':0,
-                  'setup':0, 'add-unit':0}[command]
+                  'setup':0, 'add-unit':0, 'doctor':0}[command]
     if command == 'status':
         result['view'] = 'list'
         if args and args[0] == 'show':
@@ -79,6 +79,7 @@ def parse_args(argv):
         'verify':{'--core':0, '--all':0, '--env-contract':0, '--policy-file':1, '--project':1, '--scan':0, '--confirmed':1},
         'setup':{'--complete':0, '--later':0, '--confirmed':1},
         'add-unit':{'--confirmed':1, '--dry-run':0, '--scaffold':0},
+        'doctor':{},
     }[command]
     seen = set()
     while args:
@@ -204,6 +205,15 @@ def _run(argv):
                 config = load_config(root)
             data, warnings, exit_code = _call_handler(command, root, None, config, options)
             data['mode'] = options['mode']
+            _emit(_success(command, None, data, warnings))
+            return exit_code
+        if command == 'doctor':
+            # A broken layout or registry is what doctor reports, so neither is read before it.
+            try:
+                root = harness_layout.hub_root()
+            except LayoutError as exc:
+                raise RegistryInvalid(str(exc)) from exc
+            data, warnings, exit_code = _call_handler(command, root, None, None, options)
             _emit(_success(command, None, data, warnings))
             return exit_code
         root = resolve_hub_root()

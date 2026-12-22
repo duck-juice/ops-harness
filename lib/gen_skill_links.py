@@ -116,6 +116,11 @@ def discover(skills_root, core_dir):
     return items
 
 
+def target_dirs(layout):
+    """링크를 만드는 폴더(허브 상대 경로). 두 키가 같은 폴더면 한 번만 센다."""
+    return list(dict.fromkeys(layout.rel(key) for key in TARGET_KEYS))
+
+
 def flat_name(bundle, skill):
     return '%s-%s' % (bundle, skill)
 
@@ -266,6 +271,26 @@ def sync_target(target_dir, items, owned_before, dry_run):
     return created, updated, removed, kept, owned_after
 
 
+def link_problems(root, layout, owned):
+    """원장과 실제 링크가 다른 점을 한 줄씩 돌려준다. 읽기만 한다(doctor가 쓴다)."""
+    items = discover(str(layout.path('skills_dir')), harness_layout.core_dir())
+    want = {flat_name(b, s): src for b, s, src in items}
+    problems = []
+    for rel in target_dirs(layout):
+        folder = os.path.join(str(root), rel)
+        for name in sorted(set(want) | set(owned.get(rel, ()))):
+            link = os.path.join(folder, name)
+            if not os.path.lexists(link):
+                problems.append('missing %s/%s' % (rel, name))
+            elif os.path.islink(link) and not os.path.exists(link):
+                problems.append('broken %s/%s' % (rel, name))
+            elif name not in want:
+                problems.append('stale %s/%s' % (rel, name))
+            elif os.path.realpath(link) != want[name]:
+                problems.append('%s/%s leads elsewhere' % (rel, name))
+    return problems
+
+
 def _open_ledger(root, layout, dry_run):
     """대장 출력을 연다. 상태 폴더(경로의 첫 세그먼트)가 없으면 실패한다. dry-run은 만들지 않는다."""
     first = layout.output_rel(LEDGER_KIND).split('/')[0]
@@ -293,11 +318,7 @@ def run(root, dry_run):
     root_real = os.path.realpath(str(root))
     core_dir = harness_layout.core_dir()
 
-    targets = []
-    for key in TARGET_KEYS:
-        rel = layout.rel(key)
-        if rel not in targets:
-            targets.append(rel)
+    targets = target_dirs(layout)
     for rel in targets:
         if not _inside(root_real, os.path.join(root_real, rel)):
             raise GenError('스킬 대상이 허브 밖으로 빠진다: %s' % rel)

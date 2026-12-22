@@ -6,8 +6,24 @@ fail() {
   printf '{"schema_version":"2.0","command":%s,"error":{"code":"%s","message":"%s"}}\n' "$command_name" "$1" "$3"
   exit "$2"
 }
+# doctor answers even when the layout or the executor is broken: that part fails and the rest is not_run.
+# The ids are lib/hub_doctor.py's ITEMS, in the same order.
+doctor_fail() {
+  local id='' sep=''
+  printf '%s' '{"schema_version":"2.0","command":"doctor","data":{"results":['
+  for id in executor layout registry config policy state entry skill-links deny-journal version; do
+    if [[ "$id" == "$1" ]]; then
+      printf '%s{"id":"%s","status":"fail","reason":"%s"}' "$sep" "$id" "$2"
+    else
+      printf '%s{"id":"%s","status":"not_run","reason":"needs a part that failed"}' "$sep" "$id"
+    fi
+    sep=,
+  done
+  printf '%s\n' ']},"warnings":[]}'
+  exit 1
+}
 case "${1:-}" in
-  bootstrap|context|read|status|scan|gen-deny|self-check|verify|setup|add-unit) command_name="\"$1\"" ;;
+  bootstrap|context|read|status|scan|gen-deny|self-check|verify|setup|add-unit|doctor) command_name="\"$1\"" ;;
   *) fail E_USAGE 2 'unknown command' ;;
 esac
 # A shell-only syntax check keeps usage errors ahead of root/dependency failures.
@@ -146,10 +162,14 @@ fi
 harness_layout_read "$hub_root"
 case $? in
   0) ;;
-  1) fail E_REGISTRY_INVALID 4 'hub layout is invalid' ;;
+  1) [[ "$cmd" != doctor ]] || doctor_fail layout "$LAYOUT_ERROR"
+     fail E_REGISTRY_INVALID 4 'hub layout is invalid' ;;
   *) fail E_INTERNAL 70 'runtime core unavailable' ;;
 esac
-[[ -f "$hub_root/$LAYOUT_REGISTRY" ]] || fail E_REGISTRY_INVALID 4 "$missing_registry"
+[[ "$cmd" == doctor || -f "$hub_root/$LAYOUT_REGISTRY" ]] || fail E_REGISTRY_INVALID 4 "$missing_registry"
 export OPS_HUB_ROOT="$hub_root"
-harness_select_executor "$hub_root/$LAYOUT_EXECUTOR" "$hub_root" || fail E_INTERNAL 70 'executor or dependencies unavailable'
+if ! harness_select_executor "$hub_root/$LAYOUT_EXECUTOR" "$hub_root"; then
+  [[ "$cmd" != doctor ]] || doctor_fail executor 'the executor file or the Python it names is unusable; run init again'
+  fail E_INTERNAL 70 'executor or dependencies unavailable'
+fi
 exec "$HARNESS_PY" "$code_dir/ops_runtime_cli.py" "${args[@]}"

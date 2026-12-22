@@ -1,5 +1,24 @@
 # Single executor-line parser and dependency check; no PATH probing or installs.
 # Source this file for harness_select_executor; it has no stand-alone mode.
+
+# Python reads an empty or relative PYTHONPATH entry as the folder the command runs in, and it does so at interpreter
+# start, before any code of ours can run: a planted os.py there would run. Keep only absolute entries. Call this
+# before the first interpreter starts.
+harness_clean_pythonpath() {
+  [[ -n "${PYTHONPATH+x}" ]] || return 0
+  local rest="$PYTHONPATH:"
+  local part=''
+  local cleaned=''
+  while [[ -n "$rest" ]]; do
+    part="${rest%%:*}"
+    rest="${rest#*:}"
+    case "$part" in
+      /*) cleaned="${cleaned:+$cleaned:}$part" ;;
+    esac
+  done
+  if [[ -n "$cleaned" ]]; then export PYTHONPATH="$cleaned"; else unset PYTHONPATH; fi
+}
+
 harness_select_executor() {
   local executor_file="$1"
   local base_root="$2"
@@ -20,6 +39,8 @@ harness_select_executor() {
     *) HARNESS_PY="$base_root/$executor_line" ;;
   esac
   [[ -f "$HARNESS_PY" && -x "$HARNESS_PY" ]] || return 1
-  # Same check as hub_init.IMPORT_PROBE: Python 3.9 or newer (the core uses 3.9 features), then the imports.
-  "$HARNESS_PY" -c 'import sys; sys.version_info >= (3, 9) or sys.exit(1); import yaml, hashlib, json, fcntl' >/dev/null 2>&1 || return 1
+  # Same check as hub_init.IMPORT_PROBE: the current folder comes off sys.path first (python -c puts it there, and
+  # a yaml.py, hashlib.py or json.py in the folder the command runs in must never be imported), then Python 3.9 or
+  # newer (the core uses 3.9 features), then the imports.
+  "$HARNESS_PY" -c 'import sys; sys.path[:] = [p for p in sys.path if p]; sys.version_info >= (3, 9) or sys.exit(1); import yaml, hashlib, json, fcntl' >/dev/null 2>&1 || return 1
 }

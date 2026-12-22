@@ -5,6 +5,12 @@ import unicodedata
 from pathlib import Path
 
 
+# Start of every `python -c` probe the core runs: `-c` puts the current folder first on sys.path, so a yaml.py,
+# hashlib.py or json.py in the folder a command is run from would be imported (and run) by the probe. Taking the
+# empty entries off before the first import closes that. lib/find-python.sh and bin/check-dev-deps.sh spell the same.
+STRIP_CWD_FROM_SYS_PATH = 'import sys; sys.path[:] = [p for p in sys.path if p]; '
+
+
 def canonical(value):
     return unicodedata.normalize('NFC', str(value)).casefold()
 

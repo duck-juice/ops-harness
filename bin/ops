@@ -122,6 +122,9 @@ code_dir=$(cd "$source_dir/../lib" && pwd -P) || fail E_INTERNAL 70 'runtime cor
 [[ -f "$code_dir/ops_runtime_cli.py" && -f "$code_dir/find-python.sh" && -f "$code_dir/layout.sh" && -f "$code_dir/layout.defaults" ]] || fail E_INTERNAL 70 'runtime core unavailable'
 . "$code_dir/find-python.sh" || fail E_INTERNAL 70 'executor parser unavailable'
 . "$code_dir/layout.sh" || fail E_INTERNAL 70 'layout parser unavailable'
+# Still before any interpreter starts: an empty or relative PYTHONPATH entry would put the folder this runs in
+# on sys.path at interpreter start, ahead of everything.
+harness_clean_pythonpath
 # The core is the real parent of bin/; its own name is never inspected. Its parent is the default hub root.
 core_dir=$(cd -P "$source_dir/.." && pwd -P) || fail E_INTERNAL 70 'runtime core unavailable'
 core_parent=$(cd -P "$core_dir/.." && pwd -P) || fail E_INTERNAL 70 'runtime core unavailable'

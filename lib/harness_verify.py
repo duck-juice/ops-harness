@@ -15,6 +15,7 @@ import unittest
 from ops_runtime_core import PolicyBlocked, UsageError, RuntimeFailure, requires_confirmation, hub_layout
 from hub_observations import json_bytes
 from harness_layout import OVERRIDE_NAME, LayoutError, load_layout
+from harness_paths import STRIP_CWD_FROM_SYS_PATH
 
 HARNESS = Path(__file__).resolve().parents[1]
 # Parts of the core copied for an isolated run; absent optional parts are skipped.
@@ -255,7 +256,9 @@ def run(hub_root, registry, config, options):
                     raise RuntimeFailure('executor missing')
                 executor = raw_executor.decode('utf-8', errors='strict').strip()
                 selected = Path(executor) if Path(executor).is_absolute() else root / executor
-                child = subprocess.run([str(selected), '-c', 'import yaml'], capture_output=True, timeout=10)
+                # `-c` puts the folder `ops verify` runs in on sys.path; the probe takes it off before importing.
+                child = subprocess.run([str(selected), '-c', STRIP_CWD_FROM_SYS_PATH + 'import yaml'],
+                                       capture_output=True, timeout=10)
                 from ops_runtime_cli import resolve_hub_root
                 resolved = resolve_hub_root(entrypoint=HARNESS / 'bin/ops', environ={})
                 good = child.returncode == 0 and resolved.resolve() == root.resolve()

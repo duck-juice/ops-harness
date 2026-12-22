@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -22,13 +23,15 @@ import handoff_templates  # noqa: E402
 import harness_layout  # noqa: E402
 import setup_format  # noqa: E402
 from harness_layout import ENTRY_NAME, OVERRIDE_NAME, POLICY_FILE, LayoutError  # noqa: E402
-from harness_paths import canonical  # noqa: E402
+from harness_paths import STRIP_CWD_FROM_SYS_PATH, canonical  # noqa: E402
 
 MIN_PYTHON = (3, 9)
 PROBE_FAILED = '%%s 이 Python %d.%d 이상이 아니거나 yaml, hashlib, json, fcntl 을 불러오지 못합니다' % MIN_PYTHON
 VENV_NAME = 'venv'
-# The same check as lib/find-python.sh: the version floor first, then the imports (exit 1 when either fails).
-IMPORT_PROBE = 'import sys; sys.version_info >= (%d, %d) or sys.exit(1); import yaml, hashlib, json, fcntl' % MIN_PYTHON
+# The same check as lib/find-python.sh: the current folder off sys.path, the version floor, then the imports (exit 1
+# when either fails).
+IMPORT_PROBE = (STRIP_CWD_FROM_SYS_PATH
+                + 'sys.version_info >= (%d, %d) or sys.exit(1); import yaml, hashlib, json, fcntl' % MIN_PYTHON)
 CLAUDE_POINTER = 'CLAUDE.md'
 REGISTRY_TEMPLATE = 'registry.init.yaml'
 HANDOFF_NAMES = ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
@@ -118,7 +121,7 @@ VENV_ASIDE = '%s, %s 로 옮겨 둠'
 VENV_ASIDE_PREVIEW = '%s, %s 로 옮길 것'
 MAX_ASIDE = 99
 VENV_PROBE_MARK = 'ops-init-venv-probe'
-VENV_PROBE_CODE = ('import sys, json; sys.stdout.write("\\n%s %%d %%d %%s\\n" %% '
+VENV_PROBE_CODE = (STRIP_CWD_FROM_SYS_PATH + 'import json; sys.stdout.write("\\n%s %%d %%d %%s\\n" %% '
                    '(sys.version_info[0], sys.version_info[1], json.dumps(sys.prefix)))' % VENV_PROBE_MARK)
 VENV_PROBE_STUCK = 'venv 의 Python 확인이 시간 안에 끝나지 않아 기존 venv 는 그대로 두었습니다: %s'
 VENV_PROBE_STUCK_HINT = '잠시 뒤 다시 실행하십시오. 계속되면 그 Python 이 멈추는 원인을 확인하십시오.'
@@ -188,11 +191,23 @@ def _child_env(root=None):
     return env
 
 
+def _run_in_empty_folder(argv, **kwargs):
+    """subprocess.run with a private empty folder as the working directory. `python -m` puts the working directory
+    first on sys.path, and the ensurepip step of a venv starts its own `python -c` without isolation, so a pip.py,
+    venv.py, json.py or hashlib.py in the folder init was started from would run as part of init. Paths in argv are
+    made absolute first, because the child no longer starts where init did."""
+    argv = list(argv)
+    if os.sep in argv[0]:
+        argv[0] = os.path.abspath(argv[0])
+    with tempfile.TemporaryDirectory(prefix='ops-init-') as folder:
+        return subprocess.run(argv, cwd=folder, **kwargs)
+
+
 def _probe(argv):
     """'ok', 'fail' or 'timeout' for one probe run of an interpreter."""
     try:
-        done = subprocess.run(argv, env=_child_env(), stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=PROBE_TIMEOUT, check=False)
+        done = _run_in_empty_folder(argv, env=_child_env(), stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=PROBE_TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
         return 'timeout'
     except (OSError, subprocess.SubprocessError):
@@ -225,8 +240,9 @@ def make_venv(path):
     if not sys.executable:
         raise InstallFailure('venv', 'no running interpreter')
     try:
-        done = subprocess.run([sys.executable, '-B', '-m', 'venv', str(path)], env=_child_env(),
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=VENV_TIMEOUT, check=False)
+        done = _run_in_empty_folder([sys.executable, '-B', '-m', 'venv', os.path.abspath(str(path))], env=_child_env(),
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=VENV_TIMEOUT,
+                                    check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallFailure('venv', str(exc)) from exc
     if done.returncode != 0:
@@ -238,10 +254,10 @@ def install_requirements(python, requirements):
     if not os.path.isfile(str(requirements)):
         raise InstallFailure('install', 'requirements file is missing')
     argv = [str(python), '-B', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-compile',
-            '--retries', '2', '--timeout', '20', '-r', str(requirements)]
+            '--retries', '2', '--timeout', '20', '-r', os.path.abspath(str(requirements))]
     try:
-        done = subprocess.run(argv, env=_child_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              timeout=PIP_TIMEOUT, check=False)
+        done = _run_in_empty_folder(argv, env=_child_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                    timeout=PIP_TIMEOUT, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallFailure('install', str(exc)) from exc
     if done.returncode != 0:
@@ -981,8 +997,8 @@ class Installer:
         # The answer is one marked line: a startup hook of that environment may print lines of its own.
         probe = VENV_PROBE_CODE
         try:
-            done = subprocess.run([python, '-B', '-c', probe], env=_child_env(), stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=PROBE_TIMEOUT, check=False)
+            done = _run_in_empty_folder([python, '-B', '-c', probe], env=_child_env(), stdin=subprocess.DEVNULL,
+                                        capture_output=True, text=True, timeout=PROBE_TIMEOUT, check=False)
         except subprocess.TimeoutExpired as exc:
             raise InitError(VENV_PROBE_STUCK % venv_rel, VENV_PROBE_STUCK_HINT) from exc
         except (OSError, subprocess.SubprocessError):

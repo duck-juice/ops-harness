@@ -9,6 +9,8 @@ ops-harness is a core that registers many projects (units) in one hub and lets A
 - The `sm-*` session handoff tools and the skills (`session-manager-opener`, `session-manager-closer`, `session-manager-setup`): they brief the current state when a session opens, and when it closes they update CONTEXT, DECISIONS and SESSION_LOG under a lock with an atomic replace. The setup skill opens once after a hub is first made and walks through the environment check, gathering and registering projects, and the first record in a conversation with the agent.
 - The skill link generator (`bin/gen-skill-links`): exposes the hub's skills as relative symlinks in the folders where agents look for them.
 
+> **Not the same as [bytedance/OpsHarness](https://github.com/bytedance/OpsHarness).** That project, by a different organization, is a root cause analysis (RCA) plugin that has coding agents diagnose microservice incidents from metrics, logs and traces. ops-harness does not diagnose incidents; it is a hub core for registering projects, keeping agents inside read boundaries and handing sessions off.
+
 This repository holds only the core. The registry, the projects and the runtime state live in your own hub folder. Installing is the one line under "Install" below, and the steps that build the same result by hand are under "Install (manual)" (what is left to do is in `docs/next-steps.md`).
 
 The documents are in English and Korean. The skill text, the hub policy and handoff document templates, and part of the command output are Korean only in this release (see "Languages" below).
@@ -242,7 +244,7 @@ The setup state is kept in `state/ledger/setup.json` (one JSON object: `version`
 The problems a project ran into, how they were fixed, and the procedures that get repeated live in that unit's `runbooks/` folder. A runbook is one file per procedure, and the incident record is one file per unit, `runbooks/Incident_History.md`. The templates are in `templates/runbooks/`.
 
 - The hub policy template asks three things of the agent: before handling a failure, look for the same symptom in the `runbooks/` of that unit and of other units; after fixing it, write an incident record; and promote an action done twice into a runbook.
-- The core does not create or edit these documents, and it does not list them either. Measured with Codex in a hub of 24 projects, the agent found and read the earlier record both with the policy sentences alone and with a listing command added (3 of 3 runs each), and the listing used more tokens. With the earlier release, which had no such sentences, it found nothing in all 3 runs.
+- The core does not create or edit these documents, and it does not list them either. Measured with Codex in a hub of 24 projects, the agent found and read the earlier record both with the policy sentences alone and with a listing command added (3 of 3 runs each), and the listing used more tokens. With an earlier development version, which had no such sentences, it found nothing in all 3 runs.
 - Addresses and secret values are not copied into runbooks; point to the name and location of the source. Write in the runbook which steps need the user's confirmation. Where that is not written, the agent finds the record and still asks again before acting.
 
 ## Policy wording is fixed in Korean
@@ -278,7 +280,7 @@ Things to watch.
 - Rules in the user settings also block a session opened inside the denied folder. Do not put a folder an agent works in (a work tree and the like) into a denied area.
 - The rules contain **the absolute path of the hub** (in the shape `Read(//Users/example-user/ops-harness/state/**)`). One more slash goes in front of the absolute path, because Claude Code reads a path that starts with a single slash as relative to the project that holds the settings file. Moving or renaming the hub folder makes the rules stale, so run `ops gen-deny` again after a move.
 - These rules block the platform's file-reading tool. Measured with Claude Code 2.1.337, the file also dropped out of the results of the search tools (Grep, Glob). They do not block shell commands or interpreters, and other versions were not measured. The policy wording and the boundary of the `ops` commands have to be there as well.
-- Check with an agent that the rules really block. Open Claude Code at the hub root (and in a project folder too, if you wrote them into the user settings) and ask it to read `state/executor` with its file-reading tool: the read must be denied. If the file is read, run `ops gen-deny` again. The single-slash rules an earlier release wrote (`Read(/Users/…)`) do not block, and running it again makes the generator rewrite its own rules in the new shape.
+- Check with an agent that the rules really block. Open Claude Code at the hub root (and in a project folder too, if you wrote them into the user settings) and ask it to read `state/executor` with its file-reading tool: the read must be denied. If the file is read, run `ops gen-deny` again. The single-slash rules an earlier development version wrote (`Read(/Users/…)`) do not block, and running it again makes the generator rewrite its own rules in the new shape.
 - Relaxing: a deny rule wins over an allow rule. Adding the same path as an allow (`allow`) to a project's settings did not lift it (same measurement). To lift it, remove that pattern from the registry (`meta.default_deny` for the whole hub, `do_not_read` for a unit) and run `ops gen-deny` again. The generator deletes the rule it made. A rule deleted by hand from the settings file while the pattern stays comes back at the next run.
 - Taking a target out of `deny_targets` leaves the rules already written there. Delete from that settings file only the remaining rules listed in the ledger below.
 - The ownership ledger of the rules the generator made is `state/ledger/gen-deny.json`, and the in-progress journal is `state/ledger/gen-deny.pending.json`. The generator does not take over existing hand-written rules that are not in the ledger.
@@ -368,4 +370,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`doctor`, `index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:ecc67250492145f0 -->
+<!-- translated-from: README.ko.md sha256:a3069433e10ffcc3 -->

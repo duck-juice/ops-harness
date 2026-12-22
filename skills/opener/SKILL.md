@@ -1,90 +1,94 @@
 ---
 name: opener
-description: "프로젝트 세션 시작 시 호출. bootstrap → exact context → ops read로 허용된 handoff만 최소 로드하고 현재 상태를 브리핑한다."
+description: "Use at the start of a project session. Loads only the handoff the hub allows (bootstrap, then exact context, then ops read) and briefs the user on the current state."
 ---
 
 # session-opener
 
-루트 정책과 라우팅 projection을 먼저 확인하고, 확정된 대상의 현재 상태를 짧게 복원한다.
+Check the root policy and the routing projection first, then restore the current state of the confirmed target in a short briefing.
 
-## 실행 파일 위치
+Answer the user in the user's language. Use the handoff labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
 
-아래 명령의 `../../bin/`은 **이 SKILL.md가 있는 스킬 디렉터리의 실제 경로(심링크를 해제한 경로) 기준**이다. 스킬 링크로 열었더라도 링크를 해제하면 코어 안의 skills/opener 디렉터리이고, 그 두 단계 위가 코어의 실행 파일 디렉터리다. 코어 폴더 이름을 가정하지 않고 PATH에도 기대지 않는다. helper는 Python shebang을 가진 실행 파일이므로 에이전트 종류와 무관하게 직접 실행하고 `bash`로 감싸지 않는다.
+## Where the programs are
 
-허브 루트는 `OPS_HUB_ROOT`가 있으면 그 값이고, 없으면 코어 디렉터리의 부모다. 명시한 값이 잘못됐으면 다른 위치로 폴백하지 않는다. 등록부·설정·허브 인계 문서 위치는 허브 배치(코어의 기본값과 허브 루트의 `.ops-layout`)가 정한다.
+In the commands below, `../../bin/` is relative to **the real path (symlinks resolved) of the skill directory that holds this SKILL.md**. Even when you opened the skill through a skill link, resolving the link leads to the skills/opener directory inside the core, and two levels above it is the core's program directory. Do not assume the name of the core folder and do not rely on PATH. The helpers are executables with a Python shebang, so whatever agent you are, run them directly and do not wrap them in `bash`.
 
-## 실행 순서
+The hub root is the value of `OPS_HUB_ROOT` if it is set, otherwise the parent of the core directory. If the given value is wrong, do not fall back to another place. Where the registry, the configuration and the hub handoff documents are is decided by the hub layout (the core's defaults and `.ops-layout` at the hub root).
 
-1. **1층 고정 로드는 허브 루트 `AGENTS.md`와 `../../bin/ops bootstrap --json`뿐이다.** bootstrap projection에는 name·purpose·kind·lifecycle·sensitivity, 필요 시 applied_sensitivity·keywords가 있다. 개수는 응답을 사용하고 고정하지 않는다. 응답의 `data.setup.state`가 `pending`이면 브리핑보다 세팅 세션(스킬 링크 이름 `session-manager-setup`, 에이전트에 따라 머리말 이름 `setup`으로 보인다)이 먼저다. 세팅을 제안하고, 사용자가 나중에 하겠다고 하면 세팅 스킬대로 보류를 기록한 뒤 이 순서를 잇는다. `deferred`이면 먼저 권하지 않는다.
-2. **exact unit 확정 시에만** `../../bin/ops context <exact-unit> --json`을 실행한다. 약매칭·복수 후보는 name·purpose 2–3개만 제시하고 선택을 기다린다. 후보 본문·README·경로를 찾지 않는다.
-3. **본문은 ops read 성공 content만 소비한다.** context manifest는 읽기 권한이 아니다. `../../bin/sm-ctx4 <exact-unit>`로 CONTEXT 4섹션만 추출한다.
-4. `../../bin/sm-decisions <exact-unit>`로 유효 결정과 부분 대체 잔여 범위, ⚠ 표시를 확인한다. `../../bin/sm-read <exact-unit> --path SESSION_LOG.md --top 3`으로 최근 블록만 출력한다.
-5. 허브 자체 세션에서만 `../../bin/sm-hub-signals`로 v2 `data.units[].signals` 숫자를 집계한다.
-6. 허브 자체 세션은 기존 레지스트리 스캔 기록을 확인한다. 스캔을 실행하지 않는다.
-7. 검토 큐는 `SM_REVIEW_REPORTS_PATH`가 대상 unit의 선언된 handoff 파일을 가리킬 때만 읽고 미검토 항목만 표시한다. 지정이 없으면 검토요청 보고서 필드는 없음이다.
-8. `../../bin/sm-brief <exact-unit>` 또는 허브 자체 작업의 `../../bin/sm-brief --hub`로 뼈대를 만들고 판단 자리만 채운다.
+## Steps
 
-각 helper는 자체 프로세스에서 bootstrap을 한 번 호출한 뒤 exact context → ops read를 수행한다. 여러 helper를 함께 부르면 프로세스별 검증을 다시 한다. 실패한 응답이나 context 결과를 캐시된 읽기 권한으로 재사용하지 않는다.
+1. **The fixed first layer is only `AGENTS.md` at the hub root and `../../bin/ops bootstrap --json`.** The bootstrap projection has name, purpose, kind, lifecycle and sensitivity, plus applied_sensitivity and keywords when needed. Use the count in the response; do not fix a number. If `data.setup.state` in the response is `pending`, the setup session comes before the briefing (the skill link is named `session-manager-setup`; some agents show it by its header name `setup`). Offer setup; if the user wants to do it later, record that as the setup skill says and go on with these steps. If it is `deferred`, do not offer it first.
+2. **Only when the exact unit is confirmed**, run `../../bin/ops context <exact-unit> --json`. For a weak match or several candidates, show only name and purpose of 2–3 of them and wait for a choice. Do not look for the candidates' documents, READMEs or paths.
+3. **Use document bodies only from the content of a successful ops read.** The context manifest is not permission to read. Get just the 4 CONTEXT sections with `../../bin/sm-ctx4 <exact-unit>`.
+4. With `../../bin/sm-decisions <exact-unit>`, check the decisions in force, what remains of partly superseded ones, and the ⚠ marks. Print only the latest blocks with `../../bin/sm-read <exact-unit> --path SESSION_LOG.md --top 3`.
+5. Only in a session about the hub itself, total the numbers in v2 `data.units[].signals` with `../../bin/sm-hub-signals`.
+6. In a session about the hub itself, check the existing registry scan record. Do not run a scan.
+7. Read the review queue only when `SM_REVIEW_REPORTS_PATH` points to a declared handoff file of the target unit, and show only unreviewed items. If it is not set, the field for reports awaiting review is "none".
+8. Make the skeleton with `../../bin/sm-brief <exact-unit>`, or `../../bin/sm-brief --hub` for work on the hub itself, and fill in only the places left for judgment.
 
-## 응답 검증과 실패
+Each helper calls bootstrap once in its own process and then does exact context → ops read. Calling several helpers together repeats the check in each process. Do not reuse a failed response or a context result as cached permission to read.
 
-`lib/harness_bridge.py`가 stdout 한 줄 JSON, schema 주 번호 2, command, exit, error 유무, registry_revision과 응답 정체성을 검사한다. 한 실행 안에서 revision이 달라져도 실패한다. 실패 후 registry 직조회·경로 추측·직독·미선언 archive 폴백은 없다.
+## Checking responses, and failures
 
-| 응답 | 처리 |
+`lib/harness_bridge.py` checks that stdout is one line of JSON, schema major version 2, the command, the exit code, whether there is an error, the registry_revision and the identity of the response. It also fails if the revision changes within one run. After a failure there is no direct registry lookup, no guessing of paths, no direct reading and no fallback to an undeclared archive.
+
+| Response | What to do |
 |---|---|
-| bootstrap 실패·잘못된 schema/command/exit | 해당 로드 중단, 실제 오류 보고. 등록부 파일 직접 조회로 계속하지 않는다 |
-| E_UNIT_NOT_FOUND | 본문 0. 기존 projection의 name·purpose만 선택지로 사용 |
-| context available | 선언된 파일의 존재·over_limit을 확인한 뒤 ops read로 다시 검증 |
-| context none | 선언 없음. 자동 template·등록·파일 추측 없음 |
-| context missing_root | 본문 없음, 루트 경로 추측 없음 |
-| over_limit / read 실패·교체 감지 | 본문 출력 없이 실패. 앞부분 직독도 하지 않는다 |
-| E_CONFIG_INVALID | 설정 소비 helper 실패를 명시. bootstrap 성공만으로 소비자 성공 처리하지 않는다 |
-| E_INTERNAL executor or dependencies unavailable | 허브 실행기나 PyYAML을 쓸 수 없다. 실행기 파일과 의존성을 고치라고 보고하고 직독으로 우회하지 않는다 |
+| bootstrap fails, or a wrong schema/command/exit | Stop that load and report the actual error. Do not carry on by reading the registry file directly |
+| E_UNIT_NOT_FOUND | No bodies. Use only name and purpose from the projection you already have as choices |
+| context available | Check that the declared files exist and their over_limit, then let ops read verify again |
+| context none | Nothing is declared. No automatic template, registration or guessing of files |
+| context missing_root | No bodies, and no guessing of the root path |
+| over_limit / read failure or replacement detected | Fails without printing the body. Do not read the first part directly either |
+| E_CONFIG_INVALID | Say that the helper that uses the configuration failed. A successful bootstrap does not mean its consumers succeeded |
+| E_INTERNAL executor or dependencies unavailable | The hub executor or PyYAML cannot be used. Report that the executor file and the dependencies need fixing, and do not get around it by reading directly |
 
-`data.unit_root`는 이동 경로에만 쓰고 manifest를 직접 열지 않는다. 성공 context의 restrictions·instructions·do_not_read를 전달한다. instructions=external도 허브 안전 하한과 do_not_read를 약화하지 않는다. 단위 AGENTS가 선언되어 있으면 `../../bin/sm-read <unit> --path AGENTS.md`, 없으면 선언된 README, 그다음 purpose 순으로 규칙을 확인한다.
+Use `data.unit_root` only as the place to go to; do not open the manifest directly. Pass on the restrictions, instructions and do_not_read of a successful context. Even instructions=external does not weaken the hub's safety floor or do_not_read. If the unit declares AGENTS, check its rules with `../../bin/sm-read <unit> --path AGENTS.md`; if not, use the declared README, then the purpose, in that order.
 
-## high 확인
+## Confirmation for high
 
-사용자가 **현재 대화에서 대상 unit과 읽기 행위**를 확인한 범위에 한해 각 helper의 `--confirm-high '대상과 행위'`를 사용한다. 사유는 1–200 코드포인트이며 본문·비밀값을 넣지 않는다. 적용 등급 high만 넘고 do_not_read·default_deny·다른 unit 소유·경로 이탈은 넘지 않는다.
+Use each helper's `--confirm-high '<target and action>'` only within what the user confirmed **in this conversation: the target unit and the act of reading it**. The reason is 1–200 code points; put no document text or secret values in it. It passes only the applied level high. It does not pass do_not_read, default_deny, another unit's ownership or a path that escapes.
 
-코어는 context/read마다 확인 원장을 남기며 원장 실패 시 본문을 열지 않는다. sm-brief는 대상·목적·범위를 기록할 필요를 표시한다. closer의 `--high-confirmation`에 확인 사실을 넘겨 **현재 세션의 허용된 SESSION_LOG**에도 남긴다. 이번 v2는 high handoff 쓰기를 차단한다. high unit 자체 SESSION_LOG 기록이 필요한 경우 성공했다고 쓰지 말고 이 제한을 보고한다. 읽기 확인 원장을 쓰기 승인으로 재사용하지 않는다.
+The core writes a confirmation ledger entry for every context/read, and opens no body if the ledger fails. sm-brief shows that the target, purpose and scope need to be recorded. Hand the fact of the confirmation to the closer's `--high-confirmation` so that it is also in **the SESSION_LOG this session may write**. This v2 blocks writing high handoff. If a high unit's own SESSION_LOG needs a record, do not write that it succeeded; report this limit. Do not reuse the read confirmation ledger as approval to write.
 
-## 허브 자체 작업
+## Work on the hub itself
 
-허브 자신은 bootstrap/context의 unit이 아니다. **실제 허브 자체 작업**은 `--hub`로 허브 인계 폴더의 CONTEXT·DECISIONS·SESSION_LOG 한 벌을 사용한다. 허브 인계 폴더는 배치가 정하며, 실제 위치는 `../../bin/sm-handoff-target <허브 루트> --hub`가 출력하는 경로다. 허브 루트에 같은 이름의 문서가 있어도 허브 인계 문서로 쓰지 않고, registered unit handoff를 대신하지 않는다.
+The hub itself is not a unit of bootstrap/context. **Work that is really on the hub itself** uses `--hub`: the one set of CONTEXT, DECISIONS and SESSION_LOG in the hub handoff folder. The layout decides that folder; its actual place is the path that `../../bin/sm-handoff-target <hub root> --hub` prints. Even if documents with the same names sit at the hub root, do not use them as the hub handoff documents, and do not let them stand in for a registered unit's handoff.
 
-`--hub`는 unit/--confirm-high와 함께 쓸 수 없다. 허브 인계 문서만 공용 regular-file reader로 읽는 예외이며, unit 실패를 허브로 우회하는 기능이 아니다. `../../bin/sm-brief --hub`는 최신 세션의 기준 줄을 현재 registry_revision·허브 정책 파일(허브 루트 AGENTS.md) 바이트 해시와 비교해 일치·불일치(경고)·없음(정보)을 표시한다. 이 비교는 ops self-check를 실행하지 않는다.
+`--hub` cannot be used together with a unit or --confirm-high. It is an exception that reads only the hub handoff documents through the shared regular-file reader, not a way to get around a unit failure through the hub. `../../bin/sm-brief --hub` compares the basis line of the latest session with the current registry_revision and the byte hash of the hub policy file (AGENTS.md at the hub root) and shows match, mismatch (a warning) or none (information). This comparison does not run ops self-check.
 
-## CONTEXT 4섹션과 최소 로드
+## The 4 CONTEXT sections and the minimum load
 
-sm-ctx4·sm-brief·sm-ctx-size는 같은 `lib/context_sections.py`와 허브 설정의 `handoff.labels`를 사용한다. 각 라벨이 포함된 **첫 `## ` 섹션**만, 다음 H2 직전까지 읽으며 H3 하위 내용도 포함한다.
+sm-ctx4, sm-brief and sm-ctx-size use the same `lib/context_sections.py` and the `handoff.labels` of the hub configuration. They read only the **first `## ` section** that contains each label, up to the next H2, including what is under its H3 headings.
 
-- 현재 목표·다음 할 일·진행 중 브랜치·열린 질문 네 섹션을 기본으로 한다. 기존 「미해결」 변형은 열린 질문 호환이다.
-- 열린 질문이 없는 역사 파일에 한해 첫 마지막 세션 요약의 ⚠ 줄만 추가해 충돌 가시성을 유지한다.
-- 섹션이 없으면 형식 오류를 보고하고 멈춘다. 앞부분 직독 폴백은 없다.
-- soft는 4섹션 합, hard는 전체 바이트다. 값은 허브 설정 한 곳에서 받고 초과를 경고한다.
-- 완료된 것·세션 요약·archive는 기본 CONTEXT 브리핑에 넣지 않는다. 나중에 근거가 필요하면 선언된 경로에 명시적으로 ops read를 호출한다.
+- The four default sections are `현재 목표` (current goal), `다음 할 일` (next steps), `진행 중 브랜치` (branches in progress) and `열린 질문` (open questions). The older variant `미해결` (unresolved) is accepted as `열린 질문`.
+- Only for a historical file without `열린 질문`, the ⚠ lines of the first `마지막 세션 요약` (last session summary) are added, so that conflicts stay visible.
+- If a section is missing, report a format error and stop. There is no fallback to reading the first part directly.
+- soft is the sum of the 4 sections, hard is the whole file in bytes. The values come from one place, the hub configuration, and going over gives a warning.
+- `완료된 것` (done), `마지막 세션 요약` and the archive are not part of the default CONTEXT briefing. If you need them as evidence later, call ops read explicitly on the declared path.
 
-착수 직전 손댈 영역의 최근 Git 이력을 확인해 이미 완료된 일을 다시 제안하지 않는다. Git 관측은 `git --no-optional-locks`를 사용한다. 긴 JSON·문서 전체를 대화에 넣거나 별도 상태 캐시/인덱스를 만들지 않는다.
+Right before starting work, check the recent Git history of the area you will touch, so that you do not propose something already done. For Git observations use `git --no-optional-locks`. Do not put long JSON or whole documents into the conversation, and do not make a separate state cache or index.
 
-## DECISIONS와 SESSION_LOG
+## DECISIONS and SESSION_LOG
 
-sm-decisions는 유효인 항목을 요약하며 부분 대체 항목의 범위 문자열을 그대로 보존한다. 완전 대체 항목은 주요 결정 요약에서 빼고 ⚠가 있는 항목은 충돌 확인 대상으로 따로 표시한다. 필요한 블록은 ops read로 받은 content에서만 확인한다.
+sm-decisions summarizes the items that are `유효` (in force) and keeps the scope text of partly superseded items as it is. Leave fully superseded items out of the summary of main decisions, and show items with ⚠ separately as conflicts to check. Check a block you need only in the content you got from ops read.
 
-허브 HUB-D 인용과 역사 D 헤더의 1:1 조회는 코어의 `harness_decisions.parse/canonical`을 재사용한다. unit 결정은 해당 unit의 D 번호 공간을 유지한다. 과거 헤더·ID·본문을 정규화해 다시 쓰지 않는다. `--archive`는 **명시적으로 선언된 `DECISIONS.archive.md`** 요청이며 주 파일 실패의 폴백이 아니다.
+The 1:1 lookup between HUB-D citations and historical D headers of the hub reuses the core's `harness_decisions.parse/canonical`. A unit's decisions keep that unit's own D numbering. Do not rewrite past headers, IDs or bodies into a normalized form. `--archive` is a request for **an explicitly declared `DECISIONS.archive.md`**, not a fallback for a failure of the main file.
 
-SESSION_LOG 최신 2–3블록만 브리핑한다. 요약 라벨이 있으면 사용하고 없으면 목표 라벨을 사용한다. 둘 다 없는 역사 블록은 확인 가능한 범위로만 요약하며 원문을 수정하지 않는다.
+Brief only the latest 2–3 blocks of SESSION_LOG. Use the `요약` (summary) label if there is one, otherwise the `목표` (goal) label. Summarize a historical block that has neither only as far as you can verify, and do not change the original.
 
-### 6단계 — 레지스트리 스캔 기록
+### Step 6 — the registry scan record
 
-ops scan이 남긴 스캔 보고서(`REGISTRY.md`, 위치는 배치가 정한다)는 기존 관측의 스냅샷이다. v2 첫 줄의 revision/header와 `## Drift`의 registration 형식을 해석한다. 현재 registry revision과 다르거나 형식이 불명이면 unknown으로 보고한다. 기존 기록과 현재 실측을 구별하며, 정기 실행이 설정돼 있는지나 실제 실행 상태를 이 기록만으로 보장하지 않는다.
+The scan report that ops scan left (`REGISTRY.md`; the layout decides where) is a snapshot of an earlier observation. Read the revision/header on its v2 first line and the registration format under `## Drift`. If it differs from the current registry revision or the format is unclear, report unknown. Keep the existing record apart from what you measure now, and do not claim from this record alone that a scheduled run is set up or actually running.
 
-opener는 스캔을 실행하지 않는다. ops scan·스킬 링크 생성기를 자동 실행하지 않는다. root handoff와 unit handoff를 혼동하거나 스캔 보고서에서 후보 경로를 찾아 본문을 여는 것도 금지한다.
+The opener does not run a scan. Do not run ops scan or the skill link generator on your own. It is also forbidden to mix up root handoff and unit handoff, or to find candidate paths in the scan report and open bodies from them.
 
-## 검토 큐와 브리핑
+## The review queue and the briefing
 
-검토 큐의 `[ ]`만 최대 5개 표시하고 사용자 확인 전에 완료·삭제하지 않는다. 큐 읽기 실패는 빈 큐와 구별한다. 검토 큐 파일은 코어 안에 두지 않는다. 필수 필드는 미해결 충돌·검토요청 보고서·현재 목표·다음 할 일·진행 중 브랜치·열린 질문·주요 결정·마지막 세션 요약의 8개다. 허브는 허브 신호와 기준 비교를 더해 9개다.
+Show at most 5 `[ ]` items of the review queue, and do not complete or delete them before the user confirms. Tell a failure to read the queue apart from an empty queue. The review queue file is not kept inside the core. There are 8 required fields: unresolved conflicts, reports awaiting review, current goal, next steps, branches in progress, open questions, main decisions and last session summary. The hub adds hub signals and the basis comparison, which makes 9.
 
-sm-brief 출력의 `{{...}}`만 실제 근거에 따라 채운다. 확인하지 않은 경고를 없음으로 바꾸지 않는다. 다음 할 일은 인식된 `- [ ] ` / `* [ ] ` 중 최대 5개, 항목당 110자로 제한하고 나머지는 정본 포인터로 묶는다. 브리핑에 남은 판단 자리가 있으면 미완성이다.
+Fill in only the `{{...}}` in the sm-brief output, from actual evidence. Do not turn a warning you did not check into "none". Limit the next steps to at most 5 recognized `- [ ] ` / `* [ ] ` items of 110 characters each, and bundle the rest into a pointer to the source document. A briefing with a judgment place left open is not finished.
 
-이 스킬은 프로젝트 세션 브리핑이다. 정기 발송 브리핑 같은 별도 자동화를 opener 개선으로 간주하지 않는다. ops status는 포트폴리오 관측이며 이 스킬의 서술형 세션 복원을 대신하지 않는다. 자세한 구분은 `references/ops-status-vs-opener.md`를 필요할 때만 읽는다.
+This skill is a briefing for a project session. Do not treat separate automation, such as a briefing sent on a schedule, as an improvement of the opener. ops status observes the portfolio and does not replace the narrative session restore of this skill. Read `references/ops-status-vs-opener.md` for the details only when you need them.
+
+<!-- translated-from: SKILL.ko.md sha256:7f8a2a37897b93c7 -->

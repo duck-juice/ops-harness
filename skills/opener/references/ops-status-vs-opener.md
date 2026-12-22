@@ -1,27 +1,29 @@
-# opener와 ops status의 역할 구분
+# How the opener and ops status divide the work
 
-## 핵심 차이
+## The main differences
 
-| 항목 | opener | `ops status` |
+| Item | opener | `ops status` |
 |---|---|---|
-| 목적 | 현재 세션의 프로젝트 맥락 복원 | 전체 ops 포트폴리오의 주의 신호 탐색 |
-| 범위 | 현재 작업 디렉토리 또는 허브 인계 문서 | registry의 전체 unit |
-| 근거 | AGENTS, CONTEXT, DECISIONS, 최근 SESSION_LOG | registry와 unit의 실측 git·handoff·CONTEXT/SESSION 신호 |
-| 결과 | 목표·완료·다음 할 일·결정·최근 흐름 | dirty·stale·drift·no-context·경고·holding 요약 |
-| 다음 행동 | 세션 작업을 시작 | 상세가 필요한 unit을 골라 opener/show로 진입 |
+| Purpose | Restore the project context of the current session | Look for signals that need attention across the whole ops portfolio |
+| Scope | The current working directory or the hub handoff documents | Every unit in the registry |
+| Evidence | AGENTS, CONTEXT, DECISIONS, the latest SESSION_LOG | The registry, and git, handoff and CONTEXT/SESSION signals measured in the units |
+| Result | Goal, done, next steps, decisions, recent course | A summary of dirty, stale, drift, no-context, warnings and holding |
+| Next action | Start the session's work | Pick the unit that needs detail and go into it with opener/show |
 
-## 호출 원칙
+## Rules for calling
 
-- 본체는 코어의 ops status 명령이다(이 파일이 아니라 opener 스킬 디렉터리의 실제 경로 기준 `../../bin/ops status`). 읽기 전용 CLI 상태판이며 파일이나 스캔 보고서를 수정하지 않는다.
-- AI가 ops status 요청을 받으면 이 CLI를 실행한 뒤 원문 전체가 아니라 핵심 신호를 요약한다.
-- 현재 CLI 실행을 별도 AI 스킬, TUI, 또는 이미 연결된 외부 알림 자동화라고 표현하지 않는다. `--json` 출력을 다른 도구가 소비하는 것은 별도 연결 작업이다. **자동화·연동의 존재 여부는 현재 설정과 실제 실행 대상을 확인한 뒤에만 말한다.**
-- 추천 흐름: ops status로 우선순위를 고른 뒤 해당 unit에서 opener 또는 `../../bin/ops status show <unit>`로 깊게 들어간다.
+- The real thing is the core's ops status command (`../../bin/ops status`, relative to the real path of the opener skill directory, not of this file). It is a read-only command-line status board and changes neither files nor the scan report.
+- When an AI is asked for ops status, it runs this command and then summarizes the main signals, not the whole output.
+- Do not describe the current command as a separate AI skill, a TUI or an external notification that is already connected. Having another tool consume the `--json` output is separate integration work. **Say whether automation or an integration exists only after checking the current configuration and what actually runs.**
+- Recommended flow: set priorities with ops status, then go deeper into that unit with the opener or `../../bin/ops status show <unit>`.
 
-## 출력 가독성 원칙
+## Rules for readable output
 
-- 기본 출력은 좁은 터미널과 메시지 복사를 고려한 compact 그룹형이어야 한다.
-- 기본 브리핑에는 전체 unit 표를 넣지 말고 `dirty`, `stale`, `drift`, `no-context`, 경고 수와 주요 unit 이름을 먼저 보여준다.
-- 긴 holding은 전부 나열하지 말고 상위 몇 개만 표시하며, 나머지는 `show <unit>`으로 안내한다.
-- 전체 unit을 보는 `--all` 조회는 표 형식이 적합하다.
-- `show <unit>`은 목표·다음 할 일·최근 세션을 포함한 상세 형식으로 유지한다.
-- JSON 출력은 사람이 읽는 기본 형식과 분리하고, 소비자 연동용 계약으로 취급한다.
+- The default output should be compact and grouped, with narrow terminals and copying into messages in mind.
+- Do not put a table of all units in the default briefing; show `dirty`, `stale`, `drift`, `no-context`, the number of warnings and the main unit names first.
+- Do not list every long holding; show only the first few and point to `show <unit>` for the rest.
+- A table suits the `--all` view, which shows every unit.
+- Keep `show <unit>` in a detailed form with the goal, the next steps and the recent sessions.
+- Keep the JSON output apart from the default form that people read, and treat it as a contract for tools that consume it.
+
+<!-- translated-from: ops-status-vs-opener.ko.md sha256:336db434d3bc112e -->

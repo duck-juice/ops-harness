@@ -4,6 +4,9 @@ The Korean file is written first. The English file follows it line for line and 
 file it was translated from, so a change to the source fails here until someone looks at the translation again.
 What a line-for-line translation must keep is checked too: headings, lists and tables in the same places, the
 same commands in code blocks, and the same code spans on each line.
+
+Skills come in the same pairs (SKILL.ko.md, SKILL.md and what is under references/). Agents read the English file.
+A skill has no language switch, and its code blocks keep the handoff labels, because the program reads those.
 """
 import hashlib
 import re
@@ -13,7 +16,11 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / 'lib'))
+from harness_config import default_labels  # noqa: E402
+
 DOCS = REPO / 'docs'
+SKILLS = REPO / 'skills'
 README = REPO / 'README.md'
 SOURCE_SUFFIX = '.ko.md'
 HANGUL = re.compile('[ᄀ-ᇿ㄰-㆏가-힣]')
@@ -28,17 +35,40 @@ DOC_REFERENCE = re.compile(r'docs/[A-Za-z0-9-]+(?:\.ko)?\.md')
 PAIRED_REFERENCE = re.compile(r'(?:README|docs/[A-Za-z0-9-]+)(?:\.ko)?\.md')
 # Korean texts outside the pairs that name a document: they point to the Korean one.
 KOREAN_TEXT_DIRS = ('templates', 'skills')
+# Korean words a skill's code block may keep: labels and values the handoff tools read or write.
+HANDOFF_WORDS = tuple(sorted(set(default_labels().values()) | {
+    '**합의:**', '**결정:**', '**기각/보류:**', '**이유:**', '**상태:** 유효', '**완료:**', '**미완료:**', '**검증:**'},
+    key=len, reverse=True))
 
 
 def translation_of(source):
     return source.with_name(source.name[:-len(SOURCE_SUFFIX)] + '.md')
 
 
-def pairs():
+def documents():
     """(source, translation) for the README and every document under docs/."""
     found = [(REPO / ('README' + SOURCE_SUFFIX), README)]
     found.extend((source, translation_of(source)) for source in sorted(DOCS.glob('*' + SOURCE_SUFFIX)))
     return found
+
+
+def skills():
+    """(source, translation) for every text under skills/."""
+    return [(source, translation_of(source)) for source in sorted(SKILLS.rglob('*' + SOURCE_SUFFIX))]
+
+
+def pairs():
+    return documents() + skills()
+
+
+def title(path):
+    return path.relative_to(REPO).as_posix()
+
+
+def without_handoff_words(text):
+    for word in HANDOFF_WORDS:
+        text = text.replace(word, '')
+    return text
 
 
 def stamp_of(source):
@@ -100,13 +130,17 @@ class DocumentLanguageTests(unittest.TestCase):
         self.assertTrue(sources)
         self.assertEqual(sorted(name[:-len(SOURCE_SUFFIX)] + '.md' for name in sources),
                          [name for name in names if not name.endswith(SOURCE_SUFFIX)])
+        texts = [path for path in sorted(SKILLS.rglob('*')) if path.is_file()]
+        self.assertEqual(texts, sorted(path for pair in skills() for path in pair))
+        self.assertEqual(sorted(path.name for path in SKILLS.iterdir()),
+                         sorted(source.parent.name for source, _ in skills() if source.name == 'SKILL.ko.md'))
         for source, translation in pairs():
-            with self.subTest(source=source.name):
+            with self.subTest(source=title(source)):
                 self.assertTrue(source.is_file(), '%s is missing' % source.name)
                 self.assertTrue(translation.is_file(), '%s is missing' % translation.name)
 
     def test_both_files_open_with_the_language_switch(self):
-        for source, translation in pairs():
+        for source, translation in documents():
             expected = SWITCH % (translation.name, source.name)
             for path in (source, translation):
                 with self.subTest(path=path.name):
@@ -116,7 +150,7 @@ class DocumentLanguageTests(unittest.TestCase):
 
     def test_translation_carries_the_stamp_of_its_source(self):
         for source, translation in pairs():
-            with self.subTest(translation=translation.name):
+            with self.subTest(translation=title(translation)):
                 name, digest = STAMP.match(body_and_stamp(translation)[1]).groups()
                 self.assertEqual(name, source.name)
                 self.assertEqual(digest, stamp_of(source),
@@ -126,27 +160,32 @@ class DocumentLanguageTests(unittest.TestCase):
 
     def test_translation_follows_the_source_line_for_line(self):
         for source, translation in pairs():
-            with self.subTest(translation=translation.name):
+            with self.subTest(translation=title(translation)):
                 korean, english = source_lines(source), body_and_stamp(translation)[0]
                 self.assertEqual(len(english), len(korean))
                 for number, (ours, theirs) in enumerate(zip(kinds(korean), kinds(english)), 1):
-                    self.assertEqual(theirs, ours, '%s line %d' % (translation.name, number))
+                    self.assertEqual(theirs, ours, '%s line %d' % (title(translation), number))
 
     def test_code_blocks_keep_the_same_commands(self):
         for source, translation in pairs():
             korean, english = source_lines(source), body_and_stamp(translation)[0]
             shapes = kinds(korean)
-            self.assertIn('code', shapes, source.name)
+            if (source, translation) in documents():
+                self.assertIn('code', shapes, source.name)
             for number, (shape, ours, theirs) in enumerate(zip(shapes, korean, english), 1):
                 if shape != 'code':
                     continue
-                with self.subTest(translation=translation.name, line=number):
+                with self.subTest(translation=title(translation), line=number):
                     # A line the source writes without Korean is the same line. One whose only Korean sits in
                     # <placeholders> keeps everything around them. Comments and example values are translated.
                     if not HANGUL.search(ours):
                         self.assertEqual(theirs, ours)
                     elif not HANGUL.search(without_placeholders(ours)):
                         self.assertEqual(without_placeholders(theirs), without_placeholders(ours))
+                    if (source, translation) in skills():
+                        self.assertEqual([word for word in HANDOFF_WORDS if word in theirs],
+                                         [word for word in HANDOFF_WORDS if word in ours])
+                        theirs = without_handoff_words(theirs)
                     self.assertIsNone(HANGUL.search(theirs))
 
     def test_each_line_keeps_its_code_spans(self):
@@ -155,7 +194,7 @@ class DocumentLanguageTests(unittest.TestCase):
             for number, (shape, ours, theirs) in enumerate(zip(kinds(korean), korean, english), 1):
                 if shape == 'code' or shape.startswith('fence'):
                     continue
-                with self.subTest(translation=translation.name, line=number):
+                with self.subTest(translation=title(translation), line=number):
                     kept = {span for span in spans(ours) if not HANGUL.search(span)}
                     translated = {span for span in spans(ours) if HANGUL.search(span)}
                     found = set(spans(theirs))
@@ -167,19 +206,39 @@ class DocumentLanguageTests(unittest.TestCase):
         # Korean stays only where the program reads it (a code span) and in the language switch.
         for source, translation in pairs():
             english = body_and_stamp(translation)[0]
+            switch = SWITCH_LINE if (source, translation) in documents() else None
             for number, (shape, line) in enumerate(zip(kinds(english), english), 1):
-                if number - 1 == SWITCH_LINE or shape == 'code':
+                if number - 1 == switch or shape == 'code':
                     continue
-                with self.subTest(translation=translation.name, line=number):
+                with self.subTest(translation=title(translation), line=number):
                     self.assertIsNone(HANGUL.search(SPAN.sub('', line)))
 
     def test_source_is_in_korean(self):
         for source, _ in pairs():
-            with self.subTest(source=source.name):
-                self.assertRegex(source_lines(source)[4], HANGUL)
+            with self.subTest(source=title(source)):
+                self.assertRegex('\n'.join(source_lines(source)[:5]), HANGUL)
+
+    def test_skills_answer_in_the_users_language(self):
+        for source, translation in skills():
+            if source.name != 'SKILL.ko.md':
+                continue
+            with self.subTest(skill=source.parent.name):
+                self.assertIn('사용자에게는 사용자의 언어로 답한다.', source.read_text(encoding='utf-8'))
+                self.assertIn("Answer the user in the user's language.", translation.read_text(encoding='utf-8'))
+
+    def test_skill_headers(self):
+        """name is the folder's name in both languages; the description fits what the agents show (1024 characters)."""
+        for source, translation in skills():
+            if source.name != 'SKILL.ko.md':
+                continue
+            for path in (source, translation):
+                with self.subTest(path=title(path)):
+                    lines = path.read_text(encoding='utf-8').split('\n')
+                    self.assertEqual((lines[0], lines[1], lines[3]), ('---', 'name: ' + path.parent.name, '---'))
+                    self.assertRegex(lines[2], r'\Adescription: "[^"\\]{20,1000}"\Z')
 
     def test_each_readme_lists_the_documents_in_its_own_language(self):
-        source, translation = pairs()[0]
+        source, translation = documents()[0]
         listed = {path: [span for line in lines if line.startswith('- `docs/')
                          for span in SPAN.findall(line)[:1]]
                   for path, lines in ((source, source_lines(source)), (translation, body_and_stamp(translation)[0]))}

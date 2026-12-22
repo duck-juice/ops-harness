@@ -1,223 +1,227 @@
 ---
 name: setup
-description: "허브를 처음 만든 뒤 한 번 여는 세팅 세션. 환경 점검, 쓰는 에이전트 확인, 프로젝트 모으기와 등록, 첫 기록, 완료 표시를 사용자와 대화로 진행한다."
+description: "Use once after a hub is first made, or when the user asks to set up the hub or register a project. A conversation that checks the environment, asks which agents are used, gathers and registers projects, writes the first record and marks setup as done."
 ---
 
 # session-setup
 
-`init`으로 막 만든 허브를 실제로 쓸 수 있는 상태로 만드는 대화다. 상대는 이 체계를 처음 보는 사람이다. 용어(unit, 등록부, 인계 문서, 민감도)는 처음 나올 때 한 줄로 풀어 말하고, 사용자에게는 unit 대신 "프로젝트"라고 부른다. 명령 출력(JSON)을 그대로 붙이지 않고 뜻만 전한다.
+This is the conversation that turns a hub just made by `init` into one that can really be used. The other side is someone seeing this system for the first time. Explain each term (unit, registry, handoff documents, sensitivity) in one line when it first comes up, and say "project" to the user instead of unit. Do not paste command output (JSON); tell the user what it means.
 
-## 실행 파일 위치
+Answer the user in the user's language. Use the handoff labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
 
-아래 명령의 `../../bin/`은 **이 SKILL.md가 있는 스킬 디렉터리의 실제 경로(심링크를 해제한 경로) 기준**이다. 스킬 링크로 열었더라도 링크를 해제하면 코어 안의 skills/setup 디렉터리이고, 그 두 단계 위가 코어의 실행 파일 디렉터리다. 코어 폴더 이름을 가정하지 않고 PATH에도 기대지 않는다. helper는 Python shebang을 가진 실행 파일이므로 직접 실행하고 `bash`로 감싸지 않는다.
+## Where the programs are
 
-허브 루트는 `OPS_HUB_ROOT`가 있으면 그 값이고, 없으면 코어 디렉터리의 부모다. 명시한 값이 잘못됐으면 다른 위치로 폴백하지 않는다. 실제 허브 루트(절대 경로)와 프로젝트 폴더(허브 상대 경로)는 `../../bin/ops setup --json` 응답의 `data.hub_root`와 `data.projects_dir`에서 받는다. 폴더 이름을 추측하지 않는다.
+In the commands below, `../../bin/` is relative to **the real path (symlinks resolved) of the skill directory that holds this SKILL.md**. Even when you opened the skill through a skill link, resolving the link leads to the skills/setup directory inside the core, and two levels above it is the core's program directory. Do not assume the name of the core folder and do not rely on PATH. The helpers are executables with a Python shebang, so run them directly and do not wrap them in `bash`.
 
-## 언제 여는가
+The hub root is the value of `OPS_HUB_ROOT` if it is set, otherwise the parent of the core directory. If the given value is wrong, do not fall back to another place. Take the actual hub root (an absolute path) and the projects folder (a path relative to the hub) from `data.hub_root` and `data.projects_dir` in the response of `../../bin/ops setup --json`. Do not guess folder names.
 
-- `../../bin/ops bootstrap --json` 응답의 `data.setup.state`가 `pending`이면 **사용자의 요청을 처리하기 전에** 이 세션을 먼저 제안한다.
-- `data.setup.state`가 `deferred`이면 먼저 권하지 않는다. 사용자가 세팅(또는 프로젝트 등록)을 요청할 때만 연다.
-- `data.setup`이 없으면(세팅이 끝났거나 손으로 설치한 허브) 사용자가 요청할 때만 연다. 이때는 필요한 단계만 한다. 예를 들어 프로젝트 하나를 더 등록하려는 사용자에게는 3·4단계만 한다.
-- 응답 경고에 `W_SETUP_STATE_INVALID`가 있으면 세팅 상태 파일을 읽을 수 없다는 뜻이다. 사용자에게 알리고, 세팅을 이어 갈지 묻는다. 상태 파일을 직접 고치지 않는다(완료나 보류를 기록하면 세팅 명령이 새로 쓴다).
+## When to open it
 
-## 시작
+- If `data.setup.state` in the response of `../../bin/ops bootstrap --json` is `pending`, offer this session **before handling the user's request**.
+- If `data.setup.state` is `deferred`, do not offer it first. Open it only when the user asks for setup (or to register a project).
+- If there is no `data.setup` (setup is done, or the hub was installed by hand), open it only when the user asks. Then do only the steps that are needed. For a user who wants to register one more project, for example, do only steps 3 and 4.
+- If the response has the warning `W_SETUP_STATE_INVALID`, the setup state file cannot be read. Tell the user and ask whether to go on with setup. Do not fix the state file by hand (recording done or later makes the setup command write it anew).
 
-1. `../../bin/ops setup --json`으로 현재 상태와 `hub_root`·`projects_dir`를 확인한다. `data.state`는 `pending`, `deferred`, `done`, `absent`(상태 파일 없음), `invalid`(상태 파일을 읽을 수 없음) 가운데 하나다.
-2. 무엇을 하게 되는지 서너 줄로 알린다. 예:
-   - 이 허브가 제대로 설치됐는지 점검한다.
-   - 지금 가진 프로젝트를 허브의 프로젝트 폴더로 모으고, 이름·용도·민감도를 정해 등록한다.
-   - 첫 기록을 남기고, 매일 쓰는 법을 안내한다. 무언가를 쓰거나 옮길 때마다 먼저 묻는다.
-3. 지금 할지 묻는다. 사용자가 나중에 하겠다고 하면 `../../bin/ops setup --later --confirmed "<사용자가 말한 사유>"`로 기록하고 원래 요청으로 돌아간다. 다시 하고 싶으면 "세팅을 해 줘"라고 말하면 된다고 한 줄로 알린다. 이미 `done`이면 `--later`는 사용법 오류(`E_USAGE`)이므로 쓰지 않는다.
+## Start
 
-## 단계
+1. Check the current state, `hub_root` and `projects_dir` with `../../bin/ops setup --json`. `data.state` is one of `pending`, `deferred`, `done`, `absent` (no state file) and `invalid` (the state file cannot be read).
+2. Say in three or four lines what is going to happen. For example:
+   - Check that this hub is installed properly.
+   - Gather the projects you have now into the hub's projects folder, settle a name, a purpose and a sensitivity for each, and register them.
+   - Leave the first record and explain daily use. I ask first every time something is written or moved.
+3. Ask whether to do it now. If the user wants to do it later, record it with `../../bin/ops setup --later --confirmed "<the reason the user gave>"` and go back to the original request. Say in one line that asking "set up the hub" opens it again. If it is already `done`, `--later` is a usage error (`E_USAGE`), so do not use it.
 
-### 1. 환경 점검
+## Steps
 
-`../../bin/ops self-check`와 `../../bin/ops verify --env-contract`를 실행한다. 둘 다 종료 코드 0이고 `fail`이 없으면 "설치에 문제가 없다"고만 말한다. 경고(`warn`)는 하나씩 쉬운 말로 풀고, 세팅을 막는 것인지 아닌지 구분한다.
+### 1. Environment check
 
-실패는 원인과 고치는 법을 함께 쉬운 말로 설명한다. 사용자가 원하면 고치는 명령을 보여 주고 확인을 받은 뒤 실행한다.
+Run `../../bin/ops self-check` and `../../bin/ops verify --env-contract`. If both end with exit code 0 and there is no `fail`, just say "the installation has no problems". Put each warning (`warn`) in plain words, and say whether it stops setup or not.
 
-| 보이는 것 | 뜻과 안내 |
+Explain a failure in plain words, with its cause and how to fix it. If the user wants it, show the fixing command and run it after confirmation.
+
+| What you see | What it means and what to say |
 |---|---|
-| `E_INTERNAL executor or dependencies unavailable` 또는 AT-31 fail | 허브가 쓰는 Python 환경(실행기)이나 PyYAML이 없다. `../../bin/init`을 다시 실행하면 빠진 것만 만든다. 실행기 파일이 허브 기본 Python 환경(상태 폴더의 venv)을 가리키는데 그 환경을 못 쓰게 됐으면(PyYAML과 pip가 둘 다 확인되지 않거나, 실행 파일이 없거나 끊어진 링크다) `init`은 그 폴더를 지우지 않고 같은 폴더 안의 다른 이름으로 옮겨 두고 새로 만든다. 옮긴 폴더는 `init` 출력에 나오므로 사용자에게 전한다. 확인 명령이 시간 초과이면 `init`은 기존 venv를 건드리지 않고 오류로 끝나니 다시 실행한다. 그 전에 빠진 폴더와 진입 링크는 만들었을 수 있다. 실행기 파일이 외부 Python 경로를 가리키는데 그 Python이 없어졌거나 PyYAML을 불러오지 못하면 `init`은 옵션 없이는 그 파일을 덮어쓰지 않고 멈춘다. 그때는 PyYAML이 있는 Python 경로를 사용자에게 받아 `../../bin/init --executor <python 경로>`로 실행하면 실행기 파일을 그 경로로 바꾼다. 실행기 파일을 손으로 지우거나 고치지 않는다 |
-| AT-32 fail(`missing`) | 허브 정책 파일(허브 루트 `AGENTS.md`)에 필수 문구가 빠졌다. 사용자가 고친 부분을 되돌리거나 코어의 `templates/hub/AGENTS.md`와 견준다. 정책 파일을 사용자 확인 없이 고치지 않는다 |
-| AT-32 fail(`forbidden`) | 정책 파일에 금지된 지시(등록부·인계 문서를 셸로 직접 열라는 문장 등)가 있다. 그 줄을 사용자에게 보여 주고 지울지 묻는다 |
-| `E_REGISTRY_INVALID` | 허브 루트를 찾지 못했거나 등록부·배치 파일이 올바르지 않다. 세팅을 멈추고 오류 문구를 그대로 전한다. 등록부를 직접 열어 고치지 않는다 |
-| 허브 인계 문서 신선도 경고 | 새 허브에서는 기록이 아직 없어서 나온다. 세팅을 막지 않는다. 5단계 첫 기록 뒤에 다시 점검하면 확인할 수 있다 |
-| `REGISTRY.md revision 불일치` 경고 | 등록부 보고서를 아직 만들지 않았거나 등록부가 그 뒤 바뀌었다. 세팅을 막지 않는다. 3단계의 스캔(`../../bin/ops scan --json`)이 보고서를 새로 쓰고, 등록 뒤에는 6단계에서 다시 쓴다 |
-| `정책 스냅샷 없음` 경고 | 정책 파일의 기준 해시를 아직 기록하지 않았다. 세팅을 막지 않는다. 기록(`--record-policy-snapshot`)은 결정 번호가 필요하므로 세팅 중에는 하지 않는다 |
-| `설정 파일 없음` 경고 | 허브 설정 파일 없이 공용 기본값을 쓰고 있다. 새 허브에서는 정상이다 |
-| `메모리 drift 관측` 경고 | 등록부와 디스크가 다르다. 세팅 중에는 대개 프로젝트 폴더에 있는데 아직 등록하지 않은 폴더(3단계 후보)다. 세팅을 막지 않는다 |
+| `E_INTERNAL executor or dependencies unavailable`, or an AT-31 fail | The Python environment the hub uses (the executor) or PyYAML is missing. Running `../../bin/init` again makes only what is missing. If the executor file points to the hub's default Python environment (the venv in the state folder) and that environment has become unusable (neither PyYAML nor pip can be confirmed, or the program is missing or a broken link), `init` does not delete that folder: it moves it to another name in the same folder and makes a new one. The moved folder is listed in the output of `init`, so pass that on to the user. If the check command times out, `init` ends with an error without touching the existing venv, so run it again. Before that it may already have made missing folders and the entry link. If the executor file points to an external Python and that Python is gone or cannot load PyYAML, `init` without options stops instead of overwriting that file. In that case ask the user for the path of a Python that has PyYAML and run `../../bin/init --executor <python path>`, which changes the executor file to that path. Do not delete or edit the executor file by hand |
+| AT-32 fail (`missing`) | The hub policy file (`AGENTS.md` at the hub root) lacks a required phrase. Undo what the user changed, or compare it with the core's `templates/hub/AGENTS.md`. Do not edit the policy file without the user's confirmation |
+| AT-32 fail (`forbidden`) | The policy file has a forbidden instruction (such as a sentence telling the agent to open the registry or handoff documents directly from the shell). Show the user that line and ask whether to delete it |
+| `E_REGISTRY_INVALID` | The hub root was not found, or the registry or the layout file is not valid. Stop setup and pass on the error text as it is. Do not open the registry and fix it yourself |
+| A warning about how fresh the hub handoff documents are | It appears on a new hub because there is no record yet. It does not stop setup. Check again after the first record in step 5 |
+| The warning `REGISTRY.md revision 불일치` (the revision does not match) | The registry report has not been made yet, or the registry changed after it. It does not stop setup. The scan in step 3 (`../../bin/ops scan --json`) writes the report anew, and after registration step 6 writes it again |
+| The warning `정책 스냅샷 없음` (no policy snapshot) | The reference hash of the policy file has not been recorded yet. It does not stop setup. Recording it (`--record-policy-snapshot`) needs a decision number, so do not do it during setup |
+| The warning `설정 파일 없음` (no configuration file) | The hub uses the shared defaults without a configuration file. This is normal on a new hub |
+| The warning `메모리 drift 관측` (drift observed) | The registry and the disk differ. During setup this is usually a folder in the projects folder that is not registered yet (a candidate for step 3). It does not stop setup |
 
-### 2. 쓰는 에이전트와 여는 위치
+### 2. The agents in use and where to open them
 
-1. 어떤 에이전트(Claude Code, Codex 등)를 쓰는지 묻는다.
-2. "에이전트는 항상 허브 루트(`data.hub_root`)에서 연다"를 알린다. 프로젝트 폴더에서 열면 에이전트에 따라 허브 정책과 스킬을 받지 못한다(코어 README의 "에이전트를 여는 위치").
-3. `../../bin/gen-skill-links --dry-run`으로 스킬 링크가 이미 맞는지 본다. 변경 0건이면 그대로 둔다. 바뀔 것이 있으면 무엇이 바뀌는지 보여 주고 확인을 받은 뒤 `--dry-run` 없이 실행한다.
-4. Claude Code는 허브 루트의 `CLAUDE.md`(정책으로 가는 링크)로 정책을 읽는다. `CLAUDE.md`를 "AGENTS.md를 읽어라" 같은 문장으로 바꾸지 말라고 알린다.
-5. Claude Code와 Codex 말고 다른 에이전트를 쓰면 두 가지를 알린다. 이 두 에이전트 밖은 코어가 재지 않았다.
-   - 허브 정책을 읽는지 확인하는 법: 사용자가 `AGENTS.md`에 임의의 표식 한 줄을 넣고, 에이전트에게 도구를 쓰지 말고 그 값을 답하라고 물어본다. 확인한 뒤 사용자가 그 줄을 지운다. 스킬은 에이전트에게 스킬 목록에 `session-manager-opener`가 있는지 물어본다(코어 README의 "에이전트를 여는 위치"). 에이전트가 정책 파일을 고치지 않는다.
-   - 인계 기록의 `--agent`는 소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`로 넘긴다(5단계). 그 에이전트가 쓰는 도구 이름을 지금 물어 두면 5단계에서 그대로 쓴다.
+1. Ask which agents the user uses (Claude Code, Codex and so on).
+2. Say "always open the agent at the hub root (`data.hub_root`)". Opened in a project folder, some agents do not get the hub policy and the skills ("Where to open the agent" in the core README).
+3. See whether the skill links are already right with `../../bin/gen-skill-links --dry-run`. If there are 0 changes, leave them. If something would change, show what changes and, after confirmation, run it without `--dry-run`.
+4. Claude Code reads the policy through `CLAUDE.md` at the hub root (a link to the policy). Tell the user not to replace `CLAUDE.md` with a sentence like "read AGENTS.md".
+5. If the user has an agent other than Claude Code and Codex, say two things. The core has not measured anything beyond these two agents.
+   - How to check that it reads the hub policy: the user puts one line with a marker of their choice in `AGENTS.md` and asks the agent to answer with that value without using tools. After checking, the user deletes the line. For the skills, ask the agent whether `session-manager-opener` is in its skill list ("Where to open the agent" in the core README). The agent does not edit the policy file.
+   - The `--agent` of a handoff record is passed in the lowercase normal form `<tool-name>` or `<tool-name>/<model>` (step 5). Ask now for the tool name that agent uses, and use it as it is in step 5.
 
-### 3. 프로젝트 모으기
+### 3. Gathering projects
 
-1. 어떤 프로젝트가 있고 각각 어디에 있는지 묻는다. 경로만 받고, 폴더 안 파일을 열거나 내용을 훑지 않는다.
-2. 이미 허브의 프로젝트 폴더(`<hub_root>/<projects_dir>`) 아래에 있는데 등록되지 않은 폴더는 `../../bin/ops scan --json` 응답 `data.drift`에서 `kind`가 `registration`인 항목(`path`)으로 찾는다. 이 명령은 상태 폴더의 등록부 보고서만 새로 쓴다. 프로젝트 파일을 바꾸지 않고 내용도 에이전트에게 전하지 않는다(무엇을 관측하는지는 아래 규칙). `init`이 만든 등록부는 프로젝트 폴더 바로 아래를 후보 범위(`meta.scan_boundary`)로 둔다. 응답 `notes`에 `scan_boundary 없음`이 있으면(손으로 설치한 허브 등) 스캔이 등록 후보를 보지 않는다. 그때는 프로젝트 폴더 바로 아래의 폴더 이름 목록만 보여 주고 어느 것을 등록할지 묻는다. 3·4단계에서 폴더를 옮기거나 등록한 뒤 다시 스캔하면 남은 후보를 볼 수 있다. 등록하지 않기로 한 폴더는 이후에도 후보로 남고 점검에서 `메모리 drift 관측` 경고로 보인다고 알린다.
-3. 허브 밖에 있는 폴더는 옮기는 명령을 보여 준다. **폴더 하나마다** 원래 위치와 새 위치를 말하고 확인을 받은 뒤에만 실행한다. 새 위치는 `<hub_root>/<projects_dir>/<폴더 이름>`이고, 폴더 이름은 원래 폴더 이름을 기본으로 한다(4단계의 등록 이름과 같을 필요는 없다). 아래 네 단계를 차례로 하고, 한 단계라도 기대와 다르면 멈춘다. 먼저 사용자가 알려 준 두 경로에서 끝의 `/`를 뗀다. 끝에 `/`가 있으면 `test -L`과 이름 바꾸기가 심링크 자체가 아니라 가리키는 폴더를 본다(이 맥에서 `os.rename("링크/", …)`는 링크가 아니라 가리키는 폴더를 옮기고 링크를 끊긴 채 남긴다). 아래 명령의 `<원래 위치>`와 `<새 위치>`는 끝의 `/`를 뗀 경로다.
+1. Ask which projects there are and where each one is. Take only the paths; do not open files in the folders or skim their contents.
+2. A folder that is already under the hub's projects folder (`<hub_root>/<projects_dir>`) but not registered is found through the entries (`path`) whose `kind` is `registration` in `data.drift` of the `../../bin/ops scan --json` response. This command only writes the registry report in the state folder anew. It does not change project files and does not pass their contents to the agent (what it observes is in the rules below). The registry made by `init` takes what is directly under the projects folder as the candidate scope (`meta.scan_boundary`). If the response `notes` contain `scan_boundary 없음` (no candidate scope, as on a hub installed by hand), the scan does not look for candidates. In that case show only the list of folder names directly under the projects folder and ask which ones to register. After moving or registering folders in steps 3 and 4, scanning again shows the candidates that are left. Say that a folder the user decides not to register stays a candidate and shows up in checks as the warning `메모리 drift 관측` (drift observed).
+3. For a folder outside the hub, show the command that moves it. **For each folder**, say the original place and the new place and run it only after confirmation. The new place is `<hub_root>/<projects_dir>/<folder name>`, and the folder name is the original one by default (it does not have to match the registered name of step 4). Do the four steps below in order, and stop if any of them differs from what is expected. First take the trailing `/` off both paths the user gave. With a trailing `/`, `test -L` and the rename look at the folder a symlink points to instead of the symlink itself (on macOS `os.rename("link/", …)` moves the folder it points to, not the link, and leaves the link broken). `<original place>` and `<new place>` in the commands below are paths with the trailing `/` taken off.
 
-   1. 원래 위치가 실제 폴더인지 먼저 확인한다. 심링크나 파일이면 옮기지 않는다.
+   1. First check that the original place is a real folder. If it is a symlink or a file, do not move it.
 
 ```bash
-test -d "<원래 위치>" && test ! -L "<원래 위치>" && echo folder
+test -d "<original place>" && test ! -L "<original place>" && echo folder
 ```
 
-   `folder`가 나오지 않으면 이번에는 옮기지 않고 사용자에게 알린다. 심링크를 옮기면 가리키는 폴더가 아니라 링크 자체가 옮겨져 상대 경로 링크가 끊긴다. 사용자에게 실제 폴더 위치를 묻거나 그 프로젝트를 건너뛴다.
+   If `folder` does not come out, do not move it this time and tell the user. Moving a symlink moves the link itself, not the folder it points to, and breaks a relative link. Ask the user where the real folder is, or skip that project.
 
-   2. 원래 위치와 허브가 같은 디스크인지 확인한다. 두 숫자가 같아야 같은 디스크다.
+   2. Check that the original place and the hub are on the same disk. They are on the same disk only if the two numbers are equal.
 
 ```bash
-stat -c %d "<원래 위치>" 2>/dev/null || stat -f %d "<원래 위치>"
+stat -c %d "<original place>" 2>/dev/null || stat -f %d "<original place>"
 stat -c %d "<hub_root>/<projects_dir>" 2>/dev/null || stat -f %d "<hub_root>/<projects_dir>"
 ```
 
-   숫자가 다르거나 하나라도 나오지 않으면 이번에는 옮기지 않고 사용자에게 알린다. 다른 디스크 사이에서 `mv`는 이름 바꾸기가 아니라 복사 뒤 원본 삭제로 동작하기 때문이다. 그 프로젝트는 이번에 건너뛴다.
+   If the numbers differ or either one does not come out, do not move it this time and tell the user. Between different disks `mv` is not a rename; it copies and then deletes the original. Skip that project this time.
 
-   3. 새 위치가 없을 때만 이름을 바꿔 옮긴다. `mv`는 쓰지 않는다. `mv -n`은 새 위치가 이미 폴더이면 원본을 그 안에 넣고도 성공으로 끝난다.
-
-```bash
-test ! -e "<새 위치>" && test ! -L "<새 위치>" && python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' "<원래 위치>" "<새 위치>"
-```
-
-   이름 바꾸기는 새 위치 자체를 원본의 자리로 만든다. 새 위치가 비어 있지 않은 폴더나 파일이면, 다른 디스크이면 오류로 멈추고 원본은 그대로다. 새 위치가 검사 뒤에 빈 폴더로 생겼으면 그 자리를 원본이 대신하고 안으로 들어가지 않는다. 어느 경우에도 잃는 것이 없다. 오류가 나면 4번을 하지 않고 그 오류를 그대로 전한다.
-
-   4. 옮긴 뒤 원래 위치가 없어지고 새 위치가 생겼는지 확인한다. `moved`가 나오지 않으면 원래 위치와 새 위치에 무엇이 있는지 사용자에게 알리고, 다시 시도하기 전에 묻는다.
+   3. Move it by renaming, only when the new place does not exist. Do not use `mv`. When the new place is already a folder, `mv -n` puts the original inside it and still ends in success.
 
 ```bash
-test ! -e "<원래 위치>" && test ! -L "<원래 위치>" && test -d "<새 위치>" && test ! -L "<새 위치>" && echo moved
+test ! -e "<new place>" && test ! -L "<new place>" && python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' "<original place>" "<new place>"
 ```
 
-- 옮기기 전에 새 위치에 같은 이름이 있는지 본다. 있으면 멈추고 다른 이름을 묻는다. 덮어쓰거나 합치지 않는다. 이름 바꾸기는 비어 있지 않은 폴더나 파일이 있으면 실패한다. 검사 뒤에 생긴 빈 폴더는 대신하지만 그 안으로 들어가지 않고 잃는 것이 없다.
-- 지우지 않는다. 복사 후 원본 삭제도 하지 않는다. 이동이 실패하면 그 오류를 그대로 전하고 다시 시도하기 전에 묻는다.
-- 원래 위치가 허브 자신이나 허브를 품은 폴더, 허브의 예약 경로(코어, 상태 폴더, 허브 인계 폴더)이면 옮기지 않는다.
-- 옮기면 그 폴더를 가리키던 다른 도구(편집기 최근 목록, 스크립트의 절대 경로, 실행 중인 프로그램)가 끊길 수 있다고 미리 알린다. 사용자가 원래 위치에 두고 싶어 하면 옮기지 않는다. 허브 밖 폴더는 등록할 수 없으므로 그 프로젝트는 이번에 건너뛴다.
+   The rename makes the new place itself the place of the original. If the new place is a non-empty folder or a file, or on another disk, it stops with an error and the original stays as it was. If an empty folder appeared at the new place after the check, the original takes its place and does not go inside it. Nothing is lost in either case. If there is an error, do not do number 4; pass on the error as it is.
 
-### 4. 등록
+   4. After the move, check that the original place is gone and the new place is there. If `moved` does not come out, tell the user what is at the original place and the new place, and ask before trying again.
 
-프로젝트마다 아래를 **하나씩** 묻는다. 사용자가 모르면 괄호 안 기본값을 제안한다.
+```bash
+test ! -e "<original place>" && test ! -L "<original place>" && test -d "<new place>" && test ! -L "<new place>" && echo moved
+```
 
-| 항목 | 등록 키 | 묻는 법 |
+- Before moving, see whether the same name already exists at the new place. If it does, stop and ask for another name. Do not overwrite or merge. The rename fails if there is a non-empty folder or a file. It takes the place of an empty folder that appeared after the check, but does not go inside it, and nothing is lost.
+- Do not delete. Do not copy and then delete the original either. If the move fails, pass on the error as it is and ask before trying again.
+- Do not move a folder that is the hub itself, that contains the hub, or that is a reserved path of the hub (the core, the state folder, the hub handoff folder).
+- Say beforehand that a move can break other tools that pointed to the folder (an editor's recent list, absolute paths in scripts, running programs). If the user wants to leave it where it is, do not move it. A folder outside the hub cannot be registered, so skip that project this time.
+
+### 4. Registration
+
+For each project, ask the items below **one at a time**. If the user does not know, suggest the default in parentheses.
+
+| Item | Registry key | How to ask |
 |---|---|---|
-| 이름 | `name` | 에이전트에게 부를 짧은 이름. 소문자·숫자·하이픈을 권한다(기본: 폴더 이름) |
-| 용도 한 줄 | `purpose` | 이 프로젝트가 무엇인지 한 문장. 에이전트가 프로젝트를 고를 때 이 문장을 본다 |
-| 종류 | `kind` | 보통 `project`(작업하는 프로젝트) 또는 `reference`(참고 자료). 허용 목록은 등록부의 `meta.kinds`가 정한다 |
-| 수명 단계 | `lifecycle` | `active`(지금 작업 중), `inbox`(막 들어와 정리 전), `maintenance`(가끔 손봄), `reference`(참고만), `archived`(끝남), `hazardous`(잘못 건드리면 위험해 조심히 다룸). 기본 `active` |
-| 민감도 | `sensitivity` | 아래 설명 |
-| 읽으면 안 되는 경로 | `do_not_read` | 에이전트가 절대 읽지 말아야 할 하위 폴더나 파일(비밀 키, 개인 자료). 허브 루트 기준 글롭으로 적는다. 예: `<projects_dir>/alpha/secrets/**`. 없으면 뺀다 |
+| Name | `name` | The short name to use with the agent. Lowercase letters, digits and hyphens are recommended (default: the folder name) |
+| One-line purpose | `purpose` | What this project is, in one sentence. The agent looks at this sentence when it picks a project |
+| Kind | `kind` | Usually `project` (a project you work on) or `reference` (reference material). The allowed list is set by `meta.kinds` in the registry |
+| Lifecycle stage | `lifecycle` | `active` (being worked on now), `inbox` (just arrived, not sorted yet), `maintenance` (touched now and then), `reference` (for reference only), `archived` (finished), `hazardous` (dangerous if touched wrongly, so handled with care). Default `active` |
+| Sensitivity | `sensitivity` | See the explanation below |
+| Paths that must not be read | `do_not_read` | Subfolders or files the agent must never read (secret keys, private material). Write them as globs relative to the hub root. For example: `<projects_dir>/alpha/secrets/**`. Leave it out if there are none |
 
-민감도는 이렇게 풀어 말한다.
+Explain sensitivity like this.
 
-- `low`: 남이 봐도 크게 문제없는 것. 에이전트가 인계 문서를 확인 없이 읽는다.
-- `med`: 밖에 나가면 곤란하지만 평소 작업에서는 에이전트가 읽어도 되는 것. 지금은 `low`와 같게 읽고, 목록과 보고에서 구분해 보인다.
-- `high`: 개인 정보, 돈, 비밀 같은 것. 에이전트가 읽을 때마다 무엇을 왜 읽는지 사용자 확인을 받는다. 이 코어는 `high` 프로젝트에 인계 기록(CONTEXT 등)을 쓰지 않는다.
+- `low`: it does not matter much if someone else sees it. The agent reads the handoff documents without asking.
+- `med`: it would be a problem outside, but the agent may read it in everyday work. For now it is read the same way as `low` and is told apart in lists and reports.
+- `high`: private information, money, secrets and the like. Every time the agent reads it, it gets the user's confirmation of what it reads and why. This core does not write handoff records (CONTEXT and so on) for a `high` project.
 
-인계 문서(`handoff_docs`)는 기본으로 `CONTEXT.md`, `DECISIONS.md`, `SESSION_LOG.md` 세 개를 선언한다. 세션을 열고 닫을 때 에이전트가 읽고 쓰는 파일이라고 설명한다. 프로젝트에 이미 에이전트 규칙 파일(`AGENTS.md`)이 있다고 사용자가 말하면 그것도 선언한다.
+By default, declare three handoff documents (`handoff_docs`): `CONTEXT.md`, `DECISIONS.md` and `SESSION_LOG.md`. Explain that these are the files the agent reads and writes when a session opens and closes. If the user says the project already has a file of rules for agents (`AGENTS.md`), declare that too.
 
-경로(`primary_path`)는 이름과 따로 정한다.
+Settle the path (`primary_path`) separately from the name.
 
-- 이미 프로젝트 폴더 아래에 있던 프로젝트(3단계 스캔 후보)의 `primary_path`는 스캔 후보의 `path` 그대로이고 등록 이름과 무관하다. 예를 들어 후보 `<projects_dir>/alpha app`을 이름 `alpha`로 등록해도 경로는 `<projects_dir>/alpha app`이다.
-- 3단계에서 옮긴 프로젝트는 옮긴 위치(새 위치의 허브 상대 경로)다.
-- 폴더가 아직 없는 새 프로젝트만 경로를 새로 정한다. 기본은 `<projects_dir>/<이름>`이다.
+- For a project that was already under the projects folder (a scan candidate of step 3), `primary_path` is the candidate's `path` as it is and has nothing to do with the registered name. For example, even if the candidate `<projects_dir>/alpha app` is registered under the name `alpha`, the path is `<projects_dir>/alpha app`.
+- For a project moved in step 3 it is the place it was moved to (the path of the new place relative to the hub).
+- Only a new project that has no folder yet gets a new path. The default is `<projects_dir>/<name>`.
 
-답을 다 받으면 요약을 보여 준다. 그다음 같은 JSON으로 먼저 검사한다. 등록 내용은 stdin의 JSON 객체 하나다.
-
-```bash
-printf '%s\n' '{"name":"alpha","primary_path":"<projects_dir>/alpha","purpose":"합성 예시 프로젝트","kind":"project","lifecycle":"active","sensitivity":"low","handoff_docs":["CONTEXT.md","DECISIONS.md","SESSION_LOG.md"]}' | ../../bin/ops add-unit --json --dry-run --scaffold
-```
-
-`<projects_dir>`는 `../../bin/ops setup --json` 응답의 값으로 바꾼다. 값에 작은따옴표가 들어가면 `printf` 대신 `<<'EOF'` 형태의 heredoc으로 넘긴다. JSON에는 등록부가 아는 키만 넣는다. 모르는 키, 빈 입력, JSON이 아닌 입력은 `E_USAGE`다.
-
-폴더가 아직 없는 새 프로젝트는 먼저 `--dry-run --scaffold`로 무엇이 만들어질지 보여 주고, 확인을 받아 `--scaffold`로 등록한다. 이것이 기본 길이다. `--scaffold`는 폴더가 없을 때 새 폴더를 만든다는 점을 사용자에게 알린다. `--dry-run --scaffold` 응답의 `data.scaffold.would_create`에 만들게 될 폴더와 문서가 실린다. 그 목록에 `primary_path` 폴더 자체가 들어 있으면 그 경로에 폴더가 없어 새로 만들게 된다는 뜻이다. 이미 있는 프로젝트를 등록하려던 것이면 경로가 틀린 것이므로, 새 폴더를 만드는 것이 의도한 것인지 사용자에게 확인한다.
-
-검사가 통과하면 응답 `data.entry`(등록부에 들어갈 줄)를 보여 주고 "이대로 등록할까요?"라고 묻는다. 확인을 받은 뒤에만 `--dry-run`을 빼고 `--confirmed`를 붙여 실행한다.
+When you have all the answers, show a summary. Then check first with that same JSON. The registration is one JSON object on stdin.
 
 ```bash
-printf '%s\n' '<위와 같은 JSON>' | ../../bin/ops add-unit --json --scaffold --confirmed "alpha 등록: 사용자가 요약 확인"
+printf '%s\n' '{"name":"alpha","primary_path":"<projects_dir>/alpha","purpose":"A synthetic example project","kind":"project","lifecycle":"active","sensitivity":"low","handoff_docs":["CONTEXT.md","DECISIONS.md","SESSION_LOG.md"]}' | ../../bin/ops add-unit --json --dry-run --scaffold
 ```
 
-- `--scaffold`는 프로젝트 폴더가 없으면 만들고, 선언한 인계 문서 가운데 템플릿이 있는 것만 없을 때 만든다. 있는 파일은 덮어쓰지 않는다. `high` 프로젝트는 폴더만 만든다. 결과는 `data.scaffold.created`와 `skipped`로 전한다.
-- 응답 `data.written`이 `true`면 등록된 것이다. 이전 등록부는 `data.backup`에 남는다고 알린다.
-- 경고 `W_MISSING_ROOT`는 폴더가 없고 `--scaffold`도 없을 때만 나오며, 폴더 없이 등록됐다는 뜻이다. 폴더가 생기기 전에는 그 프로젝트의 인계 문서를 쓰는 도구가 `E_POLICY_BLOCKED`로 거부한다. 같은 이름으로 `add-unit --scaffold`를 다시 실행할 수 없다(`duplicate normalized name`). 이때 할 수 있는 일과 하지 않는 일은 다음과 같다.
-  - 할 수 있는 일: 사용자가 등록한 경로에 폴더를 직접 만들거나 3단계의 이동으로 기존 폴더를 그 경로에 옮긴다. 등록은 그대로 둔다. 폴더가 생기면 선언한 인계 문서 가운데 없는 것은 기록 도구로만 만든다(`CONTEXT.md`는 `../../bin/sm-context-write <CONTEXT.md 절대경로> --agent '<AI명>' --init`). 에이전트가 폴더를 대신 만들지 않고, 명령이 필요하면 보여 주기만 한다.
-  - 하지 않는 일: 등록부를 직접 고치지 않는다. 다른 이름으로 다시 등록하지 않는다. 인계 문서를 셸로 만들지 않는다.
+Replace `<projects_dir>` with the value in the `../../bin/ops setup --json` response. If a value contains a single quote, pass it with a heredoc in the form `<<'EOF'` instead of `printf`. Put only keys the registry knows into the JSON. An unknown key, empty input or input that is not JSON is `E_USAGE`.
 
-오류가 오면 우회하지 않고 뜻을 설명한다.
+For a new project that has no folder yet, first show what would be made with `--dry-run --scaffold`, and after confirmation register it with `--scaffold`. This is the default way. Tell the user that `--scaffold` makes a new folder when there is none. `data.scaffold.would_create` in the `--dry-run --scaffold` response lists the folders and documents that would be made. If the `primary_path` folder itself is in that list, there is no folder at that path and a new one would be made. If you meant to register a project that already exists, the path is wrong, so check with the user whether making a new folder is intended.
 
-| 응답 | 흔한 원인과 안내 |
+When the check passes, show `data.entry` from the response (the line that goes into the registry) and ask "shall I register it like this?". Only after confirmation, take off `--dry-run`, add `--confirmed` and run it.
+
+```bash
+printf '%s\n' '<the same JSON as above>' | ../../bin/ops add-unit --json --scaffold --confirmed "register alpha: the user confirmed the summary"
+```
+
+- `--scaffold` makes the project folder if there is none, and of the declared handoff documents makes only those that have a template and do not exist. It does not overwrite existing files. For a `high` project it makes only the folder. Pass on the result from `data.scaffold.created` and `skipped`.
+- If `data.written` in the response is `true`, it is registered. Say that the previous registry is kept at `data.backup`.
+- The warning `W_MISSING_ROOT` comes only when there is no folder and no `--scaffold` either, and means it was registered without a folder. Until the folder exists, the tools that write that project's handoff documents refuse with `E_POLICY_BLOCKED`. `add-unit --scaffold` cannot be run again with the same name (`duplicate normalized name`). What to do and what not to do then:
+  - What you can do: the user makes the folder at the registered path, or an existing folder is moved to that path with the move of step 3. Leave the registration as it is. Once the folder exists, make a declared handoff document that is missing only with the record tools (`CONTEXT.md` with `../../bin/sm-context-write <absolute path of CONTEXT.md> --agent '<AI name>' --init`). The agent does not make the folder for the user; if a command is needed, it only shows it.
+  - What you do not do: do not edit the registry directly. Do not register it again under another name. Do not make handoff documents from the shell.
+
+If an error comes, do not work around it; explain what it means.
+
+| Response | Common causes and what to say |
 |---|---|
-| `E_REGISTRY_INVALID`(메시지가 `registry text shape is not editable`로 시작) | unit 값이 아니라 등록부 파일의 글자 모양 때문에 끼울 수 없다. 편집할 수 있는 모양은 LF 줄 끝, 최상위 블록 매핑, `units`는 블록 목록이거나 빈 `[]`다. 값을 바꿔 다시 시도하지 않고 사용자에게 알린다. 등록부 모양은 사람이 고친다 |
-| `E_REGISTRY_INVALID`(그 밖) | 같은 이름이나 같은 경로가 이미 있음, 예약 경로(코어, 상태 폴더 등)와 겹침, 거부 영역 안의 경로(기본 거부 목록이 프로젝트 폴더를 덮으면 `unit primary path is default denied`), 허용 목록에 없는 종류·수명 단계·민감도. 어느 값이 의심되는지 사용자와 하나씩 바꿔 `--dry-run`을 다시 한다 |
-| `E_USAGE` | JSON 모양이나 키가 틀렸거나, 값에 줄바꿈이 있거나, `--confirmed`가 빠졌거나 1~200자 한 줄이 아니다. 명령을 고쳐 다시 검사한다 |
-| `E_BOUNDS_EXCEEDED` | 입력 JSON(64 KiB 상한)이나 등록부가 크기·개수 상한을 넘거나, 새 프로젝트를 더하면 bootstrap 응답이 상한을 넘는다. 값을 줄인다. 프로젝트 수 때문이면 사용자에게 알린다 |
-| `E_POLICY_BLOCKED` | 등록은 `--scaffold`가 없어도 경로와 선언한 인계 문서가 보호 판정을 통과해야 한다. 흔한 원인은 셋이다. (1) 경로가 심링크 등으로 허브 밖이나 예약 경로, 다른 프로젝트 안으로 이어진다. (2) 경로가 폴더가 아닌 파일이다. 이 둘은 그 경로를 쓰지 않고 다른 경로를 사용자와 정한다. (3) 읽으면 안 되는 경로(`do_not_read`)나 등록부의 기본 거부 목록이 프로젝트 폴더나 선언한 인계 문서를 덮는다. 기본 거부 목록이 프로젝트 폴더 자체를 덮는 경우만 이 행이 아니라 `E_REGISTRY_INVALID`(`unit primary path is default denied`)로 끝난다. 나머지 경우(`do_not_read`가 폴더나 문서를 덮음, 기본 거부 목록이 문서만 덮음)는 오류 문구가 `handoff path is denied`로 같으므로 문구로 가르지 못한다. 같은 JSON에서 `handoff_docs`만 `[]`로 바꿔 `--dry-run`을 다시 해 본다(등록하지 않는다). 통과하면 문서만 막힌 것이다. 글롭을 하위 폴더로 좁히거나(예: `<projects_dir>/alpha/secrets/**`), 그 문서를 인계 문서로 선언하지 않는다. 같은 문구로 다시 막히면 프로젝트 폴더 자체가 거부 범위(예: `<projects_dir>/alpha/**`)이므로 문서를 빼도 소용없다. 글롭을 하위 폴더로 좁히거나 다른 경로를 사용자와 정한다 |
-| `E_INTERNAL` | 오류 문구로 구분한다. `registry lock is held by another writer`는 다른 등록이 지금 진행 중이라는 뜻이다(잠금 파일이 남아 있는 것만으로는 나지 않는다). `registry changed …`는 등록부가 그사이 바뀌었다. 등록부를 바꾼 뒤 확인에 실패하면 이전 등록부로 되돌리고, 되돌리지 못했으면 메시지가 그렇다고 적는다. 그때는 세팅을 멈추고 사용자에게 알린다(이전 등록부는 백업 파일에 있다). 그 밖은 실행기나 예상 밖 실패이므로 1단계 점검으로 돌아간다 |
+| `E_REGISTRY_INVALID` (the message starts with `registry text shape is not editable`) | The entry cannot be inserted because of the text shape of the registry file, not because of the unit's values. The editable shape is LF line ends, a block mapping at the top level, and `units` as a block list or an empty `[]`. Do not change values and try again; tell the user. A person fixes the shape of the registry |
+| `E_REGISTRY_INVALID` (anything else) | The same name or path already exists, the path overlaps a reserved path (the core, the state folder and so on), the path is in a denied area (if the default deny list covers the project folder, `unit primary path is default denied`), or a kind, lifecycle stage or sensitivity is not in the allowed list. With the user, change the doubtful values one at a time and run `--dry-run` again |
+| `E_USAGE` | The shape or a key of the JSON is wrong, a value has a line break, or `--confirmed` is missing or not a single line of 1–200 characters. Fix the command and check again |
+| `E_BOUNDS_EXCEEDED` | The input JSON (limit 64 KiB) or the registry goes over a size or count limit, or adding the new project takes the bootstrap response over its limit. Shorten the values. If the number of projects is the cause, tell the user |
+| `E_POLICY_BLOCKED` | Even without `--scaffold`, registration needs the path and the declared handoff documents to pass the protection checks. There are three common causes. (1) The path leads outside the hub, into a reserved path or into another project, through a symlink for example. (2) The path is a file, not a folder. In these two cases, do not use that path; settle on another path with the user. (3) A path that must not be read (`do_not_read`) or the registry's default deny list covers the project folder or a declared handoff document. Only the case where the default deny list covers the project folder itself ends with `E_REGISTRY_INVALID` (`unit primary path is default denied`) instead of this row. In the other cases (`do_not_read` covers the folder or a document, or the default deny list covers only documents) the error text is the same, `handoff path is denied`, so the text does not tell them apart. In the same JSON, change only `handoff_docs` to `[]` and run `--dry-run` again (this does not register). If it passes, only a document is blocked. Narrow the glob to a subfolder (for example `<projects_dir>/alpha/secrets/**`), or do not declare that document as handoff. If it is blocked again with the same text, the project folder itself is in the denied range (for example `<projects_dir>/alpha/**`), and leaving documents out does not help. Narrow the glob to a subfolder, or settle on another path with the user |
+| `E_INTERNAL` | Tell the cases apart by the error text. `registry lock is held by another writer` means another registration is running now (a leftover lock file alone does not cause it). `registry changed …` means the registry changed in the meantime. If the check after changing the registry fails, the previous registry is put back, and if it could not be put back the message says so. In that case stop setup and tell the user (the previous registry is in the backup file). Anything else is an executor or unexpected failure, so go back to the check in step 1 |
 
-등록부가 그사이 바뀌어 실패했으면 `../../bin/ops bootstrap --json`으로 현재 목록을 다시 받은 뒤 `--dry-run`부터 다시 한다. 잠금 오류가 나면 잠시 뒤 다시 시도한다. 되풀이되면 잠금을 쥔 다른 실행이 아직 살아 있는 것이므로, 잠금 파일(상태 폴더 원장의 `registry.lock`)을 지우지 말고 사용자에게 알린다. 6단계의 완료 표시(`../../bin/ops setup --complete`)나 나중에 하기(`--later`)가 `setup state is being written by another run`으로 실패한 경우도 같다.
+If it failed because the registry changed in the meantime, get the current list again with `../../bin/ops bootstrap --json` and start over from `--dry-run`. For a lock error, try again after a moment. If it repeats, another run that holds the lock is still alive, so do not delete the lock file (`registry.lock` in the ledger of the state folder); tell the user. The same goes when marking done (`../../bin/ops setup --complete`) or later (`--later`) in step 6 fails with `setup state is being written by another run`.
 
-### 5. 첫 기록
+### 5. The first record
 
-closer와 같은 도구로 허브 인계 문서에 세팅 결과를 남긴다. 위치는 `../../bin/sm-handoff-target <허브 루트> --hub`가 출력한 파일별 경로다.
+Leave the result of setup in the hub handoff documents with the same tools as the closer. The place is the path for each file that `../../bin/sm-handoff-target <hub root> --hub` prints.
 
-기록 도구는 `--agent`를 허브 설정의 에이전트 정책(`handoff.agents`)으로 판정한다(코어 README의 세션 라벨 규칙).
+The record tools judge `--agent` by the agent policy of the hub configuration (`handoff.agents`) (the session label rule in the core README).
 
-- 내장 계열(`claude`, `codex`, `hermes`, `antigravity`, `grok`, `openai`)의 에이전트는 평소 이름을 그대로 넘겨도 된다. 그 밖의 에이전트는 `--agent`에 소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`을 넘긴다(예: `example-tool/gpt-9.1`). 다른 도구가 `Example Tool (Claude Opus 9.2)`처럼 자유 표기를 넘기면 괄호 안의 계열로 잘못 기록되므로 반드시 정규형을 쓴다. 아래 1·2번에 같은 값을 쓴다.
-- 쓰기 전에 2번 명령에 `--dry-run`을 붙여 같은 본문으로 실행해 받아들여지는지 본다(`../../bin/sm-logblock <SESSION_LOG.md 절대경로> --agent '<AI명>' --title '첫 세팅' --dry-run`, 파일은 바뀌지 않는다). 종료 코드 0이면 1번부터 진행한다. 오류 문구가 소문자 정규형을 안내하면 넘긴 값이 정규형이 아닌 것이니 고쳐 다시 확인한다.
-- 종료 코드 3이고 오류 문구가 `handoff.agents.families`를 안내하면 이 허브가 계열을 닫아 둔 것이다(`handoff.agents.policy: closed`). 사용자에게 사실대로 알리고, 허브 설정의 `handoff.agents.families`에 이 계열을 더해 달라고 요청한다. 설정 파일은 사람이 고친다. 에이전트가 고치지 않는다. 첫 기록을 건너뛰고 6단계(완료 표시)로 넘어간다. 세팅 완료는 첫 기록 없이도 된다. 기록 도구의 우회 옵션(`--force-unknown` 등)은 쓰지 않는다. 그렇게 쓴 블록은 이후 검사에서 실패한다.
+- An agent of a built-in family (`claude`, `codex`, `hermes`, `antigravity`, `grok`, `openai`) may pass its usual name as it is. Any other agent passes the lowercase normal form `<tool-name>` or `<tool-name>/<model>` to `--agent` (for example `example-tool/gpt-9.1`). If another tool passes free text such as `Example Tool (Claude Opus 9.2)`, it is wrongly recorded as the family in the parentheses, so always use the normal form. Use the same value in numbers 1 and 2 below.
+- Before writing, run the command of number 2 with `--dry-run` and the same body to see whether it is accepted (`../../bin/sm-logblock <absolute path of SESSION_LOG.md> --agent '<AI name>' --title 'First setup' --dry-run`; the file does not change). If the exit code is 0, go on from number 1. If the error text points to the lowercase normal form, the value you passed is not in that form, so fix it and check again.
+- If the exit code is 3 and the error text points to `handoff.agents.families`, this hub has closed its families (`handoff.agents.policy: closed`). Tell the user the facts and ask them to add this family to `handoff.agents.families` in the hub configuration. A person edits the configuration file; the agent does not. Skip the first record and go on to step 6 (marking done). Setup can be completed without the first record. Do not use the record tools' bypass options (`--force-unknown` and the like). A block written that way fails later checks.
 
-1. `../../bin/sm-context-write <CONTEXT.md 절대경로> --agent '<AI명>'`에 의도 JSON을 넘긴다. 등록한 프로젝트를 완료로, 사용자가 말한 다음 할 일을 할 일로 더한다. 목표 교체는 closer의 `expected` 규칙을 따를 때만 한다.
+1. Pass the intent JSON to `../../bin/sm-context-write <absolute path of CONTEXT.md> --agent '<AI name>'`. Add the registered projects as done and the next steps the user mentioned as next. Replace the goal only when you follow the closer's `expected` rule.
 
 ```json
-{"append":{"done":["- [x] 첫 세팅: 프로젝트 2개 등록(alpha, beta)"],"next":["- [ ] alpha 작업 이어 가기"]}}
+{"append":{"done":["- [x] First setup: registered 2 projects (alpha, beta)"],"next":["- [ ] Continue the work on alpha"]}}
 ```
 
-2. `../../bin/sm-logblock <SESSION_LOG.md 절대경로> --agent '<AI명>' --title '첫 세팅'`에 세션 본문을 넘긴다. 필드는 closer와 같다(목표·완료·미완료·결정·검증·요약). 검증에는 1단계 점검 결과를, 미완료에는 건너뛴 프로젝트와 이유를 적는다.
-3. `../../bin/sm-logblock <SESSION_LOG.md 절대경로> --check --top 1`로 새 블록을 확인한다.
+2. Pass the session body to `../../bin/sm-logblock <absolute path of SESSION_LOG.md> --agent '<AI name>' --title 'First setup'`. The fields are the same as the closer's (`목표` goal, `완료` done, `미완료` not done, `결정` decisions, `검증` checks, `요약` summary). Under `검증` write the result of the check in step 1, and under `미완료` the skipped projects and why.
+3. Check the new block with `../../bin/sm-logblock <absolute path of SESSION_LOG.md> --check --top 1`.
 
-쓰기 전에 무엇을 남길지 보여 주고 확인을 받는다. 허브 인계 문서가 없다는 오류가 나면 새로 만들지 말고 `../../bin/init`을 다시 실행하자고 제안한다(있는 파일은 건너뛰고 빠진 것만 만든다).
+Before writing, show what will be recorded and get confirmation. If an error says the hub handoff documents are missing, do not make them yourself; suggest running `../../bin/init` again (it skips existing files and makes only what is missing).
 
-### 6. 완료 표시
+### 6. Marking done
 
-1. `../../bin/ops scan --json`을 다시 실행해 등록부 보고서를 새로 쓴다. 4단계 등록으로 등록부가 바뀌어 3단계에서 쓴 보고서가 낡았기 때문이다(그대로 두면 점검에 `REGISTRY.md revision 불일치` 경고가 남는다). 상태 폴더의 보고서만 쓰므로 확인 없이 한다. 이번 세팅에서 등록한 프로젝트가 하나도 없으면 이 단계는 건너뛰어도 된다.
-2. `../../bin/ops setup --complete --confirmed "<한 줄 요약>"`으로 끝났다고 기록한다. 요약은 200자 이하 한 줄이다. 요약에는 등록한 프로젝트 수와 점검 결과만 넣고 비밀 값이나 문서 본문을 넣지 않는다. 이후 bootstrap은 세팅 신호를 싣지 않는다.
+1. Run `../../bin/ops scan --json` again to write the registry report anew. The registration in step 4 changed the registry, so the report from step 3 is out of date (left as it is, checks keep the warning `REGISTRY.md revision 불일치`, a revision mismatch). It writes only the report in the state folder, so do it without asking. If no project was registered in this setup, you may skip this step.
+2. Record that setup is finished with `../../bin/ops setup --complete --confirmed "<one-line summary>"`. The summary is one line of 200 characters or fewer. Put only the number of registered projects and the check result in it, no secret values or document text. After this, bootstrap no longer carries the setup signal.
 
-### 7. 매일 쓰는 법
+### 7. Daily use
 
-세 줄로 안내하고 끝낸다.
+Explain it in three lines and finish.
 
-1. 에이전트는 허브 폴더(`data.hub_root`)에서 연다.
-2. 하려는 일을 말한다. 프로젝트 이름을 넣으면 에이전트가 그 프로젝트의 기록을 찾아 이어 간다.
-3. 끝낼 때 "마무리해 줘"라고 말하면 에이전트가 다음 세션을 위해 기록을 남긴다.
+1. Open the agent in the hub folder (`data.hub_root`).
+2. Say what you want to do. If you name a project, the agent finds that project's records and carries on.
+3. When you are done, say "wrap up", and the agent leaves a record for the next session.
 
-## 규칙
+## Rules
 
-- 질문은 한 번에 하나만 한다. 답을 받기 전에 다음 질문으로 넘어가지 않는다.
-- 쓰기와 이동은 건별로 확인을 받는다. 한 번 받은 확인을 다른 프로젝트나 다른 동작에 재사용하지 않는다.
-- `../../bin/ops scan`이 상태 폴더의 보고서를 새로 쓰는 것은 확인 없이 해도 된다(프로젝트 파일은 건드리지 않는다).
-- 세팅 중에는 프로젝트 파일 내용을 읽지 않는다. 폴더 이름과 사용자가 말해 준 것만 쓴다.
-- `../../bin/ops scan`도 파일 내용을 에이전트에게 전하지 않는다. 폴더 이름, 선언한 인계 문서가 있는지, 등록된 git 프로젝트의 변경 여부만 본다. 변경 여부는 git이 작업 트리 상태를 확인해(`git status`) 얻고 파일은 바꾸지 않는다. `high` 프로젝트는 허브 설정으로 켠 경우에만 이 확인을 한다. 사용자가 물으면 이대로 설명한다.
-- 등록부 파일을 직접 열거나 고치지 않는다. 등록은 `../../bin/ops add-unit` 하나로만 하고, 현재 목록은 `../../bin/ops bootstrap --json`으로 본다.
-- 오류 응답이 오면 우회하지 않는다. 다른 경로로 같은 일을 하거나 파일을 손으로 만들지 않고, 오류의 뜻과 다음 선택지를 설명한다.
-- 사용자가 중간에 그만두자고 하면 그때까지 한 일을 짧게 말하고, 다시 열면 이어 갈 수 있다고 알린다. 상태를 `done`으로 바꾸지 않는다.
+- Ask only one question at a time. Do not go on to the next question before you have the answer.
+- Get confirmation for each write and each move. Do not reuse one confirmation for another project or another action.
+- `../../bin/ops scan` may write its report in the state folder without asking (it does not touch project files).
+- During setup, do not read the contents of project files. Use only folder names and what the user told you.
+- `../../bin/ops scan` does not pass file contents to the agent either. It looks only at folder names, whether the declared handoff documents exist and whether a registered git project has changes. For the changes, git checks the state of the work tree (`git status`) and does not change files. For a `high` project this check runs only when the hub configuration turns it on. If the user asks, explain it just like this.
+- Do not open or edit the registry file directly. Register only with `../../bin/ops add-unit`, and see the current list with `../../bin/ops bootstrap --json`.
+- When an error response comes, do not work around it. Do not do the same thing through another path or make files by hand; explain what the error means and what the choices are.
+- If the user wants to stop partway, say briefly what has been done so far and that opening it again carries on from there. Do not change the state to `done`.
 
-## 중간에 끊겼을 때
+## If it was interrupted
 
-다시 열면 처음부터 다시 묻지 않는다.
+When it is opened again, do not ask everything from the start.
 
-1. `../../bin/ops setup --json`으로 상태를 본다. `done`이면 세팅은 끝난 것이다.
-2. `../../bin/ops bootstrap --json`의 `data.units`로 이미 등록된 프로젝트를 확인한다.
-3. 등록된 프로젝트와 사용자가 말한 목록을 견줘 남은 것을 보여 주고, 어디서부터 이어 갈지 묻는다. 이미 옮긴 폴더를 다시 옮기거나 이미 등록한 프로젝트를 다시 등록하지 않는다.
+1. Look at the state with `../../bin/ops setup --json`. If it is `done`, setup is finished.
+2. Check which projects are already registered in `data.units` of `../../bin/ops bootstrap --json`.
+3. Compare the registered projects with the list the user gave, show what is left, and ask where to carry on. Do not move a folder that was already moved or register a project that is already registered.
 
-## 완료 보고
+## Final report
 
-점검 결과, 옮긴 폴더(원래 위치 → 새 위치), 등록한 프로젝트와 민감도, 건너뛴 프로젝트와 이유, 남긴 기록의 위치, 세팅 상태를 짧게 보고한다. 하지 않은 일을 했다고 쓰지 않는다.
+Report briefly: the check result, the folders moved (original place → new place), the registered projects and their sensitivity, the skipped projects and why, where the record was left, and the setup state. Do not write that you did something you did not do.
 
-5단계에서 허브가 계열을 닫아 두어 첫 기록을 건너뛰었으면 "첫 기록은 남기지 못했고, 이 에이전트로 인계 기록을 쓰려면 허브 설정의 `handoff.agents.families`에 계열을 더해야 한다(코어 README의 세션 라벨 규칙)"를 보고에 넣는다. 세션을 마칠 때의 인계 기록(closer)도 같은 이유로 쓰지 못한다고 함께 알린다.
+If the first record was skipped in step 5 because the hub has closed its families, put this in the report: "the first record could not be written; to write handoff records with this agent, its family has to be added to `handoff.agents.families` in the hub configuration (the session label rule in the core README)". Also say that the handoff record at the end of a session (the closer) cannot be written for the same reason.
+
+<!-- translated-from: SKILL.ko.md sha256:5f3094e221857989 -->

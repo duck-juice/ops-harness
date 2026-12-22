@@ -15,6 +15,8 @@
 
 스킬 목록에 세팅 스킬(`session-manager-setup` 또는 `setup`)이 보이지 않으면 허브 루트의 `.agents/skills/session-manager-setup/SKILL.md`를 직접 읽고 그대로 따른다. 세션을 여는 스킬과 닫는 스킬도 같은 방식으로 `.agents/skills/session-manager-opener/SKILL.md`와 `.agents/skills/session-manager-closer/SKILL.md`를 읽는다.
 
+허브 명령이 오류로 끝나 원인을 모르거나 사용자가 허브 점검을 요청하면 `./ops doctor --json`으로 진단한다. 이 명령은 아무것도 쓰지 않는다. 고치는 순서는 진단 스킬(`session-manager-doctor` 또는 `doctor`)을 따른다.
+
 ## 읽기 경계
 
 - 등록부, 생성된 등록부 보고서, 인계 문서를 셸 명령(cat, head, less, sed 등)으로 직접 열지 않는다. 같은 정보는 `./ops` 명령이 경계를 지켜 돌려준다.

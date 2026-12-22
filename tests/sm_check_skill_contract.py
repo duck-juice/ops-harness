@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""opener·closer·setup SKILL.md 정적 계약 점검(직접 실행형, test_sm_check_skill_contract.py가 감싼다).
+"""opener·closer·setup·doctor 스킬 정적 계약 점검(직접 실행형, test_sm_check_skill_contract.py가 감싼다).
+
+한국어 문구는 정본 SKILL.ko.md에서 본다. 실행 파일 규칙은 영어 번역 SKILL.md에서도 본다(번역의 줄·코드 조각 대응은
+test_doc_languages.py가 본다).
 
 - 실행 파일은 스킬 디렉터리 실제 경로 기준 `../../bin/`으로만 부른다. 그 경로의 파일이 실제로 있다.
 - 인자를 붙인 ops·sm-* 호출(코드 스팬·코드 블록)은 모두 그 접두를 쓴다. 코어 폴더 이름을 적지 않는다.
@@ -18,6 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 SKILLS = REPO / 'skills'
 PREFIX = '../../bin/'
 RULE = '이 SKILL.md가 있는 스킬 디렉터리의 실제 경로(심링크를 해제한 경로) 기준'
+RULE_EN = 'the real path (symlinks resolved) of the skill directory that holds this SKILL.md'
 COMMAND = re.compile(r'^(?:ops|sm-[a-z0-9-]+)(?:\s|$)')
 SPAN = re.compile(r'`([^`\n]+)`')
 PASS = 0
@@ -48,8 +52,8 @@ def invocations(text):
     return items
 
 
-def bin_contract(name, text, skill_dir):
-    check(name + ': ../../bin 규칙 문장', RULE in text)
+def bin_contract(name, text, skill_dir, rule=RULE):
+    check(name + ': ../../bin 규칙 문장', rule in text)
     check(name + ': 코어 폴더 이름 없음', '.ops-' + 'harness' not in text)
     bare = [item for item in invocations(text) if COMMAND.match(item) and ' ' in item]
     check(name + ': 인자 있는 ops·sm-* 호출은 접두 사용', not bare, repr(bare[:3]))
@@ -64,8 +68,8 @@ def bin_contract(name, text, skill_dir):
     return tools
 
 
-opener_path = SKILLS / 'opener' / 'SKILL.md'
-closer_path = SKILLS / 'closer' / 'SKILL.md'
+opener_path = SKILLS / 'opener' / 'SKILL.ko.md'
+closer_path = SKILLS / 'closer' / 'SKILL.ko.md'
 opener = opener_path.read_text(encoding='utf-8')
 closer = closer_path.read_text(encoding='utf-8')
 
@@ -104,7 +108,7 @@ for phrase in ('O_EXCL', 'lock_timeout_seconds', 'max+1', 'CONTEXT.archive.md',
     check('closer v2 %r' % phrase, phrase in closer)
 
 # 세팅 스킬: 같은 실행 파일 규칙, 등록은 add-unit 하나, 건별 확인, 본문 무열람, 상태 기록 명령.
-setup_path = SKILLS / 'setup' / 'SKILL.md'
+setup_path = SKILLS / 'setup' / 'SKILL.ko.md'
 setup = setup_path.read_text(encoding='utf-8')
 check('setup: 머리말 name', re.search(r'\A---\nname: setup\ndescription: "[^"\n]+"\n---\n', setup) is not None)
 setup_tools = bin_contract('setup', setup, setup_path.parent)
@@ -260,6 +264,25 @@ for phrase in ('Claude Code와 Codex 말고 다른 에이전트', '임의의 표
                '`session-manager-opener`가 있는지', '에이전트가 정책 파일을 고치지 않는다',
                '소문자 정규형 `<도구이름>` 또는 `<도구이름>/<모델>`', '(5단계)'):
     check('setup 다른 에이전트 안내 %r' % phrase, phrase in step2)
+
+# 진단 스킬: 읽기 전용 진단, 건별 확인, 손으로 고치지 않기.
+doctor_path = SKILLS / 'doctor' / 'SKILL.ko.md'
+doctor = doctor_path.read_text(encoding='utf-8')
+check('doctor: ops 호출', 'ops' in bin_contract('doctor', doctor, doctor_path.parent))
+for phrase in (PREFIX + 'ops doctor --json', '아무것도 쓰지 않는다', '확인을 받은 뒤에만 실행한다', '재사용하지 않는다',
+               '실행기 파일을 손으로 고치거나 지우지 않는다', '에이전트가 열거나 고치지 않는다', 'pull --ff-only',
+               '프로젝트 파일과 인계 문서의 내용을 읽지 않는다'):
+    check('doctor 문구 %r' % phrase, phrase in doctor)
+sys.path.insert(0, str(REPO / 'lib'))
+from hub_doctor import ITEMS  # noqa: E402
+rows = re.findall(r'^\| `([a-z-]+)` \| ', doctor, re.M)
+check('doctor: 항목 표가 ops doctor의 항목과 같음', tuple(rows[1:]) == ITEMS, repr(rows))
+
+# 에이전트가 읽는 영어판도 같은 실행 파일 규칙을 지키고 같은 도구를 부른다.
+for name, tools in (('opener', opener_tools), ('closer', closer_tools), ('setup', setup_tools), ('doctor', ['ops'])):
+    path = SKILLS / name / 'SKILL.md'
+    english = bin_contract(name + ' (en)', path.read_text(encoding='utf-8'), path.parent, RULE_EN)
+    check(name + ' (en): 정본과 같은 도구', english == tools, repr(english))
 
 print('skill_contract: PASS %d / FAIL %d' % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

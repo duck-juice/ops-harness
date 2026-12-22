@@ -262,9 +262,11 @@ class DocumentLanguageTests(unittest.TestCase):
             korean = path == source
             for alt, place in pictures:
                 with self.subTest(readme=path.name, picture=place):
+                    self.assertEqual(bool(HANGUL.search(alt)), korean)
+                    if place == 'docs/images/demo.gif':  # one video for both languages
+                        continue
                     self.assertEqual(place.endswith('.ko.svg'), korean)
                     picture = (REPO / place).read_text(encoding='utf-8')
-                    self.assertEqual(bool(HANGUL.search(alt)), korean)
                     self.assertEqual(bool(HANGUL.search(picture)), korean)
                     # The text for people who cannot see the picture is the same in both places.
                     self.assertIn('>%s</desc>' % alt, picture)

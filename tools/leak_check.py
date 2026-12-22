@@ -24,6 +24,9 @@
 경로 세그먼트, 따옴표 안 단독 값, 식별자 위치(name:, unit=, --unit, context, read, show 뒤)에서만 일치시킨다.
 나머지 값은 대소문자를 무시하고 [A-Za-z0-9_-]가 아닌 곳을 경계로 일치시키며 NFC와 NFD를 모두 본다.
 보고할 때 값은 첫 글자, 끝 글자, 길이만 보이게 가린다.
+
+UTF-8 글이 아닌 파일은 모두 FAIL이다. 허용 목록에 정확한 경로와 내용의 SHA-256을 함께 적은 파일만 통과하고,
+통과한 파일도 바이트 안의 글자에는 차단 목록을, GIF의 글자 블록에는 모든 규칙을 적용한다. 화면에 그려진 글자는 보지 못한다.
 """
 import argparse
 import fnmatch
@@ -47,9 +50,13 @@ DEFAULTS_FILE = HERE.parent / 'lib' / 'layout.defaults'
 DEFAULT_GIT = '/usr/bin/git'
 BLOCKLIST_ENV = 'OPS_LEAK_BLOCKLIST'
 
-# digest는 허용 목록 대조용 주소 지문이다. 가린 값이 드러나지 않게 출력에는 넣지 않는다.
+# digest는 허용 목록 대조용 지문(주소 또는 글이 아닌 파일의 내용)이다. 가린 값이 드러나지 않게 출력에는 넣지 않는다.
 Finding = namedtuple('Finding', 'level rule path line sample digest', defaults=('',))
 ALLOW_EMAIL = re.compile(r'email=[0-9a-f]{32}')
+ALLOW_BINARY = re.compile(r'binary=[0-9a-f]{32}-[0-9a-f]{32}')
+BINARY_RULE = 'binary-or-non-utf8'
+# GIF 반복 재생 블록. 글자를 담지 않는다.
+GIF_LOOPS = (b'NETSCAPE2.0', b'ANIMEXTS1.0')
 
 SYNTHETIC_HASHES = frozenset(('0123abc', 'deadbeef', 'cafe123', 'abc1234', '1234567'))
 EXAMPLE_DOMAINS = ('example.com', 'example.org', 'example.net')
@@ -89,6 +96,47 @@ def mask(value, limit=40):
 
 def email_digest(address):
     return hashlib.sha256(address.encode('utf-8')).hexdigest()[:32]
+
+
+def binary_digest(data):
+    """내용 전체의 sha256. 허용 목록도 검사를 받으므로 긴 해시 규칙에 걸리지 않게 32자리씩 나눠 적는다."""
+    digest = hashlib.sha256(data).hexdigest()
+    return digest[:32] + '-' + digest[32:]
+
+
+def gif_texts(data):
+    """GIF의 주석, 글자, 응용 프로그램 블록 내용(글자를 담지 못하는 표시 시간과 반복 재생 블록 제외). 구조가 어긋나면 ValueError."""
+    texts = []
+
+    def table(flags):
+        return 3 * (2 << (flags & 7)) if flags & 0x80 else 0
+
+    def blocks(at):
+        parts = []
+        while data[at]:
+            size = data[at]
+            parts.append(data[at + 1:at + 1 + size])
+            at += 1 + size
+        return parts, at + 1
+    try:
+        at = 13 + table(data[10])
+        while data[at] != 0x3B:
+            if data[at] == 0x2C:
+                _, at = blocks(at + 11 + table(data[at + 9]))
+            elif data[at] == 0x21:
+                kind = data[at + 1]
+                parts, at = blocks(at + 2)
+                timing = kind == 0xF9 and [len(part) for part in parts] == [4]
+                loop = kind == 0xFF and len(parts) == 2 and parts[0] in GIF_LOOPS and len(parts[1]) == 3
+                if not timing and not loop:
+                    # 이어 붙인 것과 조각을 모두 본다. 앞 조각은 고정 머리말일 수 있어 뺀 것도 본다.
+                    texts.extend([b''.join(parts), b''.join(parts[1:])] + parts)
+            else:
+                raise ValueError('unknown block')
+    except IndexError:
+        raise ValueError('cut short')
+    texts.append(data[at + 1:])
+    return texts
 
 
 def read_defaults(path=None):
@@ -308,7 +356,8 @@ class Blocklist:
 def load_allow(path):
     """허용 목록: '상대경로<TAB>규칙<TAB>이유'. 경로는 fnmatch 패턴이고 규칙은 이름 또는 '*'다.
 
-    규칙 자리의 'email=<지문>'은 그 주소 하나만 허용한다. 이때 경로는 패턴이 아니라 정확한 파일 경로다.
+    규칙 자리의 'email=<지문>'은 그 주소 하나만, 'binary=<지문>'은 내용이 그대로인 그 파일만 허용한다.
+    이때 경로는 패턴이 아니라 정확한 파일 경로다. 글이 아닌 파일은 지문 없이 허용할 수 없다.
     """
     entries = []
     try:
@@ -322,13 +371,17 @@ def load_allow(path):
         if len(fields) != 3 or not all(f.strip() for f in fields):
             raise UsageProblem('허용 목록 %d줄: 경로<TAB>규칙<TAB>이유 형식이 아닙니다' % number)
         path_field, rule = fields[0].strip(), fields[1].strip()
-        if '=' in rule and (not ALLOW_EMAIL.fullmatch(rule) or re.search(r'[*?\[]', path_field)):
-            raise UsageProblem('허용 목록 %d줄: 정확한 경로와 email=<sha256 앞 32자리>만 쓸 수 있습니다' % number)
+        if rule == BINARY_RULE:
+            raise UsageProblem('허용 목록 %d줄: 글이 아닌 파일은 binary=<sha256>으로만 허용합니다' % number)
+        if '=' in rule and (not (ALLOW_EMAIL.fullmatch(rule) or ALLOW_BINARY.fullmatch(rule)) or re.search(r'[*?\[]', path_field)):
+            raise UsageProblem('허용 목록 %d줄: 정확한 경로와 email=<sha256 앞 32자리> 또는 binary=<sha256 앞 32자리>-<뒤 32자리>만 쓸 수 있습니다' % number)
         entries.append((path_field, rule))
     return entries
 
 
 def is_allowed(finding, allow):
+    if finding.rule == BINARY_RULE:
+        return (finding.path, 'binary=' + finding.digest) in allow
     names = {'*', finding.rule}
     if finding.rule == 'email':
         names.add('email=' + finding.digest)
@@ -390,11 +443,28 @@ class Scanner:
         try:
             text = data.decode('utf-8')
         except UnicodeDecodeError:
-            return [Finding('FAIL', 'binary-or-non-utf8', path, 0, '-')]
+            return [Finding('FAIL', BINARY_RULE, path, 0, '-', binary_digest(data))] + self.scan_binary(path, data)
         findings = self.scan_text(path, text, owner_urls=True)
         if path.lower().endswith('.json'):
             seen = {(f.rule, f.sample, f.digest) for f in findings}
             findings.extend(self.scan_json_values(path, text, seen))
+        return findings
+
+    def scan_binary(self, path, data):
+        """글이 아닌 파일 안의 글자. 허용된 파일에도 적용한다.
+
+        바이트 전체에는 차단 목록만 쓴다(압축된 그림에서는 모양 규칙이 우연히 맞는다).
+        """
+        findings = []
+        if self.blocklist is not None:
+            text = strip_owner_repo_url(data.decode('utf-8', errors='replace'), self.owner)
+            findings.extend(Finding('FAIL', 'blocklist', path, 0, mask(value)) for value in self.blocklist.matches(text))
+        if data[:6] in (b'GIF87a', b'GIF89a'):
+            try:
+                for block in gif_texts(data):
+                    findings.extend(self.scan_text(path, block.decode('utf-8', errors='replace'), decoded=True, owner_urls=True))
+            except ValueError:
+                findings.append(Finding('FAIL', 'gif_structure', path, 0, '-'))
         return findings
 
     def scan_path(self, path):

@@ -2,8 +2,10 @@
 # 경로는 fnmatch 패턴(예: tests/*.py), 규칙은 규칙 이름 또는 '*'다. 이유는 비우지 않는다.
 # 합성 값에만 쓴다. 실제 개인 값은 여기에 적지 않고 저장소 밖 차단 목록으로 막는다.
 # 공개하기로 정한 주소 하나는 규칙 자리에 email=<주소의 sha256 앞 32자리>로 적는다. 그 파일의 그 주소만 허용하고 다른 주소는 계속 막는다.
+# 글이 아닌 파일은 규칙 자리에 binary=<내용의 sha256 앞 32자리>-<뒤 32자리>로 적는다. 경로와 내용이 모두 그대로일 때만 통과한다. 파일을 바꾸면 화면을 다시 보고 고쳐 적는다.
 # 이 파일도 검사 대상이다.
 .github/workflows/ci.yml	long_hex	공개 GitHub Action을 고정하는 커밋 해시(actions/checkout, actions/setup-python)
 LICENSE	email=11972df848ff1e2b4a14eaf62e58ab6d	저작권자가 공개하기로 정한 연락처
 plugins/ops-harness-hub/.claude-plugin/plugin.json	email=11972df848ff1e2b4a14eaf62e58ab6d	플러그인 작성자의 공개 연락처
 .claude-plugin/marketplace.json	email=11972df848ff1e2b4a14eaf62e58ab6d	마켓플레이스 소유자의 공개 연락처
+docs/images/demo.gif	binary=9971156b5399b6f04649e0208a975d32-73b09f6a49c59879d1435a62732823f0	소개 영상. 화면의 글은 합성 이름과 공개 저장소 주소뿐임을 사람이 확인함

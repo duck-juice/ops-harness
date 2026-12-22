@@ -90,6 +90,16 @@ def put(root, relative, text='', binary=False):
     return path
 
 
+def chunk(data):
+    return bytes([len(data)]) + data
+
+
+def gif(extra=b'', delay=8):
+    """A 1x1 looping GIF, with extra blocks before its picture."""
+    return (b'GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xff' + chunk(b'NETSCAPE2.0') + b'\x03\x01\x00\x00\x00' + extra
+            + b'\x21\xf9\x04\x00' + bytes([delay]) + b'\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b')
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix='leak-test-')
@@ -478,6 +488,57 @@ class AllowListTests(Base):
                 allow = put(self.outside, 'bad-address.txt', '%s\t%s\t이유\n' % (path, rule))
                 self.assertEqual(run_tool('--tree', self.tree, '--allow-no-blocklist', '--allow-file', allow).returncode, 2)
 
+    def test_an_allowed_binary_is_those_bytes_at_that_path_only(self):
+        data, changed = gif(), gif(delay=9)
+        entry = 'docs/a.gif\tbinary=%s\t영상\n' % leak_check.binary_digest(data)
+        cases = (('the same bytes at the path', {'docs/a.gif': data}, entry, None),
+                 ('other bytes at the path', {'docs/a.gif': changed}, entry, 'docs/a.gif'),
+                 ('the same bytes at another path', {'docs/a.gif': data, 'docs/b.gif': data}, entry, 'docs/b.gif'),
+                 ('the same name in another folder', {'a.gif': data}, entry, 'a.gif'),
+                 ('no entry', {'docs/a.gif': data}, '# 없음\n', 'docs/a.gif'),
+                 ('an entry for every rule', {'docs/a.gif': data}, 'docs/a.gif\t*\t영상\n', 'docs/a.gif'))
+        for number, (what, files, text, caught) in enumerate(cases):
+            tree = self.base / ('binary%d' % number)
+            for path, content in files.items():
+                put(tree, path, content, binary=True)
+            allow = put(self.outside, 'binary%d.txt' % number, text)
+            with self.subTest(what=what):
+                result = run_tool('--tree', tree, '--allow-no-blocklist', '--allow-file', allow)
+                self.assertEqual(result.returncode, 1 if caught else 0, result.stdout)
+                self.assertEqual([line.split()[1:3] for line in result.stdout.splitlines() if line.startswith('FAIL')],
+                                 [['binary-or-non-utf8', caught]] if caught else [])
+
+    def test_a_binary_entry_needs_an_exact_path_and_the_whole_fingerprint(self):
+        put(self.tree, 'a.gif', gif(), binary=True)
+        digest = leak_check.binary_digest(gif())
+        for path, rule in (('a.gif', 'binary-or-non-utf8'), ('a.gif', 'binary='), ('a.gif', 'binary=' + digest[:32]),
+                           ('a.gif', 'binary=' + digest[:-1]), ('*.gif', 'binary=' + digest), ('?.gif', 'binary=' + digest)):
+            with self.subTest(path=path, rule=rule):
+                allow = put(self.outside, 'bad-binary.txt', '%s\t%s\t이유\n' % (path, rule))
+                self.assertEqual(run_tool('--tree', self.tree, '--allow-no-blocklist', '--allow-file', allow).returncode, 2)
+
+    def test_text_inside_an_allowed_binary_is_still_checked(self):
+        value = 'Secret-Unit'
+        comment = b'\x21\xfe' + chunk(value.encode()) + b'\x00'
+        application = b'\x21\xff' + chunk(b'XMP DataXMP') + chunk(b'by ' + value.encode()) + b'\x00'
+        mail = b'\x21\xfe' + chunk(EMAIL.encode()) + b'\x00'
+        cases = (('nothing', gif(), None), ('a comment', gif(comment), 'blocklist'), ('an application block', gif(application), 'blocklist'),
+                 ('an address in a comment', gif(mail), 'email'), ('text after the end', gif() + b' ' + value.encode(), 'blocklist'),
+                 ('a value right after the block header', gif(b'\x21\xff' + chunk(b'XMP DataXMP') + chunk(value.encode()) + b'\x00'), 'blocklist'),
+                 ('a value cut after the block header', gif(b'\x21\xff' + chunk(b'XMP DataXMP') + chunk(b'Secret-') + chunk(b'Unit') + b'\x00'), 'blocklist'),
+                 ('an address in a loop block', gif(b'\x21\xff' + chunk(b'NETSCAPE2.0') + b'\x03\x01\x00\x00' + chunk(EMAIL.encode()) + b'\x00'), 'email'),
+                 ('an address in a timing block', gif(b'\x21\xf9' + chunk(EMAIL.encode()) + b'\x00'), 'email'),
+                 ('a value cut by a block border', gif(b'\x21\xfe' + chunk(b'Secret-') + chunk(b'Unit') + b'\x00'), 'blocklist'),
+                 ('a file cut short', gif()[:-3], 'gif_structure'), ('another kind of file', b'\xff\x00' + value.encode() + b'\x00', 'blocklist'))
+        for number, (what, data, rule) in enumerate(cases):
+            tree = self.base / ('inside%d' % number)
+            put(tree, 'a.gif', data, binary=True)
+            self.allow = put(self.outside, 'inside.txt', 'a.gif\tbinary=%s\t영상\n' % leak_check.binary_digest(data))
+            with self.subTest(what=what):
+                result = self.scan_blocked(value, tree=tree)
+                self.assertEqual({line.split()[1] for line in result.stdout.splitlines() if line.startswith('FAIL')}, {rule} if rule else set())
+                self.assertNotIn(value, result.stdout)
+
     def test_the_allow_file_in_the_tree_is_itself_checked(self):
         put(self.tree, 'tools/leak_allow.txt', '# 합성\ndocs/a.md\tipv4\t주소 ' + EMAIL + '\n')
         allow = self.tree / 'tools/leak_allow.txt'
@@ -746,7 +807,7 @@ class RepositoryTests(unittest.TestCase):
     @unittest.skipUnless((REPO / 'LICENSE').is_file() and (REPO / '.claude-plugin').is_dir(), 'the root files are not part of this copy')
     def test_the_published_address_passes_only_where_it_is_published(self):
         published = ('LICENSE', '.claude-plugin/marketplace.json', 'plugins/ops-harness-hub/.claude-plugin/plugin.json')
-        allowed = [(path, rule) for path, rule in leak_check.load_allow(leak_check.DEFAULT_ALLOW) if '=' in rule]
+        allowed = [(path, rule) for path, rule in leak_check.load_allow(leak_check.DEFAULT_ALLOW) if rule.startswith('email=')]
         self.assertEqual(sorted(path for path, _ in allowed), sorted(published))
         address = re.search(r'<([^<>]+@[^<>]+)>', (REPO / 'LICENSE').read_text(encoding='utf-8')).group(1)
         self.assertEqual({rule for _, rule in allowed}, {'email=' + leak_check.email_digest(address)})

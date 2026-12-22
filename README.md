@@ -4,6 +4,8 @@
 
 ops-harness is a core that registers many projects (units) in one hub and lets AI agents read them safely and pick up the work where it was left.
 
+![Loose wires gather into one bundle when the hub is installed, a new wire joins when a project is added, an orange knot ties the bundle when the work is wrapped up in Claude Code, and Codex carries on from that knot.](docs/images/demo.gif)
+
 ![An AI agent follows the policy and skills of one hub folder. It uses the ops commands and session tools in core/ to get a briefing and to record its work. It edits project files directly. workspace/ holds the registry and the projects, each with its own CONTEXT, DECISIONS and SESSION_LOG. state/ holds ledgers, logs and backups.](docs/images/overview.svg)
 
 It has five parts.
@@ -438,6 +440,7 @@ python3 -B tools/leak_check.py --git . --blocklist <blocklist> --require-blockli
 ```
 
 - The repository holds only **shape rules** (home paths, email addresses, IPs, host suffixes, tokens, hashes of 40 digits or more, short commit hashes, decision numbers outside the synthetic range (`HUB-D-0001` to `0009`, `9999`), real dates and so on) and the allow list of synthetic values (`tools/leak_allow.txt`).
+- Every file that is not UTF-8 text (pictures, videos) is stopped. Only a file whose exact path and SHA-256 are both in the allow list, as `binary=`, passes, and it is stopped again when its contents change. The text inside the bytes of a passed file is still compared with the blocklist. The checker cannot see words drawn on the screen, so a person looks at the file before adding it.
 - Real personal values (names, accounts, machines and hosts, real unit names, companies and brands) go only into **a blocklist outside the repository**. The format is one value per line, and `#` starts a comment. A value that overlaps an ordinary word can take the `ctx:` prefix; it then matches only as a path segment, as a whole quoted value or in an identifier position. A person builds the list from the registry's unit names, variants of account names (underscore, hyphen, dot), home folder names, machine and host names, and brand and company names. If the blocklist path is inside the tree being checked, the checker refuses it.
 - Each result is one line, `LEVEL rule path:line masked-sample`, and a value shows only its first character, last character and length. Exit codes are 0 (no FAIL), 1 (FAIL found), 2 (usage or I/O error) and 3 (a blocklist is required but missing).
 - The `--git` mode also looks at commit author and committer names and email addresses (only noreply or example domains are allowed), commit messages, branch and tag names, and remote URLs. The public account handle given with `--owner` is an exception only in a noreply address, in a remote URL, and in an author or committer name that is exactly the handle. The committer that GitHub's merge button leaves (`GitHub`, a noreply address) is allowed; the same address as the author is not. Do not put email addresses in commit messages.
@@ -449,7 +452,7 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - The English edition follows the Korean one line for line and carries, on its last line, a hash stamp of the Korean file it was translated from. After changing the Korean edition, bring the English one up to date and then set the stamp to the new value. Until then a test (`tests/test_doc_languages.py`) fails, and its failure message gives the new value.
 - In the JSON that the `ops` commands print, the keys, error codes and error messages are English. Some values are Korean, such as the check names of `ops self-check`.
 - The guidance and errors that `init`, `sm-*` and `gen-skill-links` print for people, and the hub policy and handoff document templates are Korean only in this release.
-- The picture also comes once per language (`docs/images/overview.ko.svg`, `docs/images/overview.svg`).
+- The picture also comes once per language (`docs/images/overview.ko.svg`, `docs/images/overview.svg`). There is one introduction video (`docs/images/demo.gif`), and the words in it are English.
 - A hub that works in English can change the policy wording (see "Policy wording is fixed in Korean" above) and the title and field labels of the handoff documents (`handoff.labels`) in the configuration. The field names and status values of the decision record (DECISIONS) are fixed in Korean.
 
 ## Documents
@@ -465,4 +468,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:96b973596bc5a41e -->
+<!-- translated-from: README.ko.md sha256:c1cb6872c87060be -->

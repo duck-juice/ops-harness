@@ -1,12 +1,14 @@
-#!/bin/bash
+#!/bin/bash -p
 # session-start DATA: the SessionStart hook. Always ends with 0; says nothing outside the hub.
-# Called as `bash -p`, which skips BASH_ENV and functions from the environment.
-exec 2>/dev/null
+# -p skips BASH_ENV and functions from the environment. hooks.json names this file as the command, never a shell:
+# Claude Code before 2.1.139 ignores a hook's args, and a bare shell would run the hook's JSON, which holds the
+# name of the current folder, as a script. Without DATA this ends quietly. The JSON is not needed, so it is not read.
+exec </dev/null 2>/dev/null
 . "${BASH_SOURCE[0]%/*}/hub.sh" || exit 0
 hub=$(hub_saved "${1:-}") || exit 0
 hub=$(cd -P "$hub" && pwd -P) || exit 0
 here=$(pwd -P) || exit 0
-case "$here/" in "$hub"/*) ;; *) exit 0 ;; esac
+inside "$here" "$hub" || exit 0
 trouble='ops-harness-hub: the hub core did not answer. Tell the user once and suggest the ops-harness-hub:doctor skill.'
 hub_core "$hub" && cd "$HUB" || { printf '%s\n' "$trouble"; exit 0; }
 if [[ ! -x "$HUB_BIN/sm-session-start" ]]; then
@@ -14,6 +16,6 @@ if [[ ! -x "$HUB_BIN/sm-session-start" ]]; then
   exit 0
 fi
 text=$(/usr/bin/env -i PATH=/usr/bin:/bin OPS_HUB_ROOT="$HUB" "$HUB_BIN/sm-session-start" \
-  --plugin-version "$(plugin_version)" </dev/null) || text="$trouble"
+  --plugin-version "$(plugin_version)") && [[ -n "$text" ]] || text="$trouble"
 printf '%s\n' "$text"
 exit 0

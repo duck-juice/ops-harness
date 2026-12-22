@@ -7,10 +7,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/bash",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/session-start",
             "args": [
-              "-p",
-              "${CLAUDE_PLUGIN_ROOT}/scripts/session-start",
               "${CLAUDE_PLUGIN_DATA}"
             ],
             "timeout": 5

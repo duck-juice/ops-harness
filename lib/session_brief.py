@@ -1,10 +1,12 @@
 """The text `sm-session-start` prints: which hub this is, its projects and what needs attention.
 
 It goes into an agent's context as it is, so it stays short and carries names only: no purposes and no document
-text. Registry names may hold any character, so control characters and angle brackets are taken out.
+text. Registry names may hold any character, so control characters and angle brackets are taken out and each name
+stands in quotes, with quotes inside it escaped: a name cannot pass for a sentence of this text.
 """
 import sys
 sys.dont_write_bytecode = True
+import json  # noqa: E402
 import os  # noqa: E402
 
 try:
@@ -55,8 +57,8 @@ def notices(root, layout, plugin):
         return lines
     core = core_version()
     if core is None or core.split('.')[:2] != plugin.split('.')[:2]:
-        lines.append('Version: the plugin is %s and the hub core is %s. Tell the user once; ops-harness-hub:doctor shows how '
-                     'to update.' % (plugin, core or 'unknown'))
+        lines.append('Version: the plugin is %s and the hub core is %s. Tell the user once; '
+                     'ops-harness-hub:doctor shows how to update.' % (plugin, core or 'unknown'))
     if core_skills_linked(root, layout):
         lines.append('Skills: the hub also links the same skills (session-manager-*). Use the ops-harness-hub ones; '
                      'ops-harness-hub:doctor removes the doubles.')
@@ -65,7 +67,7 @@ def notices(root, layout, plugin):
 
 def brief(root, plugin=None):
     layout = hub_layout(root)
-    names = [plain(unit.name, MAX_NAME) for unit in load_hub_registry(root).units]
+    names = [json.dumps(plain(unit.name, MAX_NAME), ensure_ascii=False) for unit in load_hub_registry(root).units]
     head = ['This session is inside an ops hub: %s' % plain(root, MAX_ROOT)]
     tail = notices(root, layout, plugin)
     if plugin:

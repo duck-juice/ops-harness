@@ -1,5 +1,7 @@
 """A hub with its own core, and an environment set by a hostile repository, for the plugin tests."""
+import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -57,6 +59,17 @@ class PluginCase(unittest.TestCase):
         return subprocess.run(['/bin/bash', '-p', str(SCRIPTS / name), str(self.data), *map(str, args)],
                               cwd=str(cwd or self.outside), env=dict(os.environ) if env is None else env,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def run_hook(self, *args, cwd, env=None, shell=False):
+        """session-start as Claude Code starts it: by its own path, with the hook's JSON on stdin.
+
+        shell=True is Claude Code before 2.1.139: the command goes through a shell and the args are lost.
+        """
+        script = str(SCRIPTS / 'session-start')
+        argv = ['/bin/sh', '-c', shlex.quote(script)] if shell else [script, *map(str, args)]
+        event = json.dumps({'session_id': 'x', 'cwd': str(cwd), 'hook_event_name': 'SessionStart', 'source': 'startup'})
+        return subprocess.run(argv, cwd=str(cwd), env=dict(os.environ) if env is None else env, input=event,
+                              capture_output=True, text=True, timeout=60)
 
     def second_hub(self):
         """A copy of the hub that a test may break."""

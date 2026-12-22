@@ -43,8 +43,19 @@ class PluginFilesTests(unittest.TestCase):
         (entry,), = (hooks['SessionStart'],)
         self.assertEqual(entry['matcher'], 'startup|clear|compact')
         self.assertEqual(entry['hooks'], [{
-            'type': 'command', 'command': '/bin/bash', 'timeout': 5,
-            'args': ['-p', '${CLAUDE_PLUGIN_ROOT}/scripts/session-start', '${CLAUDE_PLUGIN_DATA}']}])
+            'type': 'command', 'command': '${CLAUDE_PLUGIN_ROOT}/scripts/session-start', 'timeout': 5,
+            'args': ['${CLAUDE_PLUGIN_DATA}']}])
+
+    def test_no_hook_command_is_a_program_that_reads_a_script_from_stdin(self):
+        # Claude Code before 2.1.139 ignores args and runs the command alone, with the hook's JSON on stdin.
+        for event, entries in load(PLUGIN / 'hooks' / 'hooks.json')['hooks'].items():
+            for hook in (hook for entry in entries for hook in entry['hooks']):
+                with self.subTest(event=event):
+                    root, name = hook['command'].rsplit('/', 1)
+                    self.assertEqual(root, '${CLAUDE_PLUGIN_ROOT}/scripts')
+                    script = SCRIPTS / name
+                    self.assertTrue(script.is_file() and os.access(script, os.X_OK), name)
+                    self.assertEqual(script.read_bytes().split(b'\n', 1)[0], b'#!/bin/bash -p')
 
     def test_skills_are_up_to_date(self):
         self.assertEqual(build_plugin.stale(), [], 'run tools/build_plugin.py')

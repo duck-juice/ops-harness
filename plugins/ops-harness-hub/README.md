@@ -11,6 +11,8 @@ claude plugin marketplace add duck-juice/ops-harness
 claude plugin install ops-harness-hub@ops-harness-hub
 ```
 
+Claude Code 2.1.139 or newer is required. In an older version the note at the start of a session does not appear.
+
 After installing, tell Claude Code "set up the hub". If you already have a hub it asks where it is; if not, it shows the commands that make one and runs them after you confirm.
 
 ## What is in it
@@ -30,6 +32,7 @@ After installing, tell Claude Code "set up the hub". If you already have a hub i
 - The commands of the hook and the skills pass none of the shell's environment variables to the core. This keeps the settings of a repository you opened from changing the hub, `PATH` or the temporary folder. For the same reason the review queue named by `SM_REVIEW_REPORTS_PATH` and the shell's proxy settings do not work through the plugin.
 - Nothing runs unless the hub, its core and the `hub-root` file belong to the current user.
 - A repository you trust can register hooks of its own. That is the trust boundary of Claude Code, and this plugin cannot block it.
+- For the same reason, if a repository you trust has `.claude/commands/ops-harness-hub/opener.md` or `.claude/skills/ops-harness-hub:closer/`, Claude Code opens that instead of the skill of this plugin (seen with 2.1.355). When you put someone else's repository into the hub, look into its `.claude/` folder before you trust it.
 - The plugin and the core do not update each other. If the first two numbers of their versions differ, the note at the start of a session says so, and `ops-harness-hub:doctor` shows how to fix it.
 
-<!-- translated-from: README.ko.md sha256:a2a062c08e20636e -->
+<!-- translated-from: README.ko.md sha256:c2e151cb08fca8d5 -->

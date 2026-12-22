@@ -9,6 +9,17 @@ plugin_dir=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # One absolute path, no control characters.
 hub_path_ok() { case "$1" in /*) ;; *) return 1 ;; esac; [[ "$1" != *[[:cntrl:]]* ]]; }
 
+# inside DIR ROOT: DIR (a real path) is ROOT or below it. Folders are compared, not names: on macOS one folder
+# answers to a name in any letter case, and pwd keeps the case it was given.
+inside() {
+  local dir="$1"
+  while [[ -n "$dir" && "$dir" != / ]]; do
+    [[ "$dir" -ef "$2" ]] && return 0
+    dir="${dir%/*}"
+  done
+  return 1
+}
+
 # hub_core DIR: sets HUB (real path) and HUB_BIN (the core's bin). The hub, its core and its entry link's target
 # must belong to the current user, and the core must sit inside the hub. Returns 1 with HUB_ERROR otherwise.
 hub_core() {
@@ -25,7 +36,7 @@ hub_core() {
   [[ -f "$entry" && "${entry##*/}" == ops ]] || return 1
   HUB_BIN=$(cd -P "$(dirname "$entry")" 2>/dev/null && pwd -P) || return 1
   HUB_ERROR='the core is outside the hub'
-  case "$HUB_BIN/" in "$HUB"/*) ;; *) return 1 ;; esac
+  inside "$HUB_BIN" "$HUB" || return 1
   HUB_ERROR='the ops link does not lead to an ops-harness core'
   [[ -f "$HUB_BIN/ops" && ! -L "$HUB_BIN/ops" && -f "$HUB_BIN/../lib/layout.defaults" ]] || return 1
   HUB_ERROR='the hub core belongs to another user'

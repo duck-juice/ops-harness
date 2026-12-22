@@ -14,8 +14,6 @@ It has five parts.
 - The skill link generator (`bin/gen-skill-links`): exposes the hub's skills as relative symlinks in the folders where agents look for them.
 - The Claude Code plugin (`plugins/ops-harness-hub`, optional): gives you the same skills whichever folder you open, and tells you the state of the hub in a few lines when a session opens.
 
-> **Not the same as [bytedance/OpsHarness](https://github.com/bytedance/OpsHarness).** That project, by a different organization, is a root cause analysis (RCA) plugin that has coding agents diagnose microservice incidents from metrics, logs and traces. ops-harness does not diagnose incidents; it is a hub core for registering projects, keeping agents inside read boundaries and handing sessions off.
-
 This repository holds only the core. The registry, the projects and the runtime state live in your own hub folder. Installing is the one line under "Install" below, and the steps that build the same result by hand are under "Install (manual)" (what is left to do is in `docs/next-steps.md`).
 
 The documents and the skills are in English and Korean. The hub policy and handoff document templates, and part of the command output, are Korean only in this release (see "Languages" below).
@@ -443,4 +441,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:dbaa129307692727 -->
+<!-- translated-from: README.ko.md sha256:73ab57c59516026f -->

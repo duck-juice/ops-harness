@@ -145,10 +145,10 @@ step3 = setup[setup.index('### 3. 프로젝트 모으기'):setup.index('### 4. �
 for phrase in ('같은 디스크', 'stat -c %d', 'stat -f %d', '복사 뒤 원본 삭제', '이번에는 옮기지 않',
                '원래 위치가 없어지고 새 위치가 생겼는지', '`mv`는 쓰지 않는다',
                '`mv -n`은 새 위치가 이미 폴더이면 원본을 그 안에 넣고도 성공으로 끝난다',
-               "python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' \"<원래 위치>\" \"<새 위치>\"",
+               "python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' '<원래 위치>' '<새 위치>'",
                '새 위치가 비어 있지 않은 폴더나 파일이면, 다른 디스크이면 오류로 멈추고 원본은 그대로다',
                '안으로 들어가지 않는다', '오류가 나면 4번을 하지 않고',
-               '끝의 `/`를 뗀다', '링크를 끊긴 채 남긴다', '끝의 `/`를 뗀 경로다',
+               '끝의 `/`를 뗀다', '링크를 끊긴 채 남긴다', '끝의 `/`를 뗀 절대 경로다', '**아무 명령에도 넣지 않고 멈춘다**', '큰따옴표로 바꾸지 않는다',
                '비어 있지 않은 폴더나 파일이 있으면 실패한다', '검사 뒤에 생긴 빈 폴더는 대신하지만 그 안으로 들어가지 않고 잃는 것이 없다'):
     check('setup 이동 %r' % phrase, phrase in step3)
 check('setup 이동: 끝의 슬래시 제거 안내가 첫 명령보다 먼저', 0 <= step3.find('끝의 `/`를 뗀다') < step3.find('원래 위치가 실제 폴더인지'))
@@ -157,11 +157,11 @@ blocks = re.findall(r'^```bash\n(.*?)^```', step3, re.M | re.S)
 check('setup 이동: 명령 블록 4개', len(blocks) == 4, repr(len(blocks)))
 check('setup 이동: 명령 블록에 mv 없음', all(re.search(r'(?<![\w-])mv(?![\w-])', block) is None for block in blocks))
 check('setup 이동: 이름 바꾸기 전에 원본 확인과 새 위치 부재 확인',
-      len(blocks) == 4 and 'test -d "<원래 위치>" && test ! -L "<원래 위치>"' in blocks[0]
-      and 'test ! -e "<새 위치>" && test ! -L "<새 위치>" && python3 ' in blocks[2])
+      len(blocks) == 4 and 'test -d \'<원래 위치>\' && test ! -L \'<원래 위치>\'' in blocks[0]
+      and 'test ! -e \'<새 위치>\' && test ! -L \'<새 위치>\' && python3 ' in blocks[2])
 check('setup 이동: 사후 확인은 원본 없음과 새 위치 폴더(링크 아님)',
       len(blocks) == 4 and all(part in blocks[3] for part in (
-          'test ! -e "<원래 위치>"', 'test ! -L "<원래 위치>"', 'test -d "<새 위치>"', 'test ! -L "<새 위치>"', 'echo moved')))
+          'test ! -e \'<원래 위치>\'', 'test ! -L \'<원래 위치>\'', 'test -d \'<새 위치>\'', 'test ! -L \'<새 위치>\'', 'echo moved')))
 check('setup 이동: 확인 순서 폴더 확인, 디스크 확인, 이동, 사후 확인',
       0 <= step3.find('원래 위치가 실제 폴더인지') < step3.find('같은 디스크인지 확인한다') < step3.find('이름을 바꿔 옮긴다')
       < step3.find('옮긴 뒤 원래 위치가 없어지고'))

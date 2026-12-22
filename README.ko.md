@@ -131,7 +131,7 @@ git clone https://github.com/duck-juice/ops-harness.git core && core/bin/init
 
 ## Claude Code 플러그인(선택)
 
-플러그인 `ops-harness-hub`는 같은 스킬 네 개(`ops-harness-hub:setup`, `ops-harness-hub:opener`, `ops-harness-hub:closer`, `ops-harness-hub:doctor`)와 세션 시작 안내를 Claude Code에 더합니다. 여는 폴더와 관계없이 스킬이 보이므로, 자체 git 저장소인 프로젝트 폴더에서 열어도 쓸 수 있습니다. 코어는 들어 있지 않고 허브 안의 코어를 부르며, 코어 0.2.0 이상이 필요합니다. 플러그인 없이도 하네스는 그대로 쓸 수 있습니다.
+플러그인 `ops-harness-hub`는 같은 스킬 네 개(`ops-harness-hub:setup`, `ops-harness-hub:opener`, `ops-harness-hub:closer`, `ops-harness-hub:doctor`)와 세션 시작 안내를 Claude Code에 더합니다. 여는 폴더와 관계없이 스킬이 보이므로, 자체 git 저장소인 프로젝트 폴더에서 열어도 쓸 수 있습니다. 코어는 들어 있지 않고 허브 안의 코어를 부르며, 코어 0.2.0 이상이 필요합니다. Claude Code는 2.1.139 이상이어야 합니다. 플러그인 없이도 하네스는 그대로 쓸 수 있습니다.
 
 ```bash
 claude plugin marketplace add duck-juice/ops-harness
@@ -246,7 +246,7 @@ done
 | `ops scan [--log]` | 등록부 보고서(`state/REGISTRY.md`) 갱신(그 자리에 스캔이 만든 보고서가 아닌 파일이 있으면 바꾸지 않고 `E_INTERNAL`로 실패)과 등록 누락 후보, 인계 문서 drift 관측 |
 | `ops gen-deny` | 등록부의 거부 규칙을 에이전트 설정 파일에 생성(소유 원장과 복구 저널 포함) |
 | `ops self-check [--record-policy-snapshot HUB-D-NNNN]` | 점검 목록과 정책 스냅샷 대조 |
-| `ops doctor [--json]` | 허브 설치의 읽기 전용 진단: 실행기, 배치, 등록부, 설정, 정책 문구, 폴더, 진입 링크, 스킬 링크, 거부 규칙 저널, 버전. `fail`이 있으면 종료 코드 1. 배치나 실행기가 깨졌어도 답함 |
+| `ops doctor [--json]` | 허브 설치의 읽기 전용 진단: 실행기, 배치, 코어 파일, 등록부, 설정, 정책 문구, 폴더와 쓰기 권한, 세팅 상태, 프로젝트 폴더, 허브 인계 문서, 진입 링크, 스킬 링크, 거부 규칙과 저널, Claude Code 설정 파일, 버전. `fail`이 있으면 종료 코드 1. 배치, 실행기, 코어가 깨졌어도 답함 |
 | `ops verify <모드>` | `--core`, `--all`(시험 묶음), `--env-contract [--policy-file <파일>]`(실행기·정책 문구), `--project <unit> --confirmed "<대상·목적>"`(등록된 검증 명령 실행), `--scan --confirmed "<대상·목적>"`(`scan` 두 번 실행 비교) |
 | `ops setup [--json]` | 세팅 상태 조회. `--complete --confirmed "<요약>"`은 완료, `--later --confirmed "<사유>"`는 보류로 기록(아래 "세팅 상태") |
 | `ops add-unit [--json] [--dry-run] [--scaffold] --confirmed "<대상·목적>"` | stdin의 JSON 객체 하나로 unit 하나를 등록부에 더함. 등록부에 쓰는 유일한 명령(아래 "프로젝트 등록") |
@@ -418,7 +418,7 @@ python3 -B tools/leak_check.py --git . --blocklist <차단 목록> --require-blo
 - 저장소에는 **모양 규칙**(홈 경로, 이메일, IP, 호스트 접미사, 토큰, 40자리 이상 해시, 짧은 커밋 해시, 합성 범위(`HUB-D-0001`~`0009`, `9999`) 밖의 결정 번호, 실제 날짜 등)과 합성 값 허용 목록(`tools/leak_allow.txt`)만 둡니다.
 - 실제 개인 값(이름, 계정, 기기·호스트, 실제 unit 이름, 회사·브랜드)은 **저장소 밖 차단 목록**에만 둡니다. 형식은 한 줄에 값 하나이고 `#`은 주석입니다. 일반 단어와 겹치는 값은 `ctx:` 접두를 붙이면 경로 세그먼트, 따옴표 안 단독 값, 식별자 위치에서만 일치합니다. 목록은 등록부의 unit 이름, 계정 이름 변형(밑줄·하이픈·점), 홈 폴더 이름, 기기·호스트 이름, 브랜드·회사 이름을 모아 사람이 만듭니다. 차단 목록 경로가 검사 대상 트리 안에 있으면 검사기가 거부합니다.
 - 결과는 한 줄에 `LEVEL 규칙 경로:줄 가린표본`으로 나오며, 값은 첫 글자, 끝 글자, 길이만 보입니다. 종료 코드는 0(FAIL 없음), 1(FAIL 있음), 2(사용법·입출력 오류), 3(차단 목록이 필요한데 없음)입니다.
-- `--git` 모드는 커밋 작성자·커미터 이름과 이메일(noreply 또는 example 도메인만 허용), 커밋 메시지, 브랜치·태그 이름, 원격 URL도 봅니다. `--owner`로 준 공개 계정 핸들은 noreply 주소, 원격 URL, 핸들과 정확히 같은 작성자·커미터 이름에서만 예외입니다. 커밋 메시지에 이메일을 넣지 마십시오.
+- `--git` 모드는 커밋 작성자·커미터 이름과 이메일(noreply 또는 example 도메인만 허용), 커밋 메시지, 브랜치·태그 이름, 원격 URL도 봅니다. `--owner`로 준 공개 계정 핸들은 noreply 주소, 원격 URL, 핸들과 정확히 같은 작성자·커미터 이름에서만 예외입니다. GitHub의 병합 버튼이 남기는 커미터(`GitHub`, noreply 주소)는 허용하고, 같은 주소가 작성자에 있으면 허용하지 않습니다. 커밋 메시지에 이메일을 넣지 마십시오.
 
 ## 언어
 

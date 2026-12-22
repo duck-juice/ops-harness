@@ -21,14 +21,14 @@ Do this first, whenever `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "$
 
 1. Ask whether the user already has a hub (a folder with an `ops` link, `AGENTS.md` and the core inside). Do not search the disk for one.
 2. If there is a hub, ask for its absolute path.
-3. If there is none, ask where to make it (suggest `ops-harness` in the user's home folder), show the two commands below with the absolute path filled in, say that they download the core from GitHub and make a new hub there, and run them only after confirmation. If the folder already exists and is not empty, stop and ask for another place.
+3. If there is none, ask where to make it (suggest `ops-harness` in the user's home folder), show the two commands below with the absolute path filled in (keep the single quotes; if the path has a quote, `$`, a backtick, a backslash or a control character, stop and ask for another place), say that they download the core from GitHub and make a new hub there, and run them only after confirmation. If the folder already exists and is not empty, stop and ask for another place.
 
 ```bash
-mkdir -p "<hub root>" && git clone https://github.com/duck-juice/ops-harness.git "<hub root>/core"
-"<hub root>/core/bin/init"
+mkdir -p '<hub root>' && git clone https://github.com/duck-juice/ops-harness.git '<hub root>/core'
+'<hub root>/core/bin/init'
 ```
 
-4. Show the path once more and, after confirmation, save it with `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" --set-hub <hub root>`. It is saved in the plugin's own data folder; removing the plugin removes it.
+4. Show the path once more and, after confirmation, save it with `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" --set-hub '<hub root>'`. It is saved in the plugin's own data folder; removing the plugin removes it.
 5. The hub also links the core's skills for Claude Code (`session-manager-*`), so a session at the hub root would list every skill twice. Show what `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" gen-skill-links --claude-core-links off --dry-run` would change, explain that Codex and other agents keep their links, and after confirmation run it without `--dry-run`. `--claude-core-links on` brings them back.
 6. Go on with "When to open it" below. The hub's own state decides whether the rest of setup is still to be done.
 
@@ -52,7 +52,7 @@ mkdir -p "<hub root>" && git clone https://github.com/duck-juice/ops-harness.git
 
 ### 1. Environment check
 
-Run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops self-check` and `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops verify --env-contract`. If both end with exit code 0 and there is no `fail`, just say "the installation has no problems". Put each warning (`warn`) in plain words, and say whether it stops setup or not.
+Run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops self-check` and `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops verify --env-contract`. If both end with exit code 0 and there is no `fail`, just say "no problems in the items checked". Put each warning (`warn`) in plain words, and say whether it stops setup or not.
 
 Explain a failure in plain words, with its cause and how to fix it. If the user wants it, show the fixing command and run it after confirmation.
 
@@ -82,12 +82,12 @@ Explain a failure in plain words, with its cause and how to fix it. If the user 
 
 1. Ask which projects there are and where each one is. Take only the paths; do not open files in the folders or skim their contents.
 2. A folder that is already under the hub's projects folder (`<hub_root>/<projects_dir>`) but not registered is found through the entries (`path`) whose `kind` is `registration` in `data.drift` of the `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops scan --json` response. This command only writes the registry report in the state folder anew. It does not change project files and does not pass their contents to the agent (what it observes is in the rules below). The registry made by `init` takes what is directly under the projects folder as the candidate scope (`meta.scan_boundary`). If the response `notes` contain `scan_boundary 없음` (no candidate scope, as on a hub installed by hand), the scan does not look for candidates. In that case show only the list of folder names directly under the projects folder and ask which ones to register. After moving or registering folders in steps 3 and 4, scanning again shows the candidates that are left. Say that a folder the user decides not to register stays a candidate and shows up in checks as the warning `메모리 drift 관측` (drift observed).
-3. For a folder outside the hub, show the command that moves it. **For each folder**, say the original place and the new place and run it only after confirmation. The new place is `<hub_root>/<projects_dir>/<folder name>`, and the folder name is the original one by default (it does not have to match the registered name of step 4). Do the four steps below in order, and stop if any of them differs from what is expected. First take the trailing `/` off both paths the user gave. With a trailing `/`, `test -L` and the rename look at the folder a symlink points to instead of the symlink itself (on macOS `os.rename("link/", …)` moves the folder it points to, not the link, and leaves the link broken). `<original place>` and `<new place>` in the commands below are paths with the trailing `/` taken off.
+3. For a folder outside the hub, show the command that moves it. **For each folder**, say the original place and the new place and run it only after confirmation. The new place is `<hub_root>/<projects_dir>/<folder name>`, and the folder name is the original one by default (it does not have to match the registered name of step 4). Do the four steps below in order, and stop if any of them differs from what is expected. First take the trailing `/` off both paths the user gave. With a trailing `/`, `test -L` and the rename look at the folder a symlink points to instead of the symlink itself (on macOS `os.rename("link/", …)` moves the folder it points to, not the link, and leaves the link broken). `<original place>` and `<new place>` in the commands below are absolute paths with the trailing `/` taken off. A folder name is text that goes into a shell, so look at both paths before making any command. If either one has a single quote, a double quote, `$`, a backtick, a backslash, a newline or another control character, the shell could run part of the name as a command: **put it into no command and stop**. Tell the user that name, and go on after the user has renamed the folder, or skip that project. Do not register a folder with such a name either, even if it is already inside the hub. Put every other path in single quotes as below and do not change them to double quotes.
 
    1. First check that the original place is a real folder. If it is a symlink or a file, do not move it.
 
 ```bash
-test -d "<original place>" && test ! -L "<original place>" && echo folder
+test -d '<original place>' && test ! -L '<original place>' && echo folder
 ```
 
    If `folder` does not come out, do not move it this time and tell the user. Moving a symlink moves the link itself, not the folder it points to, and breaks a relative link. Ask the user where the real folder is, or skip that project.
@@ -95,8 +95,8 @@ test -d "<original place>" && test ! -L "<original place>" && echo folder
    2. Check that the original place and the hub are on the same disk. They are on the same disk only if the two numbers are equal.
 
 ```bash
-stat -c %d "<original place>" 2>/dev/null || stat -f %d "<original place>"
-stat -c %d "<hub_root>/<projects_dir>" 2>/dev/null || stat -f %d "<hub_root>/<projects_dir>"
+stat -c %d '<original place>' 2>/dev/null || stat -f %d '<original place>'
+stat -c %d '<hub_root>/<projects_dir>' 2>/dev/null || stat -f %d '<hub_root>/<projects_dir>'
 ```
 
    If the numbers differ or either one does not come out, do not move it this time and tell the user. Between different disks `mv` is not a rename; it copies and then deletes the original. Skip that project this time.
@@ -104,7 +104,7 @@ stat -c %d "<hub_root>/<projects_dir>" 2>/dev/null || stat -f %d "<hub_root>/<pr
    3. Move it by renaming, only when the new place does not exist. Do not use `mv`. When the new place is already a folder, `mv -n` puts the original inside it and still ends in success.
 
 ```bash
-test ! -e "<new place>" && test ! -L "<new place>" && python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' "<original place>" "<new place>"
+test ! -e '<new place>' && test ! -L '<new place>' && python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' '<original place>' '<new place>'
 ```
 
    The rename makes the new place itself the place of the original. If the new place is a non-empty folder or a file, or on another disk, it stops with an error and the original stays as it was. If an empty folder appeared at the new place after the check, the original takes its place and does not go inside it. Nothing is lost in either case. If there is an error, do not do number 4; pass on the error as it is.
@@ -112,7 +112,7 @@ test ! -e "<new place>" && test ! -L "<new place>" && python3 -c 'import os,sys;
    4. After the move, check that the original place is gone and the new place is there. If `moved` does not come out, tell the user what is at the original place and the new place, and ask before trying again.
 
 ```bash
-test ! -e "<original place>" && test ! -L "<original place>" && test -d "<new place>" && test ! -L "<new place>" && echo moved
+test ! -e '<original place>' && test ! -L '<original place>' && test -d '<new place>' && test ! -L '<new place>' && echo moved
 ```
 
 - Before moving, see whether the same name already exists at the new place. If it does, stop and ask for another name. Do not overwrite or merge. The rename fails if there is a non-empty folder or a file. It takes the place of an empty folder that appeared after the check, but does not go inside it, and nothing is lost.

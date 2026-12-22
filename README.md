@@ -131,7 +131,7 @@ If you say not now, it is recorded as "later" (`./ops setup --later --confirmed 
 
 ## The Claude Code plugin (optional)
 
-The plugin `ops-harness-hub` adds the same four skills (`ops-harness-hub:setup`, `ops-harness-hub:opener`, `ops-harness-hub:closer`, `ops-harness-hub:doctor`) and a note at the start of a session to Claude Code. The skills are visible whichever folder you open, so they also work in a project folder that is its own git repository. It does not contain the core: it calls the core inside your hub, which must be 0.2.0 or later. The harness works the same without the plugin.
+The plugin `ops-harness-hub` adds the same four skills (`ops-harness-hub:setup`, `ops-harness-hub:opener`, `ops-harness-hub:closer`, `ops-harness-hub:doctor`) and a note at the start of a session to Claude Code. The skills are visible whichever folder you open, so they also work in a project folder that is its own git repository. It does not contain the core: it calls the core inside your hub, which must be 0.2.0 or later. It needs Claude Code 2.1.139 or newer. The harness works the same without the plugin.
 
 ```bash
 claude plugin marketplace add duck-juice/ops-harness
@@ -246,7 +246,7 @@ Below, `ops` means the entry link `./ops` at the hub root. Call it as `./ops <co
 | `ops scan [--log]` | Refreshes the registry report (`state/REGISTRY.md`; if a file that is not a scan-made report sits there, it is not replaced and the command fails with `E_INTERNAL`), and observes unregistered candidates and handoff document drift |
 | `ops gen-deny` | Writes the registry's deny rules into the agent settings files (with an ownership ledger and a recovery journal) |
 | `ops self-check [--record-policy-snapshot HUB-D-NNNN]` | Runs the checklist and compares against the policy snapshot |
-| `ops doctor [--json]` | A read-only diagnosis of the hub installation: executor, layout, registry, configuration, policy wording, folders, entry link, skill links, deny rule journal, version. The exit code is 1 if anything is `fail`. It answers even when the layout or the executor is broken |
+| `ops doctor [--json]` | A read-only diagnosis of the hub installation: executor, layout, core files, registry, configuration, policy wording, folders and their write permission, setup state, project folders, hub handoff documents, entry link, skill links, deny rules and their journal, Claude Code settings files, version. The exit code is 1 if anything is `fail`. It answers even when the layout, the executor or the core is broken |
 | `ops verify <mode>` | `--core`, `--all` (the test suites), `--env-contract [--policy-file <file>]` (executor and policy wording), `--project <unit> --confirmed "<target and purpose>"` (runs the registered verification command), `--scan --confirmed "<target and purpose>"` (runs `scan` twice and compares) |
 | `ops setup [--json]` | Shows the setup state. `--complete --confirmed "<summary>"` records it as done and `--later --confirmed "<reason>"` as deferred (see "Setup state" below) |
 | `ops add-unit [--json] [--dry-run] [--scaffold] --confirmed "<target and purpose>"` | Adds one unit to the registry from one JSON object on stdin. The only command that writes the registry (see "Registering a project" below) |
@@ -418,7 +418,7 @@ python3 -B tools/leak_check.py --git . --blocklist <blocklist> --require-blockli
 - The repository holds only **shape rules** (home paths, email addresses, IPs, host suffixes, tokens, hashes of 40 digits or more, short commit hashes, decision numbers outside the synthetic range (`HUB-D-0001` to `0009`, `9999`), real dates and so on) and the allow list of synthetic values (`tools/leak_allow.txt`).
 - Real personal values (names, accounts, machines and hosts, real unit names, companies and brands) go only into **a blocklist outside the repository**. The format is one value per line, and `#` starts a comment. A value that overlaps an ordinary word can take the `ctx:` prefix; it then matches only as a path segment, as a whole quoted value or in an identifier position. A person builds the list from the registry's unit names, variants of account names (underscore, hyphen, dot), home folder names, machine and host names, and brand and company names. If the blocklist path is inside the tree being checked, the checker refuses it.
 - Each result is one line, `LEVEL rule path:line masked-sample`, and a value shows only its first character, last character and length. Exit codes are 0 (no FAIL), 1 (FAIL found), 2 (usage or I/O error) and 3 (a blocklist is required but missing).
-- The `--git` mode also looks at commit author and committer names and email addresses (only noreply or example domains are allowed), commit messages, branch and tag names, and remote URLs. The public account handle given with `--owner` is an exception only in a noreply address, in a remote URL, and in an author or committer name that is exactly the handle. Do not put email addresses in commit messages.
+- The `--git` mode also looks at commit author and committer names and email addresses (only noreply or example domains are allowed), commit messages, branch and tag names, and remote URLs. The public account handle given with `--owner` is an exception only in a noreply address, in a remote URL, and in an author or committer name that is exactly the handle. The committer that GitHub's merge button leaves (`GitHub`, a noreply address) is allowed; the same address as the author is not. Do not put email addresses in commit messages.
 
 ## Languages
 
@@ -443,4 +443,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:2699074df114d68a -->
+<!-- translated-from: README.ko.md sha256:dbaa129307692727 -->

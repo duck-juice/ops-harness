@@ -38,14 +38,14 @@ Do this first, whenever `../../bin/--versions` prints `hub: not set`, or when th
 
 1. Ask whether the user already has a hub (a folder with an `ops` link, `AGENTS.md` and the core inside). Do not search the disk for one.
 2. If there is a hub, ask for its absolute path.
-3. If there is none, ask where to make it (suggest `ops-harness` in the user's home folder), show the two commands below with the absolute path filled in, say that they download the core from GitHub and make a new hub there, and run them only after confirmation. If the folder already exists and is not empty, stop and ask for another place.
+3. If there is none, ask where to make it (suggest `ops-harness` in the user's home folder), show the two commands below with the absolute path filled in (keep the single quotes; if the path has a quote, `$`, a backtick, a backslash or a control character, stop and ask for another place), say that they download the core from GitHub and make a new hub there, and run them only after confirmation. If the folder already exists and is not empty, stop and ask for another place.
 
 ```bash
-mkdir -p "<hub root>" && git clone https://github.com/duck-juice/ops-harness.git "<hub root>/core"
-"<hub root>/core/bin/init"
+mkdir -p '<hub root>' && git clone https://github.com/duck-juice/ops-harness.git '<hub root>/core'
+'<hub root>/core/bin/init'
 ```
 
-4. Show the path once more and, after confirmation, save it with `../../bin/--set-hub <hub root>`. It is saved in the plugin's own data folder; removing the plugin removes it.
+4. Show the path once more and, after confirmation, save it with `../../bin/--set-hub '<hub root>'`. It is saved in the plugin's own data folder; removing the plugin removes it.
 5. The hub also links the core's skills for Claude Code (`session-manager-*`), so a session at the hub root would list every skill twice. Show what `../../bin/gen-skill-links --claude-core-links off --dry-run` would change, explain that Codex and other agents keep their links, and after confirmation run it without `--dry-run`. `--claude-core-links on` brings them back.
 6. Go on with "When to open it" below. The hub's own state decides whether the rest of setup is still to be done."""
 DOCTOR = """; the next section covers that.

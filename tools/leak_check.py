@@ -51,6 +51,8 @@ Finding = namedtuple('Finding', 'level rule path line sample')
 SYNTHETIC_HASHES = frozenset(('0123abc', 'deadbeef', 'cafe123', 'abc1234', '1234567'))
 EXAMPLE_DOMAINS = ('example.com', 'example.org', 'example.net')
 NOREPLY_DOMAIN = 'users.noreply.github.com'
+# What GitHub's merge button leaves as the committer. It names nobody, but as an author it would hide who wrote.
+GITHUB_COMMITTER = ('GitHub', 'noreply@' + 'github.com')
 DOC_NETWORKS = tuple(ipaddress.ip_network(n) for n in ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24'))
 DOC_V6 = ipaddress.ip_network('2001:db8::/32')
 ALLOWED_HOME_NAMES = frozenset(('example-user', 'user'))
@@ -519,7 +521,8 @@ def git_scan(directory, scanner, rules, git_bin, owner, public):
             # The public handle may be the commit identity itself; anything beyond an exact match is still scanned.
             if not (owner and name.strip().casefold() == owner.casefold()):
                 findings.extend(scanner.scan_text('%s:%s-name' % (label, who), name, decoded=True))
-            findings.extend(git_email_findings(scanner, '%s:%s-email' % (label, who), email, owner))
+            if not (who == 'committer' and (name, email) == GITHUB_COMMITTER):
+                findings.extend(git_email_findings(scanner, '%s:%s-email' % (label, who), email, owner))
         findings.extend(scanner.scan_text('%s:message' % label, message))
     refs = run_git(git_bin, directory, 'for-each-ref', '--format=%(refname)').split('\n')
     for ref in refs:

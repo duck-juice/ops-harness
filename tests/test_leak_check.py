@@ -463,9 +463,10 @@ class GitModeTests(Base):
         self.git('init', '-q')
         put(self.repo, 'README.md', 'plain\n')
 
-    def git(self, *args, name='Dev Name', email='dev@example.com', message=None):
+    def git(self, *args, name='Dev Name', email='dev@example.com', message=None, committer=None):
+        committer = committer or (name, email)
         env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email,
-                   GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email, GIT_TERMINAL_PROMPT='0')
+                   GIT_COMMITTER_NAME=committer[0], GIT_COMMITTER_EMAIL=committer[1], GIT_TERMINAL_PROMPT='0')
         done = subprocess.run([GIT, '-C', str(self.repo)] + list(args), env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
@@ -516,6 +517,20 @@ class GitModeTests(Base):
     def test_noreply_address_is_accepted(self):
         self.commit(email=noreply('somehandle'))
         self.assertEqual(self.check().returncode, 0)
+
+    def test_merge_button_committer_is_accepted_only_as_the_committer(self):
+        github = j('noreply', '@github.', 'com')
+        self.commit(email=noreply('somehandle'), committer=('GitHub', github))
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for author, committer in ((('GitHub', github), ('GitHub', github)),
+                                  (('x', noreply('somehandle')), ('Someone', github))):
+            with self.subTest(author=author[0], committer=committer[0]):
+                self.git('commit', '-q', '--amend', '--reset-author', '-m', 'x', name=author[0], email=author[1],
+                         committer=committer)
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertFlags(result, 'FAIL', 'git_email')
 
     def test_owner_handle_is_excepted_only_in_email_and_remote(self):
         self.commit(email=noreply('ownerhandle'))

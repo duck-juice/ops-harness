@@ -1,6 +1,6 @@
 {
   "name": "ops-harness-hub",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Start, set up, wrap up and diagnose work in a hub of many projects, through the hub core of ops-harness",
   "author": {
     "name": "JunYeong Lee",

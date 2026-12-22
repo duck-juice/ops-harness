@@ -284,5 +284,23 @@ for name, tools in (('opener', opener_tools), ('closer', closer_tools), ('setup'
     english = bin_contract(name + ' (en)', path.read_text(encoding='utf-8'), path.parent, RULE_EN)
     check(name + ' (en): 정본과 같은 도구', english == tools, repr(english))
 
+# 배운 것 남기기: 번호가 있는 실행 순서에서 부르고(끝에만 두면 건너뛰는 에이전트가 있다), 끄는 줄·근거의 경계·승인 전 무변경·
+# 기록 형식이 남아 있다. 형식과 상태 낱말은 두 언어가 같다.
+english = (SKILLS / 'closer' / 'SKILL.md').read_text(encoding='utf-8')
+for name, text, steps, call, section in (
+        ('closer', closer, '## 실행 순서와 공통 쓰기 계약', '「배운 것 남기기」 절을 한다', '## 배운 것 남기기'),
+        ('closer (en)', english, '## Steps and the shared write contract', 'Do the section "Keeping what was learned" below',
+         '## Keeping what was learned')):
+    order = text[text.index(steps):text.index('\n## ', text.index(steps) + 1)]
+    check(name + ': 배운 것 남기기를 실행 순서에서 부름', re.search(r'^\d+\. .*' + re.escape(call), order, re.M) is not None)
+    check(name + ': 배운 것 남기기 절', text.count('\n' + section + '\n') == 1)
+    learned = text[text.index('\n' + section + '\n'):]
+    for phrase in ('`배운 것 남기기: 끔`', '`## 배운 규칙`', '| 후보 | 1회 |', '`후보*`', '`적용`', '`거절`', '(L-0001)`', 'LESSONS.md'):
+        check('%s 배운 것 %r' % (name, phrase), phrase in learned)
+for phrase in ('민감도 high인 프로젝트를 다룬 세션이면 하지 않는다', '사용자가 이 대화에 직접 친 말과 네가 직접 겪은 오류뿐이다',
+               '보호·승인·읽기 경계를 바꾸는 내용은', '비밀값, 주소, 사람 이름은 빼고 적는다', '사용자가 그 제안에 승인하면 그때만 고친다',
+               '코어 폴더의 파일은 고치지 않는다'):
+    check('closer 배운 것 %r' % phrase, phrase in closer)
+
 print('skill_contract: PASS %d / FAIL %d' % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

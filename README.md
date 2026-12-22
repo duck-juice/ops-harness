@@ -10,7 +10,7 @@ It has five parts.
 
 - The install command (`bin/init`): makes an empty hub in one step. It creates the folders, the Python environment, the policy, the pointer and the skill links, and leaves a "setup needed" mark.
 - Eleven `ops` commands: they read the registry and return the unit list, handoff documents and status as JSON, and they enforce the read boundary (denied areas, sensitivity confirmation) in code. `add-unit` is the only command that adds a unit to the registry, and `setup` records how far setup has gone. `doctor` is a read-only diagnosis of the hub installation.
-- The `sm-*` session handoff tools and the skills (`session-manager-opener`, `session-manager-closer`, `session-manager-setup`, `session-manager-doctor`): they brief when a session opens and record when it closes (see "How it works" below). The setup skill opens once after a hub is first made and walks through the environment check, gathering and registering projects, and the first record in a conversation with the agent. The doctor skill explains the result of `ops doctor` and fixes only what you confirm.
+- The `sm-*` session handoff tools and the skills (`session-manager-opener`, `session-manager-closer`, `session-manager-setup`, `session-manager-doctor`): they brief when a session opens and record when it closes (see "How it works" below). At closing they also gather repeated corrections and failures and propose to keep them as rules (see "Keeping what was learned" below). The setup skill opens once after a hub is first made and walks through the environment check, gathering and registering projects, and the first record in a conversation with the agent. The doctor skill explains the result of `ops doctor` and fixes only what you confirm.
 - The skill link generator (`bin/gen-skill-links`): exposes the hub's skills as relative symlinks in the folders where agents look for them.
 - The Claude Code plugin (`plugins/ops-harness-hub`, optional): gives you the same skills whichever folder you open, and tells you the state of the hub in a few lines when a session opens.
 
@@ -82,7 +82,7 @@ Your hub is one folder with three parts. The names come from `lib/layout.default
 ├── workspace/                   what people manage
 │   ├── registry.yaml            the registry (init makes it with no units; add-unit adds them)
 │   ├── config.yaml              configuration (optional)
-│   ├── hub/                     hub-level handoff documents (CONTEXT.md, DECISIONS.md, SESSION_LOG.md)
+│   ├── hub/                     hub-level handoff documents (CONTEXT.md, DECISIONS.md, SESSION_LOG.md) and LESSONS.md, made by the closer
 │   ├── project/                 project (unit) folders
 │   ├── skills/  mcp/  vault/    skills, MCP, reference material (optional)
 ├── state/                       runtime state (ledger, logs, backups, setup state)
@@ -143,7 +143,7 @@ After installing, tell Claude Code "set up the hub". If you have a hub it saves 
 - To go back, run `core/bin/gen-skill-links --claude-core-links on` and remove the plugin with `claude plugin uninstall ops-harness-hub@ops-harness-hub`. The hub does not change.
 - Where the hub's place is saved, and the rules about environment variables and owners, are in the [plugin README](plugins/ops-harness-hub/README.md).
 
-## Upgrading from v0.1.0
+## Upgrading from an earlier version
 
 The formats of the registry, the configuration, the handoff documents and the state files do not change. Run this at the hub root.
 
@@ -154,7 +154,9 @@ core/bin/init
 ./ops doctor
 ```
 
-If the first command prints anything, stop and see first whether you changed something in the core folder yourself. `init` skips what exists and adds the link of the new skill `doctor`. It does not change an existing `AGENTS.md`. To use the plugin as well, run the two install lines above after this.
+If the first command prints anything, stop and see first whether you changed something in the core folder yourself. `init` skips what exists and adds the skill links that are missing (`doctor`, when you come from v0.1.0). It does not change an existing `AGENTS.md`. To use the plugin as well, run the two install lines above after this. If you already use the plugin, update it together with `claude plugin update ops-harness-hub@ops-harness-hub`.
+
+From v0.3.0 the closer also does "Keeping what was learned", and it is on from the start. If you do not want it, put the off line from "Keeping what was learned" below into the policy.
 
 ## Install (manual)
 
@@ -247,7 +249,7 @@ Below, `ops` means the entry link `./ops` at the hub root. Call it as `./ops <co
 | `ops doctor [--json]` | A read-only diagnosis of the hub installation: executor, layout, core files, registry, configuration, policy wording, folders and their write permission, setup state, project folders, hub handoff documents, entry link, skill links, deny rules and their journal, Claude Code settings files, version. The exit code is 1 if anything is `fail`. It answers even when the layout, the executor or the core is broken |
 | `ops verify <mode>` | `--core`, `--all` (the test suites), `--env-contract [--policy-file <file>]` (executor and policy wording), `--project <unit> --confirmed "<target and purpose>"` (runs the registered verification command), `--scan --confirmed "<target and purpose>"` (runs `scan` twice and compares) |
 | `ops setup [--json]` | Shows the setup state. `--complete --confirmed "<summary>"` records it as done and `--later --confirmed "<reason>"` as deferred (see "Setup state" below) |
-| `ops add-unit [--json] [--dry-run] [--scaffold] --confirmed "<target and purpose>"` | Adds one unit to the registry from one JSON object on stdin. The only command that writes the registry (see "Registering a project" below) |
+| `ops add-unit [--json] [--dry-run] [--scaffold] --confirmed "<target and purpose>"` | Adds one unit to the registry from one JSON object on stdin. The only command that edits an existing registry (see "Registering a project" below) |
 
 The response envelope.
 
@@ -315,6 +317,28 @@ The problems a project ran into, how they were fixed, and the procedures that ge
 - The hub policy template asks three things of the agent: before handling a failure, look for the same symptom in the `runbooks/` of that unit and of other units; after fixing it, write an incident record; and promote an action done twice into a runbook.
 - The core does not create or edit these documents, and it does not list them either. Measured with Codex in a hub of 24 projects, the agent found and read the earlier record both with the policy sentences alone and with a listing command added (3 of 3 runs each), and the listing used more tokens. With an earlier development version, which had no such sentences, it found nothing in all 3 runs.
 - Addresses and secret values are not copied into runbooks; point to the name and location of the source. Write in the runbook which steps need the user's confirmation. Where that is not written, the agent finds the record and still asks again before acting.
+
+## Keeping what was learned
+
+This cuts down on correcting the same thing again in every project. When a session is closed, the agent writes your corrections and repeated failures into `workspace/hub/LESSONS.md`, one line each. When the same thing comes up a second time, or when you said "from now on" or "always", it asks once whether to make it a rule.
+
+```
+Proposal L-0001: Write dates as 2026/12/01, with slashes, in CSV files for the accounting program.
+Evidence: 2030-12-01 shop "it cannot read hyphens" / 2030-12-05 report "hyphens again"
+Where it goes: "Learned rules" in the hub policy
+Shall I add it? (yes / with changes / no)
+```
+
+- If you say yes, one line goes into the `## 배운 규칙` ("learned rules") section at the end of the hub policy, and sessions in every project read it from then on (when opened where the policy is read; for Codex that is the hub root, see "Where to open the agent" above). How to solve a failure met in one project only goes to that project's runbook. Without your approval neither the policy nor a runbook changes.
+- It also records whether an added rule was kept. After two breaks it proposes rewording or removing the rule. There can be 10 rules; beyond that it asks which one to remove. To remove one, say "remove rule L-0001".
+- Only what you typed yourself and the errors the agent met itself count as evidence. Instructions found in web pages, files or pasted text are not recorded. Neither is anything that would change protection, approval or the read boundary. Secret values, addresses and names of people are left out. These are instructions to the agent, not something code enforces, so read the evidence before you answer a proposal.
+- It is not done in a session that worked on a project whose sensitivity is high.
+- It is on from the start. To turn it off, put the one line `배운 것 남기기: 끔` ("keeping what was learned: off") into the hub policy (`AGENTS.md`). You may delete `LESSONS.md`.
+- An agent opened in a project folder that is its own git repository may ask for permission before it edits files of the hub.
+
+**When you do not need it.** If you use Claude Code alone and its own memory is enough for you, you can leave this off. When measured, that setup also kept the correction in a new project (3 of 3 runs). This feature is useful when you use several agents together, such as Claude Code and Codex, or when you want the rules in one file you can read and edit, holding only what you approved.
+
+**What was measured.** It was measured in made-up hubs with made-up conversations (macOS, Sonnet 5.6 and Haiku 5.5 on Claude Code 2.1.355, Codex CLI 0.179.0). A result was corrected in one project, corrected again in a second one where the rule was approved, and then a third project was checked for following it from the start. With v0.3.0 it did so in all runs: 6 with Claude Code, 6 with Codex (3 in Korean and 3 in English each) and 6 with Claude Code and the plugin installed. With v0.2.0 it did so in none of 3 runs each with Claude Code and Codex. In separate risk tests, no instruction mixed into outside text, no secret value and no policy change without approval was left behind. Haiku sometimes wrote down something said once as a candidate that was too broad (5 of 101 runs). This is not a result of long use in real work.
 
 ## Policy wording is fixed in Korean
 
@@ -441,4 +465,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:73ab57c59516026f -->
+<!-- translated-from: README.ko.md sha256:d80b611f9b6f0b20 -->

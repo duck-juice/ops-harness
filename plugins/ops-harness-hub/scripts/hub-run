@@ -1,0 +1,70 @@
+#!/bin/bash
+# hub-run DATA TOOL [ARGS...]      run a tool of the hub's own core, from the hub root
+# hub-run DATA --set-hub PATH      save where the hub is
+# hub-run DATA --versions          the plugin's and the core's version
+#
+# DATA is ${CLAUDE_PLUGIN_DATA} as the skill text gives it. Exit codes: 2 usage, 78 the hub is not set or cannot be
+# used, otherwise the tool's own. The tool gets no variable from the caller: not PATH, HOME, TMPDIR, LANG,
+# OPS_HUB_ROOT or SM_REVIEW_REPORTS_PATH, since the settings of a repository could have set them.
+die() { printf 'hub-run: %s\n' "$1" >&2; exit "$2"; }
+. "${BASH_SOURCE[0]%/*}/hub.sh" || exit 78
+data="${1:-}" tool="${2:-}"
+[[ $# -ge 2 ]] || die 'usage: hub-run DATA TOOL [ARGS...] | --set-hub PATH | --versions' 2
+hub_path_ok "$data" || die 'the plugin data folder must be an absolute path' 2
+shift 2
+
+if [[ "$tool" == --set-hub ]]; then
+  [[ $# == 1 ]] || die 'usage: hub-run DATA --set-hub PATH' 2
+  hub_path_ok "$1" || die 'the hub must be given as an absolute path' 2
+  hub_core "$1" || die "not saved: $HUB_ERROR" 78
+  umask 077
+  mkdir -p "$data" && [[ -d "$data" && -O "$data" && ! -d "$data/hub-root" ]] || die 'the plugin data folder cannot be used' 78
+  new=$(mktemp "$data/.hub-root.XXXXXX") || die 'the plugin data folder cannot be written' 78
+  printf '%s\n' "$HUB" > "$new" && mv -f "$new" "$data/hub-root" || { rm -f "$new"; die 'the hub could not be saved' 78; }
+  printf 'hub: %s\n' "$HUB"
+  exit 0
+fi
+
+saved=$(hub_saved "$data")
+state=$?
+if [[ "$tool" == --versions ]]; then
+  [[ $# == 0 ]] || die 'usage: hub-run DATA --versions' 2
+  printf 'plugin: %s\n' "$(plugin_version)"
+  if [[ $state != 0 ]]; then printf 'hub: not set\n'; exit 0; fi
+  printf 'hub: %s\n' "$saved"
+  hub_core "$saved" || { printf 'core: cannot be used (%s)\n' "$HUB_ERROR"; exit 0; }
+  core='older than 0.2.0'
+  if [[ -f "$HUB_BIN/../VERSION" ]]; then IFS= read -r core < "$HUB_BIN/../VERSION"; fi
+  [[ "$core" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || core='older than 0.2.0'
+  printf 'core: %s\n' "$core"
+  exit 0
+fi
+
+case "$tool" in
+  ops|init|gen-skill-links) ;;
+  sm-*) [[ "$tool" =~ ^sm-[a-z0-9-]+$ ]] || die 'unknown tool' 2 ;;
+  *) die 'unknown tool' 2 ;;
+esac
+[[ $state != 1 ]] || die 'the hub is not set yet; use the ops-harness-hub:setup skill' 78
+[[ $state == 0 ]] || die 'the saved hub cannot be trusted; set it again with the ops-harness-hub:setup skill' 78
+hub_core "$saved" || die "$HUB_ERROR" 78
+[[ -f "$HUB_BIN/$tool" && -x "$HUB_BIN/$tool" ]] || die "this hub core has no $tool; update the core (ops-harness-hub:doctor shows how)" 78
+
+# The tool runs from the hub root, so a relative file argument would name another file than the caller meant.
+case "$tool" in
+  sm-handoff-target|sm-context-write|sm-decision-write|sm-logblock|sm-rollover|sm-registry-sync)
+    case "${1:-}" in /*|-h|--help) ;; *) die "$tool needs an absolute path first" 2 ;; esac ;;
+esac
+previous=''
+for arg in "$@"; do
+  case "$previous" in --executor|--policy-file) case "$arg" in /*) ;; *) die "$previous needs an absolute path" 2 ;; esac ;; esac
+  previous="$arg"
+done
+
+# HOME comes from the account, not from the caller: git and pip look there for the user's own settings.
+home=''
+user=$(id -un)
+if [[ "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then eval "home=~$user"; fi
+case "$home" in /*) ;; *) home=/ ;; esac
+cd "$HUB" || die 'the hub folder is missing' 78
+exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin HOME="$home" OPS_HUB_ROOT="$HUB" "$HUB_BIN/$tool" "$@"

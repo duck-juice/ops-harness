@@ -119,6 +119,54 @@ class SkillLinkTests(unittest.TestCase):
     def assert_home_empty(self):
         self.assertEqual(sorted(os.listdir(self.home)), [], 'HOME 아래에 쓰기가 있었다')
 
+    # --- Claude Code 플러그인과의 중복 -------------------------------------
+    def test_claude_core_links_off_is_kept_until_turned_on(self):
+        self.add_bundle('alpha', ['one'])
+        self.ok()
+        core = [CORE_BUNDLE + '-closer', CORE_BUNDLE + '-opener']
+        before = self.ledger_path().read_bytes()
+        self.assertIn('변경 2건', self.ok('--claude-core-links', 'off', '--dry-run').stdout)
+        self.assertEqual(self.link_names('claude_skills_dir'), ['alpha-one'] + core)
+        self.assertEqual(self.ledger_path().read_bytes(), before)
+        self.assertIn('변경 2건', self.ok('--claude-core-links', 'off').stdout)
+        for args in ((), ('--claude-core-links', 'off')):
+            self.assertIn('변경 0건', self.ok(*args).stdout)
+            self.assertEqual(self.link_names('claude_skills_dir'), ['alpha-one'])
+            self.assertEqual(self.link_names('agents_skills_dir'), ['alpha-one'] + core)
+            self.assertEqual(self.ledger()['claude_core_links'], 'off')
+        self.assertIn('변경 2건', self.ok('--claude-core-links', 'on').stdout)
+        self.assertEqual(self.ledger_path().read_bytes(), before)  # the ledger an older core knows
+        self.assert_home_empty()
+
+    def test_claude_core_links_leaves_links_of_the_user(self):
+        folder = self.target('claude_skills_dir')
+        folder.mkdir(parents=True)
+        own = folder / (CORE_BUNDLE + '-opener')
+        own.symlink_to(self.core / 'skills' / 'closer')
+        self.ok('--claude-core-links', 'off')
+        self.assertEqual(self.link_names('claude_skills_dir'), [own.name])
+
+    def test_claude_core_links_usage_and_damaged_choice(self):
+        for args in (('--claude-core-links',), ('--claude-core-links', 'no'),
+                     ('--claude-core-links', 'on', '--claude-core-links', 'off')):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_links(*args).returncode, 2)
+        self.ok()
+        data = self.ledger()
+        data['claude_core_links'] = 'maybe'
+        self.ledger_path().write_text(json.dumps(data), encoding='utf-8')
+        proc = self.run_links()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn('claude_core_links', proc.stderr)
+
+    def test_claude_core_links_off_is_refused_when_both_agents_share_a_folder(self):
+        shared = dict(lf.LEGACY_OVERRIDE) if lf.selected_layout() == 'legacy' else {}
+        shared['agents_skills_dir'] = self.layout.rel('claude_skills_dir')
+        lf.write_override(self.hub, lf.render_override(shared))
+        proc = self.run_links('--claude-core-links', 'off')
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(self.link_names('claude_skills_dir'), [])
+
     # --- 생성·멱등 -------------------------------------------------------
     def test_creates_relative_directory_links_in_both_targets(self):
         self.add_bundle('alpha', ['one', 'two'])

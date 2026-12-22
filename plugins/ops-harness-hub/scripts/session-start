@@ -1,0 +1,19 @@
+#!/bin/bash
+# session-start DATA: the SessionStart hook. Always ends with 0; says nothing outside the hub.
+# Called as `bash -p`, which skips BASH_ENV and functions from the environment.
+exec 2>/dev/null
+. "${BASH_SOURCE[0]%/*}/hub.sh" || exit 0
+hub=$(hub_saved "${1:-}") || exit 0
+hub=$(cd -P "$hub" && pwd -P) || exit 0
+here=$(pwd -P) || exit 0
+case "$here/" in "$hub"/*) ;; *) exit 0 ;; esac
+trouble='ops-harness-hub: the hub core did not answer. Tell the user once and suggest the ops-harness-hub:doctor skill.'
+hub_core "$hub" && cd "$HUB" || { printf '%s\n' "$trouble"; exit 0; }
+if [[ ! -x "$HUB_BIN/sm-session-start" ]]; then
+  printf '%s\n' 'ops-harness-hub: the hub core is older than this plugin. Tell the user once and suggest the ops-harness-hub:doctor skill.'
+  exit 0
+fi
+text=$(/usr/bin/env -i PATH=/usr/bin:/bin OPS_HUB_ROOT="$HUB" "$HUB_BIN/sm-session-start" \
+  --plugin-version "$(plugin_version)" </dev/null) || text="$trouble"
+printf '%s\n' "$text"
+exit 0

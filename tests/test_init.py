@@ -1520,6 +1520,19 @@ class PlacementTests(InitCase):
 
 
 class SkillLinkCheckTests(InitCase):
+    def test_core_links_turned_off_for_the_plugin_stay_off(self):
+        self.init_json()
+        core = self.path('claude_skills_dir') / 'session-manager-setup'
+        self.assertTrue(core.is_symlink())
+        env = dict(os.environ, OPS_HUB_ROOT=str(self.hub), PYTHONDONTWRITEBYTECODE='1')
+        subprocess.run([sys.executable, '-B', str(self.core / 'bin' / 'gen-skill-links'), '--claude-core-links', 'off'],
+                       env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+        for args in ((), ('--dry-run',)):
+            value = self.init_json(*args)
+            self.assertEqual((value['created'], value['warnings']), ([], []))
+            self.assertFalse(core.is_symlink())
+        self.assertTrue((self.path('agents_skills_dir') / 'session-manager-setup').is_symlink())
+
     def test_setup_skill_that_is_not_linked_is_reported(self):
         claude = self.path('claude_skills_dir') / 'session-manager-setup'
         claude.mkdir(parents=True)

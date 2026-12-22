@@ -2,7 +2,8 @@
 """스킬 링크 생성기: 허브의 스킬을 허브 안 스킬 루트(배치의 claude_skills_dir·agents_skills_dir)에
 상대 디렉터리 심링크로 노출한다. 허브 루트·스킬 루트·대상은 인자가 아니라 배치에서 구한다.
 
-사용: gen-skill-links [--dry-run]
+사용: gen-skill-links [--dry-run] [--claude-core-links on|off]
+  off는 Claude Code 플러그인이 같은 스킬을 줄 때 claude_skills_dir의 코어 스킬 링크만 뺀다. 선택은 대장에 남는다.
 exit: 0 성공 · 1 실패(충돌·상태 폴더 없음·대장 손상 등) · 2 사용법 오류
 """
 import os

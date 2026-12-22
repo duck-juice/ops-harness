@@ -19,7 +19,8 @@ harness_clean_pythonpath() {
   if [[ -n "$cleaned" ]]; then export PYTHONPATH="$cleaned"; else unset PYTHONPATH; fi
 }
 
-harness_select_executor() {
+# The executor file's rules alone: sets HARNESS_PY without starting it.
+harness_read_executor() {
   local executor_file="$1"
   local base_root="$2"
   local executor_line=''
@@ -39,6 +40,10 @@ harness_select_executor() {
     *) HARNESS_PY="$base_root/$executor_line" ;;
   esac
   [[ -f "$HARNESS_PY" && -x "$HARNESS_PY" ]] || return 1
+}
+
+harness_select_executor() {
+  harness_read_executor "$1" "$2" || return 1
   # Same check as hub_init.IMPORT_PROBE: the current folder comes off sys.path first (python -c puts it there, and
   # a yaml.py, hashlib.py or json.py in the folder the command runs in must never be imported), then Python 3.9 or
   # newer (the core uses 3.9 features), then the imports.

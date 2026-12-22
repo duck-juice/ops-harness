@@ -1,0 +1,14 @@
+{
+  "name": "ops-harness-hub",
+  "description": "The Claude Code plugin of ops-harness",
+  "owner": {
+    "name": "The ops-harness Authors"
+  },
+  "plugins": [
+    {
+      "name": "ops-harness-hub",
+      "source": "./plugins/ops-harness-hub",
+      "description": "Start, set up, wrap up and diagnose work in a hub of many projects, through the hub core of ops-harness"
+    }
+  ]
+}

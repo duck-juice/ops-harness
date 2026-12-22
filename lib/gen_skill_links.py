@@ -12,6 +12,8 @@
 #    링크 값은 상대 경로이고 링크 이름은 <묶음>-<스킬>이다.
 #  - 대장(ledger_dir 아래 skill-links.json)에 적힌 링크만 교체·제거한다. 대장에 없는 사용자
 #    링크와 실제 디렉터리는 경고 후 건너뛰고 대장에 넣지 않는다. 멱등: 2회째는 변경 0건.
+#  - --claude-core-links off는 claude_skills_dir에서 코어 스킬 링크만 뺀다(Claude Code 플러그인이 같은 스킬을 줄 때
+#    중복을 없앤다). 선택은 대장에 남아 다음 실행과 init이 링크를 되살리지 않는다. on으로 되돌린다.
 #  - 링크를 건드리기 전에 대장 출력부터 연다. 상태 디렉터리가 없으면 아무것도 쓰지 않고 실패한다.
 import json
 import os
@@ -28,7 +30,9 @@ LEDGER_KIND = 'skill_links'
 LEDGER_VERSION = 1
 TARGET_KEYS = ('claude_skills_dir', 'agents_skills_dir')
 NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
-USAGE = '사용법: gen-skill-links [--dry-run]\n'
+CLAUDE_KEY = 'claude_skills_dir'
+CHOICE_KEY = 'claude_core_links'  # ledger key; absent means on, so older ledgers and cores agree
+USAGE = '사용법: gen-skill-links [--dry-run] [--claude-core-links on|off]\n'
 
 
 class GenError(Exception):
@@ -199,9 +203,29 @@ def parse_ledger(raw):
     return out
 
 
-def render_ledger(owned):
+def parse_core_links_off(raw):
+    """대장에 남은 선택: claude_skills_dir에 코어 스킬 링크를 만들지 않으면 True."""
+    if raw is None:
+        return False
+    value = json.loads(raw.decode('utf-8')).get(CHOICE_KEY, 'on')
+    if value not in ('on', 'off'):
+        raise GenError('대장 형식이 올바르지 않다: %s' % CHOICE_KEY)
+    return value == 'off'
+
+
+def items_for(rel, items, layout, core_off):
+    """한 대상 폴더에 링크할 스킬. 코어 스킬은 off일 때 claude_skills_dir에서만 빠진다."""
+    if core_off and rel == layout.rel(CLAUDE_KEY):
+        return [item for item in items if item[0] != CORE_BUNDLE]
+    return items
+
+
+def render_ledger(owned, core_off=False):
     targets = {t: {'links': sorted(set(names))} for t, names in sorted(owned.items())}
-    text = json.dumps({'version': LEDGER_VERSION, 'targets': targets}, ensure_ascii=False, indent=2, sort_keys=True)
+    value = {'version': LEDGER_VERSION, 'targets': targets}
+    if core_off:
+        value[CHOICE_KEY] = 'off'
+    text = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
     return (text + '\n').encode('utf-8')
 
 
@@ -271,12 +295,12 @@ def sync_target(target_dir, items, owned_before, dry_run):
     return created, updated, removed, kept, owned_after
 
 
-def link_problems(root, layout, owned):
+def link_problems(root, layout, owned, core_off=False):
     """원장과 실제 링크가 다른 점을 한 줄씩 돌려준다. 읽기만 한다(doctor가 쓴다)."""
     items = discover(str(layout.path('skills_dir')), harness_layout.core_dir())
-    want = {flat_name(b, s): src for b, s, src in items}
     problems = []
     for rel in target_dirs(layout):
+        want = {flat_name(b, s): src for b, s, src in items_for(rel, items, layout, core_off)}
         folder = os.path.join(str(root), rel)
         for name in sorted(set(want) | set(owned.get(rel, ()))):
             link = os.path.join(folder, name)
@@ -313,12 +337,14 @@ def _read_ledger(root):
         raise GenError('대장을 읽지 못했다: %s' % exc)
 
 
-def run(root, dry_run):
+def run(root, dry_run, choice=None):
     layout = hub_layout(root)
     root_real = os.path.realpath(str(root))
     core_dir = harness_layout.core_dir()
 
     targets = target_dirs(layout)
+    if choice == 'off' and len(targets) < len(TARGET_KEYS):
+        raise GenError('이 배치는 두 에이전트가 같은 스킬 폴더를 쓴다: 코어 스킬 링크를 빼면 다른 에이전트도 잃는다.')
     for rel in targets:
         if not _inside(root_real, os.path.join(root_real, rel)):
             raise GenError('스킬 대상이 허브 밖으로 빠진다: %s' % rel)
@@ -333,8 +359,11 @@ def run(root, dry_run):
     tag = '[dry-run] ' if dry_run else ''
     output = _open_ledger(root, layout, dry_run)
     try:
-        owned = parse_ledger(_read_ledger(root))
-        before_bytes = render_ledger(owned) if owned else None
+        raw = _read_ledger(root)
+        owned = parse_ledger(raw)
+        was_off = parse_core_links_off(raw)
+        core_off = was_off if choice is None else choice == 'off'
+        before_bytes = render_ledger(owned, was_off) if owned else None
         print('%s스킬 링크 %d개 · 대상 %d곳' % (tag, len(items), len(targets)))
         for bundle, skill, src in items:
             print('  %s/%s  ←  %s' % (bundle, skill, os.path.relpath(src, root_real)))
@@ -342,7 +371,8 @@ def run(root, dry_run):
         total = 0
         try:
             for rel in targets:
-                c, u, r, k, after = sync_target(os.path.join(root_real, rel), items, set(owned.get(rel, ())), dry_run)
+                c, u, r, k, after = sync_target(os.path.join(root_real, rel), items_for(rel, items, layout, core_off),
+                                               set(owned.get(rel, ())), dry_run)
                 owned[rel] = sorted(after)
                 total += len(c) + len(u) + len(r)
                 parts = ['유지 %d' % len(k)]
@@ -362,9 +392,11 @@ def run(root, dry_run):
         finally:
             # 중간에 실패해도 이미 만든 링크는 대장에 남긴다(다음 실행이 소유로 알아본다).
             if not dry_run and output is not None:
-                payload = render_ledger(owned)
+                payload = render_ledger(owned, core_off)
                 if payload != before_bytes:
                     output.atomic(payload)
+        if core_off:
+            print('%s%s에는 코어 스킬을 링크하지 않는다(--claude-core-links on으로 되돌린다)' % (tag, layout.rel(CLAUDE_KEY)))
         print('%s변경 %d건' % (tag, total))
     finally:
         if output is not None:
@@ -375,15 +407,19 @@ def run(root, dry_run):
 def main(argv):
     args = list(argv[1:])
     dry_run = False
-    for arg in args:
+    choice = None
+    while args:
+        arg = args.pop(0)
         if arg == '--dry-run':
             dry_run = True
+        elif arg == '--claude-core-links' and choice is None and args and args[0] in ('on', 'off'):
+            choice = args.pop(0)
         else:
             sys.stderr.write(USAGE)
             return 2
     try:
         root = harness_layout.hub_root(entrypoint=argv[0] if argv and argv[0] else None)
-        return run(root, dry_run)
+        return run(root, dry_run, choice)
     except GenError as exc:
         sys.stderr.write('오류: %s\n' % exc)
         return 1

@@ -1,0 +1,27 @@
+#!/bin/bash
+# sm-session-start [--plugin-version X.Y.Z]: a short text about this hub for the start of a session.
+# The Claude Code plugin's hook calls it. It reads only, and prints nothing and fails when the hub is broken
+# (`ops doctor` says what is broken). It starts Python once, without the separate dependency check bin/ops makes:
+# a hook has to be quick, and session_brief.py fails the same way when an import is missing.
+set -u
+fail() { printf '%s\n' 'E_INTERNAL executor or dependencies unavailable' >&2; exit 70; }
+export PYTHONDONTWRITEBYTECODE=1
+source_path="${BASH_SOURCE[0]}"
+while [[ -L "$source_path" ]]; do
+  source_dir=$(cd -P "$(dirname "$source_path")" && pwd) || fail
+  link=$(readlink "$source_path") || fail
+  case "$link" in /*) source_path="$link" ;; *) source_path="$source_dir/$link" ;; esac
+done
+core_dir=$(cd -P "$(dirname "$source_path")/.." && pwd -P) || fail
+code_dir="$core_dir/lib"
+. "$code_dir/find-python.sh" || fail
+. "$code_dir/layout.sh" || fail
+# The same hub root rule as bin/ops: OPS_HUB_ROOT (absolute) or the core's parent.
+hub_root="${OPS_HUB_ROOT-$(dirname "$core_dir")}"
+case "$hub_root" in /*) ;; *) fail ;; esac
+[[ "$hub_root" == / ]] || hub_root="${hub_root%/}"
+harness_clean_pythonpath
+harness_layout_read "$hub_root" || fail
+harness_read_executor "$hub_root/$LAYOUT_EXECUTOR" "$hub_root" || fail
+export OPS_HUB_ROOT="$hub_root"
+exec "$HARNESS_PY" -B "$code_dir/session_brief.py" "$@"

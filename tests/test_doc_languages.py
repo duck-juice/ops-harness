@@ -21,6 +21,7 @@ from harness_config import default_labels  # noqa: E402
 
 DOCS = REPO / 'docs'
 SKILLS = REPO / 'skills'
+PLUGINS = REPO / 'plugins'
 README = REPO / 'README.md'
 SOURCE_SUFFIX = '.ko.md'
 HANGUL = re.compile('[ᄀ-ᇿ㄰-㆏가-힣]')
@@ -46,9 +47,10 @@ def translation_of(source):
 
 
 def documents():
-    """(source, translation) for the README and every document under docs/."""
+    """(source, translation) for the README, every document under docs/ and each plugin's README."""
     found = [(REPO / ('README' + SOURCE_SUFFIX), README)]
     found.extend((source, translation_of(source)) for source in sorted(DOCS.glob('*' + SOURCE_SUFFIX)))
+    found.extend((source, translation_of(source)) for source in sorted(PLUGINS.glob('*/README' + SOURCE_SUFFIX)))
     return found
 
 

@@ -7,13 +7,13 @@ when the layout or the executor is unusable, so ITEMS must match the list there 
 import sys
 sys.dont_write_bytecode = True
 import os  # noqa: E402
-import re  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 
 import entry_guard  # noqa: E402
 import gen_skill_links  # noqa: E402
 import harness_layout  # noqa: E402
+from core_version import core_version  # noqa: E402
 from harness_config import config_missing, load_config  # noqa: E402
 from harness_verify import policy_content_results  # noqa: E402
 from hub_init import IMPORT_PROBE  # noqa: E402
@@ -22,20 +22,10 @@ from ops_runtime_core import (RuntimeFailure, hub_layout, load_hub_registry, rea
 
 ITEMS = ('executor', 'layout', 'registry', 'config', 'policy', 'state', 'entry', 'skill-links', 'deny-journal',
          'version')
-VERSION_RE = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 PROBE_SECONDS = 10
 MAX_REASON = 600
 STATE_KEYS = ('state_dir', 'ledger_dir', 'logs_dir', 'backups_dir', 'policy_snapshot_dir', 'hub_handoff_dir',
               'projects_dir')
-
-
-def core_version():
-    """The version in the core's VERSION file, or None (cores before 0.2.0 have no such file)."""
-    try:
-        text = (harness_layout.core_dir() / 'VERSION').read_text(encoding='ascii').strip()
-    except (OSError, UnicodeError):
-        return None
-    return text if VERSION_RE.fullmatch(text) else None
 
 
 def _cause(exc):
@@ -109,8 +99,9 @@ def _entry(root):
 
 
 def _skill_links(root, layout):
-    owned = gen_skill_links.parse_ledger(read_harness_input_bytes(str(root), gen_skill_links.LEDGER_KIND))
-    problems = gen_skill_links.link_problems(root, layout, owned)
+    raw = read_harness_input_bytes(str(root), gen_skill_links.LEDGER_KIND)
+    problems = gen_skill_links.link_problems(root, layout, gen_skill_links.parse_ledger(raw),
+                                             gen_skill_links.parse_core_links_off(raw))
     if problems:
         return 'warn', '; '.join(problems) + '; run gen-skill-links'
     return 'pass', 'links match the ledger'

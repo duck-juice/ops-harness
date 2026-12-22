@@ -20,7 +20,7 @@ from harness_paths import STRIP_CWD_FROM_SYS_PATH
 
 HARNESS = Path(__file__).resolve().parents[1]
 # Parts of the core copied for an isolated run; absent optional parts are skipped.
-CORE_COPY_PARTS = ('lib', 'bin', 'tests', 'skills', 'templates', 'tools', 'docs', '.github')
+CORE_COPY_PARTS = ('lib', 'bin', 'tests', 'skills', 'templates', 'tools', 'docs', 'plugins', '.claude-plugin', '.github')
 # Public root files the suites check (README install block in both languages, the license, ignore rules, requirements);
 # absent ones are skipped.
 CORE_COPY_FILES = ('README.md', 'README.ko.md', 'LICENSE', 'VERSION', '.gitignore', 'requirements.txt', 'requirements-dev.txt')

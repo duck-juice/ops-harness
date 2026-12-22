@@ -1109,7 +1109,8 @@ class Installer:
             except OSError:
                 wanted = set()
             for rel, names in self._skill_links().items():
-                (self.skipped if wanted and wanted <= names else self.created).append(rel)
+                complete = wanted <= names or self._claude_core_links_off(rel)
+                (self.skipped if wanted and complete else self.created).append(rel)
             return
         before = self._skill_links()
         try:
@@ -1132,12 +1133,27 @@ class Installer:
                 self.skipped.append(rel)
         self.check_setup_skill()
 
+    def _claude_core_links_off(self, rel):
+        """Whether gen-skill-links was told to leave the core skills out of this folder (a Claude Code plugin has them)."""
+        if rel != self.layout.rel('claude_skills_dir'):
+            return False
+        try:
+            with open(str(self._abs(self.layout.output_rel('skill_links'))), encoding='utf-8') as handle:
+                return json.load(handle).get('claude_core_links') == 'off'
+        except (OSError, ValueError, AttributeError):
+            return False
+
     def check_setup_skill(self):
-        """Both skill folders must link the setup skill to this core's skills/setup, or no session will open."""
+        """Both skill folders must link the setup skill to this core's skills/setup, or no session will open.
+
+        A folder the user turned off for the plugin is left out: the plugin brings its own setup skill.
+        """
         skill = self.layout.core_entry().parent.parent / 'skills' / SETUP_SKILL
         wanted = os.path.realpath(str(skill))
         core = self._core_rel()
         for key in ('claude_skills_dir', 'agents_skills_dir'):
+            if self._claude_core_links_off(self.layout.rel(key)):
+                continue
             rel = self.layout.rel(key) + '/' + SETUP_SKILL_LINK
             if os.path.realpath(str(self._abs(rel))) != wanted or not os.path.isfile(os.path.join(wanted, 'SKILL.md')):
                 self.setup_skill_ok = False

@@ -1,0 +1,22 @@
+{
+  "description": "Says which hub a session is in and what needs attention",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash",
+            "args": [
+              "-p",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/session-start",
+              "${CLAUDE_PLUGIN_DATA}"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

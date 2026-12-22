@@ -1,0 +1,72 @@
+---
+name: doctor
+description: "Use when the hub misbehaves or after it was moved or updated. Runs the read-only ops doctor, explains in plain words what is broken, and runs only the fixes the user confirms."
+---
+
+# session-doctor
+
+Diagnose the hub installation and settle each fix with the user, one at a time. The user may not know the terms of this system. Do not paste command output (JSON); tell the user what it means.
+
+Answer the user in the user's language. Use the handoff labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
+
+## Where the programs are
+
+This skill comes from the Claude Code plugin. The programs are in the core of the user's hub, not in the plugin and not on PATH. Every command below goes through the plugin's script `hub-run`, which finds the hub saved for this plugin and runs the program there. Run each command as it is written, with both paths in full: do not put the paths into a shell variable, a function or an alias.
+
+The program runs from the hub root and gets nothing from the shell's environment, so give files as absolute paths. The shell's `OPS_HUB_ROOT` and `SM_REVIEW_REPORTS_PATH` have no effect here: the hub is the one saved for this plugin, and there is no review queue. `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" --versions` prints the plugin's version, the saved hub and the core's version. Exit code 78 means the hub is not set or cannot be used; the next section covers that.
+
+## Check the plugin first
+
+1. Run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" --versions`. If it prints `hub: not set`, the plugin does not know the hub (a reinstall also clears it): offer the `ops-harness-hub:setup` skill and stop. If it prints that the core cannot be used, pass on the reason in the parentheses.
+2. The first two numbers of the plugin's and the core's version should match. If they differ, say which one is older. The core is updated as in "Updating the core" below; the plugin with `claude plugin marketplace update ops-harness-hub` and then `claude plugin update ops-harness-hub@ops-harness-hub`, which the user runs. Neither updates the other.
+3. If the skill list shows both `ops-harness-hub:*` and `session-manager-*`, the skills are doubled. Show what `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" gen-skill-links --claude-core-links off --dry-run` would change, and after confirmation run it without `--dry-run`. Other agents keep their links.
+
+## When to open it
+
+- The user asks to check or diagnose the hub.
+- A `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops` command ended with `E_INTERNAL`, `E_REGISTRY_INVALID` or `E_CONFIG_INVALID` and the cause is unclear.
+- The hub was moved or the core was updated.
+
+Do not use it for a question about the current state of a project. That is the job of the opener and `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops status`.
+
+## Steps
+
+1. Run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops doctor --json`. This command writes nothing. The exit code is 1 if there is any `fail`, otherwise 0. Exit code 2 with `E_USAGE` means the core is older than 0.2.0 (see "Updating the core" below).
+2. For each item in `data.results` of the response, look at `id`, `status` and `reason`. `pass` is fine, `warn` is a problem that does not stop you from using the hub, `fail` is a problem that needs fixing, and `not_run` is an item that could not be checked because of an earlier failure.
+3. If every item is `pass`, say "no problems" in one line and finish. Otherwise explain what each one means and how to fix it, `fail` first and then `warn`. For `not_run`, say that it can be checked again once the item that caused it is fixed.
+4. Show the fixing commands **one at a time**, say what changes, and run each only after the user confirms. Do not reuse one confirmation for another command.
+5. After a fix, run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops doctor --json` again, check that the item is now `pass`, and report the result as it is.
+
+If `executor` or `layout` is `fail`, fix that first. The other items can be checked only when those two are in order.
+
+## What each item means
+
+| `id` | Meaning and how to fix it |
+|---|---|
+| `executor` | The Python environment the hub uses cannot be used. Running `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" init` again makes only what is missing. If the executor file points to an external Python, ask the user for the path of a Python that has PyYAML and run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" init --executor <python path>`. Do not edit or delete the executor file by hand |
+| `layout` | `.ops-layout` at the hub root is not valid. Pass on the `reason`. A person fixes this file |
+| `registry` | The registry is missing or not valid. Pass on the `reason`. A person fixes the registry; the agent neither opens nor edits it. Say that the backups folder may hold a copy the registration tool left before a change |
+| `config` | The hub configuration file is not valid. Pass on the `reason`. A person fixes this file |
+| `policy` | The hub policy file (`AGENTS.md` at the hub root) lacks a required phrase or has a forbidden instruction. Compare it with the core's `templates/hub/AGENTS.md`, show the lines to fix, and after confirmation fix only those lines |
+| `state` | If a folder is missing, run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" init` again. If a symlink or a file sits where a folder should be, ask the user what it is. The agent does not delete it |
+| `entry` | If the `ops` link at the hub root is missing, `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" init` makes it. If something else is there, `init` does not replace it, so the user moves it and then runs it again. If `CLAUDE.md` does not lead to the policy file, say that Claude Code may not read the hub policy |
+| `skill-links` | The skill links differ from the ledger. Show what would change with `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" gen-skill-links --dry-run`, and after confirmation run it without `--dry-run` |
+| `deny-journal` | A run that was writing the read-deny rules was interrupted. Running `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops gen-deny` again picks it up and finishes. Do not delete the leftover journal by hand |
+| `version` | The core has no version file. It is older than 0.2.0 or some of its files are missing (see "Updating the core" below) |
+
+## Updating the core
+
+The core does not update itself. If the user wants it, do the following in order. `<core>` is the absolute path of the core folder cloned inside the hub.
+
+1. Check that the output of `git -C <core> status --short` is empty. If it is not, some files were changed, so stop and tell the user.
+2. Show `git -C <core> pull --ff-only` and run it after confirmation. If it fails, pass on the error and stop. Do not use a reset or a force option.
+3. After confirmation, run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" init` again. It skips what exists and makes only what is missing.
+4. Check with `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops doctor --json`.
+
+## Rules
+
+- The diagnosis is read-only. Do not run a command the user has not confirmed.
+- Do not edit or delete the registry, the configuration, the layout file, the executor file or files in the state folder by hand.
+- Do not read the contents of project files or handoff documents. The diagnosis does not need them.
+- Do not make up a cause that is not in `reason`. If you do not know, say so.
+- Do not write that something was fixed when it was not fixed or not done.

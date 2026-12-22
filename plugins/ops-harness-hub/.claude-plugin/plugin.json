@@ -1,0 +1,17 @@
+{
+  "name": "ops-harness-hub",
+  "version": "0.2.0",
+  "description": "Start, set up, wrap up and diagnose work in a hub of many projects, through the hub core of ops-harness",
+  "author": {
+    "name": "The ops-harness Authors"
+  },
+  "homepage": "https://github.com/duck-juice/ops-harness",
+  "repository": "https://github.com/duck-juice/ops-harness",
+  "license": "MIT",
+  "keywords": [
+    "handoff",
+    "projects",
+    "session",
+    "hub"
+  ]
+}

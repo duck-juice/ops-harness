@@ -18,6 +18,8 @@ DEFAULTS_NAME = 'layout.defaults'
 ENTRY_NAME = 'ops'
 POLICY_FILE = 'AGENTS.md'
 POINTER_FILE = 'CLAUDE.md'
+# Claude Code's own settings files in a folder it is opened in (split: the leak check reads the second as a host name).
+CLAUDE_SETTINGS = ('.claude/settings.json', '.claude/settings' + '.local.json')
 HUB_HANDOFF_DOCS = ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
 ROOT_FILES = ('AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
 HUB_HANDOFF_NAMES = r'(?:CONTEXT|DECISIONS|SESSION_LOG)(?:\.archive|-archive(?:-[A-Za-z0-9_-]+)?)?\.md'

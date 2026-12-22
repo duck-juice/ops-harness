@@ -43,9 +43,11 @@ harness_read_executor() {
 }
 
 harness_select_executor() {
+  local answer=''
   harness_read_executor "$1" "$2" || return 1
   # Same check as hub_init.IMPORT_PROBE: the current folder comes off sys.path first (python -c puts it there, and
   # a yaml.py, hashlib.py or json.py in the folder the command runs in must never be imported), then Python 3.9 or
-  # newer (the core uses 3.9 features), then the imports.
-  "$HARNESS_PY" -c 'import sys; sys.path[:] = [p for p in sys.path if p]; sys.version_info >= (3, 9) or sys.exit(1); import yaml, hashlib, json, fcntl' >/dev/null 2>&1 || return 1
+  # newer (the core uses 3.9 features), then the imports. The answer is computed: a program that is not Python, like /usr/bin/true, cannot give it.
+  answer=$("$HARNESS_PY" -c 'import sys; sys.path[:] = [p for p in sys.path if p]; sys.version_info >= (3, 9) or sys.exit(1); import yaml, hashlib, json, fcntl; sys.stdout.write("ops-%d" % sys.version_info[0])' 2>/dev/null </dev/null) || return 1
+  [[ "$answer" == *ops-3 ]]
 }

@@ -29,9 +29,11 @@ MIN_PYTHON = (3, 9)
 PROBE_FAILED = '%%s 이 Python %d.%d 이상이 아니거나 yaml, hashlib, json, fcntl 을 불러오지 못합니다' % MIN_PYTHON
 VENV_NAME = 'venv'
 # The same check as lib/find-python.sh: the current folder off sys.path, the version floor, then the imports (exit 1
-# when either fails).
+# when either fails). The answer at the end is computed, so a program that is not Python (/usr/bin/true) cannot give it.
 IMPORT_PROBE = (STRIP_CWD_FROM_SYS_PATH
-                + 'sys.version_info >= (%d, %d) or sys.exit(1); import yaml, hashlib, json, fcntl' % MIN_PYTHON)
+                + 'sys.version_info >= (%d, %d) or sys.exit(1); import yaml, hashlib, json, fcntl; '
+                'sys.stdout.write("ops-%%d" %% sys.version_info[0])' % MIN_PYTHON)
+PROBE_ANSWER = b'ops-3'
 CLAUDE_POINTER = 'CLAUDE.md'
 REGISTRY_TEMPLATE = 'registry.init.yaml'
 HANDOFF_NAMES = ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
@@ -203,8 +205,8 @@ def _run_in_empty_folder(argv, **kwargs):
         return subprocess.run(argv, cwd=folder, **kwargs)
 
 
-def _probe(argv):
-    """'ok', 'fail' or 'timeout' for one probe run of an interpreter."""
+def _probe(argv, answer=b''):
+    """'ok', 'fail' or 'timeout' for one probe run of an interpreter whose output must end with answer."""
     try:
         done = _run_in_empty_folder(argv, env=_child_env(), stdin=subprocess.DEVNULL, capture_output=True,
                                     timeout=PROBE_TIMEOUT, check=False)
@@ -212,12 +214,12 @@ def _probe(argv):
         return 'timeout'
     except (OSError, subprocess.SubprocessError):
         return 'fail'
-    return 'ok' if done.returncode == 0 else 'fail'
+    return 'ok' if done.returncode == 0 and done.stdout.endswith(answer) else 'fail'
 
 
 def import_probe(python):
     """Whether the interpreter is new enough and can import everything the core needs: 'ok', 'fail', 'timeout'."""
-    return _probe([str(python), '-c', IMPORT_PROBE])
+    return _probe([str(python), '-c', IMPORT_PROBE], PROBE_ANSWER)
 
 
 def pip_probe(python):

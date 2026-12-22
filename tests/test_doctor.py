@@ -40,6 +40,9 @@ class DoctorTests(unittest.TestCase):
         for key in hub_doctor.STATE_KEYS:
             self.layout.path(key).mkdir(parents=True, exist_ok=True)
         write_registry(self.root, [unit()])
+        (self.root / unit()['primary_path']).mkdir(parents=True, exist_ok=True)
+        for name in lf.harness_layout.HUB_HANDOFF_DOCS:
+            (self.root / self.layout.hub_doc_rel(name)).write_text('# x\n', encoding='utf-8')
         policy = (REPO / 'templates' / 'hub' / 'AGENTS.md').read_text(encoding='utf-8')
         policy = policy.replace(lf.harness_layout.default_values()['hub_handoff_dir'] + '/',
                                 self.layout.rel('hub_handoff_dir') + '/')
@@ -84,7 +87,7 @@ class DoctorTests(unittest.TestCase):
     def test_broken_executor_is_reported_without_python(self):
         path = self.layout.path('executor')
         good = path.read_bytes()
-        for body in (b'/nonexistent/python\n', b'a\nb\n', b''):
+        for body in (b'/nonexistent/python\n', b'a\nb\n', b'', b'/usr/bin/true\n', b'/bin/echo\n'):
             with self.subTest(body=body):
                 path.write_bytes(body)
                 found = self.doctor(1)
@@ -108,15 +111,19 @@ class DoctorTests(unittest.TestCase):
         if self.layout.rel('state_dir') != above:  # the shell sees the overlap when both are one folder
             self.assertEqual((found['registry'][0], found['entry'][0], found['version'][0]), ('not_run', 'pass', 'pass'))
 
+    def registry_only(self, found):
+        self.assertEqual({k: v[0] for k, v in found.items() if v[0] != 'pass'},
+                         {'registry': 'fail', 'projects': 'not_run', 'deny-rules': 'not_run'}, found)
+
     def test_broken_registry_does_not_hide_the_rest_or_quote_the_file(self):
         write_registry(self.root, [unit(primary_path='../CANARY')])
-        self.only(self.doctor(1), 'registry', 'fail')
+        self.registry_only(self.doctor(1))
         self.layout.path('registry').write_text('meta: [CANARY\n')
         found = self.doctor(1)
-        self.only(found, 'registry', 'fail')
+        self.registry_only(found)
         self.assertNotIn('CANARY', str(found))
         self.layout.path('registry').unlink()
-        self.only(self.doctor(1), 'registry', 'fail')
+        self.registry_only(self.doctor(1))
 
     def test_config_and_policy(self):
         self.layout.path('config').write_text('version: 9\n')
@@ -135,6 +142,77 @@ class DoctorTests(unittest.TestCase):
         self.only(self.doctor(0), 'state', 'warn')
         logs.symlink_to(self.root)
         self.only(self.doctor(1), 'state', 'fail')
+
+    @unittest.skipIf(os.geteuid() == 0, 'root may write anywhere')
+    def test_folder_that_cannot_be_written(self):
+        for key, status in (('ledger_dir', 'fail'), ('projects_dir', 'warn')):
+            path = self.layout.path(key)
+            path.chmod(0o555)
+            try:
+                with self.subTest(key=key):
+                    found = self.doctor(int(status == 'fail'))
+                    self.only(found, 'state', status)
+                    self.assertIn(self.layout.rel(key), found['state'][1])
+            finally:
+                path.chmod(0o755)
+
+    def test_setup_state(self):
+        path = lf.output_path(self.root, 'setup_state')
+        for state, status in (('pending', 'warn'), ('deferred', 'pass'), ('done', 'pass')):
+            with self.subTest(state=state):
+                path.write_text('{"version":1,"state":"%s"}\n' % state)
+                self.assertEqual(self.doctor(0)['setup'][0], status)
+        for text in ('{"state":"CANARY', '', '{"version":1,"state":"CANARY"}'):
+            with self.subTest(text=text):
+                path.write_text(text)
+                found = self.doctor(1)
+                self.only(found, 'setup', 'fail')
+                self.assertNotIn('CANARY', str(found))
+        # What the reason advises does replace the file.
+        self.assertEqual(run_ops(self.root, 'setup', '--complete', '--confirmed', 'x').returncode, 0)
+        self.assertEqual(self.doctor(0)['setup'][0], 'pass')
+
+    def test_registered_project_without_a_folder(self):
+        write_registry(self.root, [unit(), unit('gone "x"', self.layout.rel('projects_dir') + '/gone')])
+        found = self.doctor(0)
+        self.only(found, 'projects', 'warn')
+        self.assertTrue(found['projects'][1].endswith(': "gone \\"x\\""'), found['projects'])
+
+    def test_hub_handoff_documents(self):
+        path = self.root / self.layout.hub_doc_rel('DECISIONS.md')
+        path.unlink()
+        self.only(self.doctor(0), 'handoff', 'warn')
+        path.symlink_to('CONTEXT.md')
+        self.assertIn('DECISIONS.md', self.doctor(0)['handoff'][1])
+
+    def test_deny_rules_that_were_never_written(self):
+        kept = unit(do_not_read=[unit()['primary_path'] + '/secret/**'])
+        write_registry(self.root, [kept])
+        found = self.doctor(0)
+        self.only(found, 'deny-rules', 'warn')
+        self.assertIn('deny_targets', found['deny-rules'][1])
+        self.layout.path('config').write_text('version: 1\ndeny_targets:\n  - {runtime: claude, adapter: claude-read, '
+                                              'settings_path: .claude/settings.json}\n')
+        found = self.doctor(0)
+        self.only(found, 'deny-rules', 'warn')
+        self.assertNotIn('deny_targets', found['deny-rules'][1])
+        self.assertEqual(run_ops(self.root, 'gen-deny').returncode, 0)
+        found = self.doctor(0)
+        self.assertEqual({v[0] for v in found.values()}, {'pass'}, found)
+        self.assertIn('valid JSON', found['settings'][1])
+
+    def test_settings_that_claude_code_cannot_read(self):
+        path = self.root / '.claude' / 'settings.json'
+        path.parent.mkdir(exist_ok=True)
+        for body in (b'{"permissions": CANARY', b'["CANARY"]', b'\xff', b''):
+            with self.subTest(body=body):
+                path.write_bytes(body)
+                found = self.doctor(1)
+                self.only(found, 'settings', 'fail')
+                self.assertNotIn('CANARY', str(found))
+        path.unlink()
+        path.symlink_to('missing.json')
+        self.only(self.doctor(1), 'settings', 'fail')
 
     def test_entry_link(self):
         entry = self.root / 'ops'
@@ -163,6 +241,11 @@ class DoctorTests(unittest.TestCase):
     def test_unfinished_deny_run_and_missing_version(self):
         lf.output_path(self.root, 'deny_pending').write_text('{}')
         self.only(self.doctor(1), 'deny-journal', 'fail')
+        # The reason must not send anyone to gen-deny: it refuses while the journal is there.
+        self.layout.path('config').write_text('version: 1\ndeny_targets:\n  - {runtime: claude, adapter: claude-read, '
+                                              'settings_path: .claude/settings.json}\n')
+        self.assertNotEqual(run_ops(self.root, 'gen-deny').returncode, 0)
+        self.layout.path('config').unlink()
         lf.output_path(self.root, 'deny_pending').unlink()
         with patch.object(hub_doctor, 'core_version', return_value=None):
             data, code = hub_doctor.diagnose(self.root)

@@ -6,12 +6,12 @@ fail() {
   printf '{"schema_version":"2.0","command":%s,"error":{"code":"%s","message":"%s"}}\n' "$command_name" "$1" "$3"
   exit "$2"
 }
-# doctor answers even when the layout or the executor is broken: that part fails and the rest is not_run.
+# doctor answers even when the layout, the executor or the core is broken: that part fails and the rest is not_run.
 # The ids are lib/hub_doctor.py's ITEMS, in the same order.
 doctor_fail() {
   local id='' sep=''
   printf '%s' '{"schema_version":"2.0","command":"doctor","data":{"results":['
-  for id in executor layout registry config policy state entry skill-links deny-journal version; do
+  for id in executor layout core registry config policy state setup projects handoff entry skill-links deny-journal deny-rules settings version; do
     if [[ "$id" == "$1" ]]; then
       printf '%s{"id":"%s","status":"fail","reason":"%s"}' "$sep" "$id" "$2"
     else
@@ -21,6 +21,11 @@ doctor_fail() {
   done
   printf '%s\n' ']},"warnings":[]}'
   exit 1
+}
+# A part of the core is missing or does not load.
+core_fail() {
+  [[ "$cmd" != doctor ]] || doctor_fail core "$1; restore the core files"
+  fail E_INTERNAL 70 "$1"
 }
 case "${1:-}" in
   bootstrap|context|read|status|scan|gen-deny|self-check|verify|setup|add-unit|doctor) command_name="\"$1\"" ;;
@@ -134,10 +139,12 @@ while [[ -L "$source_path" ]]; do
 done
 source_dir=$(cd -P "$(dirname "$source_path")" && pwd -P) || fail E_INTERNAL 70 'entrypoint unavailable'
 # Code is taken from this real entrypoint, never from a fixture's declarations.
-code_dir=$(cd "$source_dir/../lib" && pwd -P) || fail E_INTERNAL 70 'runtime core unavailable'
-[[ -f "$code_dir/ops_runtime_cli.py" && -f "$code_dir/find-python.sh" && -f "$code_dir/layout.sh" && -f "$code_dir/layout.defaults" ]] || fail E_INTERNAL 70 'runtime core unavailable'
-. "$code_dir/find-python.sh" || fail E_INTERNAL 70 'executor parser unavailable'
-. "$code_dir/layout.sh" || fail E_INTERNAL 70 'layout parser unavailable'
+code_dir=$(cd "$source_dir/../lib" 2>/dev/null && pwd -P) || core_fail 'runtime core unavailable'
+[[ -f "$code_dir/ops_runtime_cli.py" && -f "$code_dir/find-python.sh" && -f "$code_dir/layout.sh" && -f "$code_dir/layout.defaults" ]] || core_fail 'runtime core unavailable'
+. "$code_dir/find-python.sh" || core_fail 'executor parser unavailable'
+. "$code_dir/layout.sh" || core_fail 'layout parser unavailable'
+declare -F harness_clean_pythonpath harness_select_executor >/dev/null || core_fail 'executor parser unavailable'
+declare -F harness_layout_read >/dev/null || core_fail 'layout parser unavailable'
 # Still before any interpreter starts: an empty or relative PYTHONPATH entry would put the folder this runs in
 # on sys.path at interpreter start, ahead of everything.
 harness_clean_pythonpath
@@ -164,12 +171,19 @@ case $? in
   0) ;;
   1) [[ "$cmd" != doctor ]] || doctor_fail layout "$LAYOUT_ERROR"
      fail E_REGISTRY_INVALID 4 'hub layout is invalid' ;;
-  *) fail E_INTERNAL 70 'runtime core unavailable' ;;
+  *) core_fail 'runtime core unavailable' ;;
 esac
 [[ "$cmd" == doctor || -f "$hub_root/$LAYOUT_REGISTRY" ]] || fail E_REGISTRY_INVALID 4 "$missing_registry"
 export OPS_HUB_ROOT="$hub_root"
 if ! harness_select_executor "$hub_root/$LAYOUT_EXECUTOR" "$hub_root"; then
   [[ "$cmd" != doctor ]] || doctor_fail executor 'the executor file or the Python it names is unusable; run init again'
   fail E_INTERNAL 70 'executor or dependencies unavailable'
+fi
+if [[ "$cmd" == doctor ]]; then
+  # A core module that does not load ends Python before doctor can answer, so its answer is looked at first.
+  answer=$("$HARNESS_PY" "$code_dir/ops_runtime_cli.py" "${args[@]}")
+  code=$?
+  case "$code:$answer" in [012]:'{"schema_version":'*) printf '%s\n' "$answer"; exit "$code" ;; esac
+  core_fail 'the core did not answer'
 fi
 exec "$HARNESS_PY" "$code_dir/ops_runtime_cli.py" "${args[@]}"

@@ -583,13 +583,15 @@ class RefusalTests(InitCase):
         floor = 'Python %d.%d' % hub_init.MIN_PYTHON
         self.assertEqual(hub_init.import_probe(wrapper), 'fail')
         self.assertEqual(hub_init.import_probe(sys.executable), 'ok')
+        for other in ('/usr/bin/true', '/bin/echo'):  # ends well, but is not Python
+            self.assertEqual(hub_init.import_probe(other), 'fail')
         done = self.run_init('--json', '--executor', str(wrapper))
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(floor, json.loads(done.stdout)['error'])
         self.assertFalse(self.path('executor').exists())
         # The shell check bin/ops uses refuses the same interpreter.
         executor = self.base / 'executor-line'
-        for program, expected in ((wrapper, '1'), (sys.executable, '0')):
+        for program, expected in ((wrapper, '1'), ('/usr/bin/true', '1'), ('/bin/echo', '1'), (sys.executable, '0')):
             with self.subTest(program=str(program)):
                 executor.write_text('%s\n' % program, encoding='utf-8')
                 probe = subprocess.run(['/bin/bash', '-c', '. "$1"; harness_select_executor "$2" "$3"; echo $?', 'probe',

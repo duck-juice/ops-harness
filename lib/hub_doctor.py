@@ -2,10 +2,11 @@
 
 Every item is {id, status, reason}; status is pass, warn, fail or not_run. One failed part does not hide the
 others: an item that needs a broken part is not_run. bin/ops answers with the same shape before Python starts
-when the layout or the executor is unusable, so ITEMS must match the list there (tests/test_doctor.py compares).
+when the layout, the executor or the core itself is unusable, so ITEMS must match the list there (tests/test_doctor.py compares).
 """
 import sys
 sys.dont_write_bytecode = True
+import json  # noqa: E402
 import os  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
@@ -13,19 +14,25 @@ import subprocess  # noqa: E402
 import entry_guard  # noqa: E402
 import gen_skill_links  # noqa: E402
 import harness_layout  # noqa: E402
+import setup_state  # noqa: E402
 from core_version import core_version  # noqa: E402
 from harness_config import config_missing, load_config  # noqa: E402
 from harness_verify import policy_content_results  # noqa: E402
-from hub_init import IMPORT_PROBE  # noqa: E402
+from hub_init import IMPORT_PROBE, PROBE_ANSWER  # noqa: E402
 from ops_runtime_core import (RuntimeFailure, hub_layout, load_hub_registry, read_canonical_root_policy,  # noqa: E402
                               read_harness_input_bytes)
 
-ITEMS = ('executor', 'layout', 'registry', 'config', 'policy', 'state', 'entry', 'skill-links', 'deny-journal',
-         'version')
+ITEMS = ('executor', 'layout', 'core', 'registry', 'config', 'policy', 'state', 'setup', 'projects', 'handoff', 'entry',
+         'skill-links', 'deny-journal', 'deny-rules', 'settings', 'version')
 PROBE_SECONDS = 10
+CORE_SECONDS = 60
+MAX_NAMES = 10
+MAX_SETTINGS_BYTES = 4 * 1024 * 1024
 MAX_REASON = 600
 STATE_KEYS = ('state_dir', 'ledger_dir', 'logs_dir', 'backups_dir', 'policy_snapshot_dir', 'hub_handoff_dir',
               'projects_dir')
+# The tools write into these; the last two only when a handoff document or a project is written.
+WRITTEN_KEYS = STATE_KEYS[:5]
 
 
 def _cause(exc):
@@ -48,9 +55,23 @@ def _executor(root, layout):
     # From the root folder: python -c puts the current folder on the import path.
     done = subprocess.run([program, '-B', '-c', IMPORT_PROBE], cwd='/', stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=PROBE_SECONDS)
-    if done.returncode:
-        return 'fail', 'the executor is older than Python 3.9 or cannot import yaml; run init again'
+    if done.returncode or not done.stdout.endswith(PROBE_ANSWER):
+        return 'fail', 'the executor is not Python, is older than Python 3.9 or cannot import yaml; run init again'
     return 'pass', 'Python 3.9 or newer with every import the core needs'
+
+
+def _core():
+    done = subprocess.run([sys.executable, '-B', str(harness_layout.core_dir() / 'lib' / 'core_check.py')], cwd='/',
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=CORE_SECONDS)
+    try:
+        found = json.loads(done.stdout.decode('utf-8').rstrip('\n').rsplit('\n', 1)[-1])
+    except ValueError:
+        found = None
+    if done.returncode or type(found) is not list:
+        return 'fail', 'the check of the core files did not finish, so the core cannot be trusted; restore the core files'
+    if found:
+        return 'fail', '; '.join(found) + '; restore the core files'
+    return 'pass', 'every tool and module is there and loads'
 
 
 def _policy(root, config):
@@ -79,9 +100,87 @@ def _state(root, layout):
         return 'fail', 'not a real folder (a symlink or a file): ' + ', '.join(bad)
     if layout.rel('state_dir') in missing:
         return 'fail', 'missing: ' + ', '.join(missing) + '; run init again'
+    # Asked, not tried: nothing is written.
+    locked = [key for key in STATE_KEYS if layout.rel(key) not in missing
+              and not os.access(str(layout.path(key)), os.W_OK | os.X_OK)]
+    names = ', '.join(layout.rel(key) for key in locked)
+    if any(key in WRITTEN_KEYS for key in locked):
+        return 'fail', 'this user cannot write to: ' + names
     if missing:
         return 'warn', 'missing: ' + ', '.join(missing) + '; run init again'
-    return 'pass', 'folders present'
+    if locked:
+        return 'warn', 'this user cannot write to: ' + names
+    return 'pass', 'folders present and writable'
+
+
+def _setup(root):
+    try:
+        record = setup_state.read_state(str(root))
+    except setup_state.StateUnreadable as exc:
+        return 'fail', '%s; ops setup --complete or --later writes it anew' % exc
+    if record is None:
+        return 'pass', 'no setup state; nothing is waiting'
+    if record['state'] == 'pending':
+        return 'warn', 'the first setup is not finished; open the setup skill'
+    return 'pass', 'setup is done' if record['state'] == 'done' else 'setup was put off by the user'
+
+
+def _names(names):
+    """Registry names in quotes, the first few."""
+    shown = ', '.join(json.dumps(name, ensure_ascii=False) for name in names[:MAX_NAMES])
+    return shown + (' and %d more' % (len(names) - MAX_NAMES) if len(names) > MAX_NAMES else '')
+
+
+def _projects(root, registry):
+    lost = [unit.name for unit in registry.units if not os.path.isdir(os.path.join(str(root), unit.primary_path))]
+    if lost:
+        return 'warn', 'registered projects without a folder: ' + _names(lost)
+    return 'pass', 'every registered project has its folder'
+
+
+def _handoff(root, layout):
+    lost = []
+    for name in harness_layout.HUB_HANDOFF_DOCS:
+        try:
+            if stat.S_ISREG(os.lstat(root / layout.hub_doc_rel(name)).st_mode):
+                continue
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        lost.append(layout.hub_doc_rel(name))
+    if lost:
+        return 'warn', 'missing or not a plain file: ' + ', '.join(lost) + '; run init again for a missing one'
+    return 'pass', 'the hub handoff documents are there'
+
+
+def _deny_rules(root, registry, config):
+    wanted = [unit.name for unit in registry.units if unit.do_not_read]
+    if not wanted:
+        return 'pass', 'no project lists paths that must not be read'
+    if read_harness_input_bytes(str(root), 'deny_ledger', max_bytes=MAX_SETTINGS_BYTES) is not None:
+        return 'pass', 'gen-deny has written rules; ops self-check compares them with the registry'
+    how = 'run ops gen-deny' if config['deny_targets'] else 'name a deny_targets entry in the config, then run ops gen-deny'
+    return 'warn', 'no deny rules were ever written for the agent, although these projects list paths that must not be ' \
+        'read: %s; %s' % (_names(wanted), how)
+
+
+def _settings(root):
+    """Claude Code skips a settings file it cannot parse, and the deny rules in it with it."""
+    seen, bad = 0, []
+    for name in harness_layout.CLAUDE_SETTINGS:
+        path = root / name
+        if not os.path.lexists(path):
+            continue
+        seen += 1
+        try:
+            if not path.is_file() or path.stat().st_size > MAX_SETTINGS_BYTES:
+                raise ValueError
+            if type(json.loads(path.read_bytes().decode('utf-8'))) is not dict:
+                raise ValueError
+        except (OSError, ValueError, RecursionError):
+            bad.append(name)
+    if bad:
+        return 'fail', 'not a JSON object, so Claude Code does not use it: ' + ', '.join(bad)
+    return 'pass', 'the Claude Code settings are valid JSON' if seen else 'no Claude Code settings in the hub root'
 
 
 def _entry(root):
@@ -109,7 +208,7 @@ def _skill_links(root, layout):
 
 def _deny_journal(root, layout):
     if os.path.lexists(root / layout.output_rel('deny_pending')):
-        return 'fail', 'an unfinished gen-deny run left its journal; run ops gen-deny again'
+        return 'fail', 'an unfinished gen-deny run left its journal; gen-deny refuses to run until a person has settled it'
     return 'pass', 'no unfinished gen-deny run'
 
 
@@ -130,7 +229,7 @@ def _guarded(check, *args):
 def diagnose(root):
     """(data, exit code) for the hub root; never raises for a broken hub."""
     found = {}
-    layout = config = None
+    layout = config = registry = None
 
     def record(name, check, *args, needs=True):
         found[name] = _guarded(check, *args) if needs else ('not_run', 'needs a part that failed')
@@ -145,6 +244,7 @@ def diagnose(root):
         return 'pass', 'defaults and .ops-layout' if layout.overridden else 'defaults'
 
     def read_registry():
+        nonlocal registry
         if not layout.path('registry').is_file():
             return 'fail', 'no registry at %s; is this the hub root?' % layout.rel('registry')
         registry = load_hub_registry(root)
@@ -158,13 +258,19 @@ def diagnose(root):
     record('layout', read_layout)
     ready = layout is not None
     record('executor', lambda: _executor(root, layout), needs=ready)
+    record('core', _core)
     record('registry', read_registry, needs=ready)
     record('config', read_config, needs=ready)
     record('policy', lambda: _policy(root, config), needs=config is not None)
     record('state', lambda: _state(root, layout), needs=ready)
+    record('setup', lambda: _setup(root), needs=ready)
+    record('projects', lambda: _projects(root, registry), needs=registry is not None)
+    record('handoff', lambda: _handoff(root, layout), needs=ready)
     record('entry', _entry, root)
     record('skill-links', lambda: _skill_links(root, layout), needs=ready)
     record('deny-journal', lambda: _deny_journal(root, layout), needs=ready)
+    record('deny-rules', lambda: _deny_rules(root, registry, config), needs=registry is not None and config is not None)
+    record('settings', _settings, root)
     record('version', _version)
     results = [dict(id=name, status=found[name][0], reason=found[name][1]) for name in ITEMS]
     return dict(results=results), int(any(r['status'] == 'fail' for r in results))

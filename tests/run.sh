@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Portable isolated core run, once per test layout; each suite child receives a fresh temporary OPS_HUB_ROOT.
 # OPS_TEST_PYTHON picks the interpreter (default: python3 on PATH, which needs PyYAML).
+# OPS_TEST_JOBS sets how many suite files run at once (default: half the processors, at most 4).
 # OPS_TEST_LAYOUTS lists the layouts to run (default: "default legacy"). HOME is never changed here.
 set -euo pipefail
 HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

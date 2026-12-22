@@ -1,0 +1,64 @@
+# Tests and the leak check on macOS and Linux. Read-only token, no secrets.
+# The personal blocklist never comes here, so the leak check runs its shape rules only; the full check stays local.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.layout }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.9', '3.12']
+        layout: [default, legacy]
+        exclude:
+          - os: macos-latest
+            python: '3.12'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet -r requirements-dev.txt
+      - name: Run the tests
+        env:
+          OPS_TEST_LAYOUTS: ${{ matrix.layout }}
+          OPS_TEST_JOBS: '3'
+        run: tests/run.sh
+
+  leak-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A contributor's own author line is not ours to judge, so a pull request checks the files only.
+      - name: Check files and history
+        if: github.event_name == 'push'
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: python3 -B tools/leak_check.py --git . --allow-no-blocklist --owner "$OWNER" --public
+      - name: Check files
+        if: github.event_name == 'pull_request'
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: python3 -B tools/leak_check.py --tree . --allow-no-blocklist --owner "$OWNER"

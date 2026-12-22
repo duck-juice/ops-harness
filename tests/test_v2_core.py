@@ -383,9 +383,11 @@ class CoreTests(CoreBase):
         self.assertEqual(run_ops(self.root,'bootstrap','--json').stdout,before)
 
     def test_AT42_bootstrap_bound_is_independent_of_context(self):
-        write_registry(self.root,[unit(name='a'*(530*1024),primary_path='alpha')])
+        # Six long names pass the bootstrap cap together; each stays under Linux's 128 KiB limit for one argument.
+        names=[letter*(90*1024) for letter in 'abcdef']
+        write_registry(self.root,[unit(name=name,primary_path='alpha/'+name[0]) for name in names])
         self.assert_error(('bootstrap','--json'),'E_BOUNDS_EXCEEDED',5)
-        r=run_ops(self.root,'context','a'*(530*1024),'--json')
+        r=run_ops(self.root,'context',names[0],'--json')
         self.assertEqual(r.returncode,0,r.stdout[:200]+r.stderr)
 
     def test_AT43_write_preflight_uses_frozen_registry_revision(self):

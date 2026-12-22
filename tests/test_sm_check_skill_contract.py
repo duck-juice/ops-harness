@@ -13,7 +13,7 @@ import unittest
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / 'sm_check_skill_contract.py'
-TIMEOUT = 150
+TIMEOUT = 280  # below the suite limit in harness_verify.py
 
 
 class SmCheckSkillContract(unittest.TestCase):

@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from ops_runtime_core import PolicyBlocked, UsageError, RuntimeFailure, requires_confirmation, hub_layout
 from hub_observations import json_bytes
@@ -19,10 +20,11 @@ from harness_paths import STRIP_CWD_FROM_SYS_PATH
 
 HARNESS = Path(__file__).resolve().parents[1]
 # Parts of the core copied for an isolated run; absent optional parts are skipped.
-CORE_COPY_PARTS = ('lib', 'bin', 'tests', 'skills', 'templates', 'tools', 'docs')
+CORE_COPY_PARTS = ('lib', 'bin', 'tests', 'skills', 'templates', 'tools', 'docs', '.github')
 # Public root files the suites check (README install block in both languages, the license, ignore rules, requirements);
 # absent ones are skipped.
-CORE_COPY_FILES = ('README.md', 'README.ko.md', 'LICENSE', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
+CORE_COPY_FILES = ('README.md', 'README.ko.md', 'LICENSE', 'VERSION', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
+SUITE_TIMEOUT_SECONDS = 300
 # Test children never read the caller's git configuration.
 CHILD_GIT_ENV = {'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
 POLICY_INPUT_NAMES = ('AGENTS.md', 'AGENTS.good.md', 'AGENTS.bad.md')
@@ -143,30 +145,51 @@ def _fixture_hub(directory, override):
     return fixture
 
 
+def suite_jobs(environ=None):
+    """How many suites run at once: OPS_TEST_JOBS (1 to 32), else half the processors, at most 4."""
+    value = (os.environ if environ is None else environ).get('OPS_TEST_JOBS', '')
+    if not value:
+        return max(1, min(4, (os.cpu_count() or 1) // 2))
+    if not re.fullmatch(r'[0-9]{1,2}', value) or not 1 <= int(value) <= 32:
+        raise RuntimeFailure('OPS_TEST_JOBS must be 1 to 32')
+    return int(value)
+
+
+def _run_suite(source, override, filename):
+    """(trace value, failure or None) of one suite file, run in its own process against its own temporary hub."""
+    def failed(reason):
+        return dict(id='AT-30', part='suite:' + filename, status='fail', reason=reason)
+    with tempfile.TemporaryDirectory(prefix='ops-core-') as directory:
+        fixture = _fixture_hub(directory, override)
+        fixture_guard(str(fixture))
+        output = Path(directory) / 'trace.json'
+        env = dict(os.environ)
+        env.update(CHILD_GIT_ENV)
+        env.update(OPS_HUB_ROOT=str(fixture), OPS_CORE_CHILD='1', PYTHONDONTWRITEBYTECODE='1')
+        try:
+            child = subprocess.run([sys.executable, '-B', str(source / 'lib/harness_verify.py'), '--suite', filename, str(output)],
+                  env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SUITE_TIMEOUT_SECONDS)
+            value = json.loads(output.read_text()) if output.exists() else {}
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            return {}, failed(repr(exc))
+        if child.returncode or not value.get('ok'):
+            return value, failed((child.stderr or child.stdout or 'no executable tests')[-10000:])
+        return value, None
+
+
 def _core_at_source(source, *, suites=None):
     if os.environ.get('OPS_CORE_CHILD') == '1':
         raise RuntimeFailure('core recursion rejected')
     suites = suites or sorted(p.name for p in (source / 'tests').glob('test_*.py'))
     override = _test_layout_override(source)
     traces, failures, tests_run = [], [], 0
-    for filename in suites:
-        with tempfile.TemporaryDirectory(prefix='ops-core-') as directory:
-            fixture = _fixture_hub(directory, override)
-            fixture_guard(str(fixture))
-            output = Path(directory) / 'trace.json'
-            env = dict(os.environ)
-            env.update(CHILD_GIT_ENV)
-            env.update(OPS_HUB_ROOT=str(fixture), OPS_CORE_CHILD='1', PYTHONDONTWRITEBYTECODE='1')
-            try:
-                child = subprocess.run([sys.executable, '-B', str(source / 'lib/harness_verify.py'), '--suite', filename, str(output)],
-                      env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
-                value = json.loads(output.read_text()) if output.exists() else {}
-                traces.extend(value.get('traces', []))
-                tests_run += value.get('tests', 0)
-                if child.returncode or not value.get('ok'):
-                    failures.append(dict(id='AT-30', part='suite:' + filename, status='fail', reason=(child.stderr or child.stdout or 'no executable tests')[-10000:]))
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                failures.append(dict(id='AT-30', part='suite:' + filename, status='fail', reason=repr(exc)))
+    # Each suite has its own process and temporary hub, so suites may run side by side. Results keep file order.
+    with ThreadPoolExecutor(max_workers=suite_jobs()) as pool:
+        for value, failure in pool.map(lambda filename: _run_suite(source, override, filename), suites):
+            traces.extend(value.get('traces', []))
+            tests_run += value.get('tests', 0)
+            if failure is not None:
+                failures.append(failure)
     results = []
     for number, parts in AT_PARTS.items():
         ident = 'AT-%02d' % number

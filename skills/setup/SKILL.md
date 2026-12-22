@@ -7,7 +7,7 @@ description: "Use once after a hub is first made, or when the user asks to set u
 
 This is the conversation that turns a hub just made by `init` into one that can really be used. The other side is someone seeing this system for the first time. Explain each term (unit, registry, handoff documents, sensitivity) in one line when it first comes up, and say "project" to the user instead of unit. Do not paste command output (JSON); tell the user what it means.
 
-Answer the user in the user's language. Use the handoff labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
+Answer the user in the user's language. Everything you say to the user, briefings and summaries included, is in the language of the user's latest message, even when the documents and the command output are in another language. Only the text you write into the handoff documents is different: use the labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
 
 ## Where the programs are
 
@@ -224,4 +224,4 @@ Report briefly: the check result, the folders moved (original place → new plac
 
 If the first record was skipped in step 5 because the hub has closed its families, put this in the report: "the first record could not be written; to write handoff records with this agent, its family has to be added to `handoff.agents.families` in the hub configuration (the session label rule in the core README)". Also say that the handoff record at the end of a session (the closer) cannot be written for the same reason.
 
-<!-- translated-from: SKILL.ko.md sha256:5f3094e221857989 -->
+<!-- translated-from: SKILL.ko.md sha256:997116e2d3c1d72f -->

@@ -7,7 +7,7 @@ description: "Use when the hub misbehaves or after it was moved or updated. Runs
 
 Diagnose the hub installation and settle each fix with the user, one at a time. The user may not know the terms of this system. Do not paste command output (JSON); tell the user what it means.
 
-Answer the user in the user's language. Use the handoff labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
+Answer the user in the user's language. Everything you say to the user, briefings and summaries included, is in the language of the user's latest message, even when the documents and the command output are in another language. Only the text you write into the handoff documents is different: use the labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
 
 ## Where the programs are
 
@@ -65,4 +65,4 @@ The core does not update itself. If the user wants it, do the following in order
 - Do not make up a cause that is not in `reason`. If you do not know, say so.
 - Do not write that something was fixed when it was not fixed or not done.
 
-<!-- translated-from: SKILL.ko.md sha256:b67713c2e6c207f4 -->
+<!-- translated-from: SKILL.ko.md sha256:4523a5b83cfdf336 -->

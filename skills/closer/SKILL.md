@@ -7,7 +7,7 @@ description: "Use to wrap up a session before another AI or session takes over. 
 
 Leave the results, checks and unfinished work of this conversation in the handoff the hub allows. The scope of work and the ownership limits the user gave come first. Implementing or testing this skill does not mean running the closer for real.
 
-Answer the user in the user's language. Use the handoff labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
+Answer the user in the user's language. Everything you say to the user, briefings and summaries included, is in the language of the user's latest message, even when the documents and the command output are in another language. Only the text you write into the handoff documents is different: use the labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
 
 ## Where the programs are
 
@@ -143,4 +143,4 @@ A commit is optional. Only when the record sits inside a git repository, stage i
 
 Report briefly: where you wrote and which files changed, new decision IDs, the size of the whole context and its 4 sections, how much was archived and the warnings left, the log check, the registry observation or unknown, historical archives and other dirty files you kept, what was actually checked and what was not, and the commit and cleanup result. Do not present a failure as clean, done or checked in live use.
 
-<!-- translated-from: SKILL.ko.md sha256:2ab4fa287c4f98b2 -->
+<!-- translated-from: SKILL.ko.md sha256:4e38dd3f2f1542a9 -->

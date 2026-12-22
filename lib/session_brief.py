@@ -70,6 +70,8 @@ def brief(root, plugin=None):
     tail = notices(root, layout, plugin)
     if plugin:
         tail.append('To start or resume project work use ops-harness-hub:opener; to wrap up use ops-harness-hub:closer.')
+        # The hub's rules, documents and command output are Korean, and smaller models drift into that language.
+        tail.append("Reply in the language of the user's latest message, even though the hub's texts are in Korean.")
     label = 'Projects (%d, names only): ' % len(names)
     room = MAX_TEXT - len('\n'.join(head + tail)) - len(label) - len(', and 99999 more') - 2
     shown = []

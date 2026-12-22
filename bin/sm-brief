@@ -3,7 +3,7 @@
 
 필수 필드 누락과 분량 폭주를 문서 규율이 아니라 코드로 막는다.
 계산 가능한 값은 채우고, 판단이 필요한 자리만 {{...}} 플레이스홀더로 남긴다.
-에이전트는 {{...}}만 바꾸고 나머지 구조는 건드리지 않는다.
+에이전트는 {{...}}만 바꾸고 나머지 구조는 건드리지 않는다(사용자의 언어로 옮기는 것은 된다).
 
 사용: sm-brief <exact-unit> [--confirm-high '대상과 행위'] | sm-brief --hub
   예: sm-brief alpha
@@ -237,3 +237,6 @@ print(body)
 # 을 완성도 판정 기준으로 쓰므로, 로그 자체가 그 검사에 걸리면 안 된다.
 print('[brief] %d자 · 필수 필드 %d개 · 판단 자리 %d개'
       % (len(body), 9 if hub else 8, body.count('{' + '{')), file=sys.stderr)
+# 뼈대는 한국어다. 다른 언어로 물은 사용자에게 한국어로 답하는 모델이 있어, 답하기 직전에 읽는 이 자리에서 영어로 알린다.
+print("[brief] Give this briefing in the language of the user's latest message; translate the headings and the facts.",
+      file=sys.stderr)

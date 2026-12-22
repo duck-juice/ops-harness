@@ -7,11 +7,11 @@ description: "Use at the start of a project session. Loads only the handoff the 
 
 Check the root policy and the routing projection first, then restore the current state of the confirmed target in a short briefing.
 
-Answer the user in the user's language. Use the handoff labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
+Answer the user in the user's language. Everything you say to the user, briefings and summaries included, is in the language of the user's latest message, even when the documents and the command output are in another language. Only the text you write into the handoff documents is different: use the labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
 
 ## Where the programs are
 
-This skill comes from the Claude Code plugin. The programs are in the core of the user's hub, not in the plugin and not on PATH. Every command below goes through the plugin's script `hub-run`, which finds the hub saved for this plugin and runs the program there. Run each command as it is written, with both paths in full: do not put the paths into a shell variable, a function or an alias.
+This skill comes from the Claude Code plugin. The programs are in the core of the user's hub, not in the plugin and not on PATH. Every command below goes through the plugin's script `hub-run`, which finds the hub saved for this plugin and runs the program there. Run each command as it is written, with both paths in full: do not put the paths into a shell variable, a function or an alias. Run one command per Bash call instead of joining several; a changed or joined command may be refused or ask the user for permission.
 
 The program runs from the hub root and gets nothing from the shell's environment, so give files as absolute paths. The shell's `OPS_HUB_ROOT` and `SM_REVIEW_REPORTS_PATH` have no effect here: the hub is the one saved for this plugin, and there is no review queue. `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" --versions` prints the plugin's version, the saved hub and the core's version. Exit code 78 means the hub is not set or cannot be used; tell the user what the message says, offer the `ops-harness-hub:setup` skill if the hub is not set, and do not look for a hub yourself.
 
@@ -24,7 +24,7 @@ The program runs from the hub root and gets nothing from the shell's environment
 5. Only in a session about the hub itself, total the numbers in v2 `data.units[].signals` with `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" sm-hub-signals`.
 6. In a session about the hub itself, check the existing registry scan record. Do not run a scan.
 7. Read the review queue only when `SM_REVIEW_REPORTS_PATH` points to a declared handoff file of the target unit, and show only unreviewed items. If it is not set, the field for reports awaiting review is "none".
-8. Make the skeleton with `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" sm-brief <exact-unit>`, or `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" sm-brief --hub` for work on the hub itself, and fill in only the places left for judgment.
+8. Make the skeleton with `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" sm-brief <exact-unit>`, or `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" sm-brief --hub` for work on the hub itself, and fill in only the places left for judgment. The skeleton comes out in Korean. If the user's latest message is in another language, put the headings and the content into that language in your answer: an English request gets an English briefing.
 
 Each helper calls bootstrap once in its own process and then does exact context → ops read. Calling several helpers together repeats the check in each process. Do not reuse a failed response or a context result as cached permission to read.
 
@@ -87,6 +87,6 @@ The opener does not run a scan. Do not run ops scan or the skill link generator 
 
 Show at most 5 `[ ]` items of the review queue, and do not complete or delete them before the user confirms. Tell a failure to read the queue apart from an empty queue. The review queue file is not kept inside the core. There are 8 required fields: unresolved conflicts, reports awaiting review, current goal, next steps, branches in progress, open questions, main decisions and last session summary. The hub adds hub signals and the basis comparison, which makes 9.
 
-Fill in only the `{{...}}` in the sm-brief output, from actual evidence. Do not turn a warning you did not check into "none". Limit the next steps to at most 5 recognized `- [ ] ` / `* [ ] ` items of 110 characters each, and bundle the rest into a pointer to the source document. A briefing with a judgment place left open is not finished.
+Fill in only the `{{...}}` in the sm-brief output, from actual evidence. Do not turn a warning you did not check into "none". Limit the next steps to at most 5 recognized `- [ ] ` / `* [ ] ` items of 110 characters each, and bundle the rest into a pointer to the source document. A briefing with a judgment place left open is not finished. Give the briefing in the language of the user's latest message: if the skeleton's headings and what you take from the documents are in another language, translate them.
 
 This skill is a briefing for a project session. Do not treat separate automation, such as a briefing sent on a schedule, as an improvement of the opener. ops status observes the portfolio and does not replace the narrative session restore of this skill. Read `references/ops-status-vs-opener.md` for the details only when you need them.

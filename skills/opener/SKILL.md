@@ -7,7 +7,7 @@ description: "Use at the start of a project session. Loads only the handoff the 
 
 Check the root policy and the routing projection first, then restore the current state of the confirmed target in a short briefing.
 
-Answer the user in the user's language. Use the handoff labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
+Answer the user in the user's language. Everything you say to the user, briefings and summaries included, is in the language of the user's latest message, even when the documents and the command output are in another language. Only the text you write into the handoff documents is different: use the labels as the hub configuration gives them (the defaults are Korean) without translating them, and write the body in the language the document already uses.
 
 ## Where the programs are
 
@@ -24,7 +24,7 @@ The hub root is the value of `OPS_HUB_ROOT` if it is set, otherwise the parent o
 5. Only in a session about the hub itself, total the numbers in v2 `data.units[].signals` with `../../bin/sm-hub-signals`.
 6. In a session about the hub itself, check the existing registry scan record. Do not run a scan.
 7. Read the review queue only when `SM_REVIEW_REPORTS_PATH` points to a declared handoff file of the target unit, and show only unreviewed items. If it is not set, the field for reports awaiting review is "none".
-8. Make the skeleton with `../../bin/sm-brief <exact-unit>`, or `../../bin/sm-brief --hub` for work on the hub itself, and fill in only the places left for judgment.
+8. Make the skeleton with `../../bin/sm-brief <exact-unit>`, or `../../bin/sm-brief --hub` for work on the hub itself, and fill in only the places left for judgment. The skeleton comes out in Korean. If the user's latest message is in another language, put the headings and the content into that language in your answer: an English request gets an English briefing.
 
 Each helper calls bootstrap once in its own process and then does exact context → ops read. Calling several helpers together repeats the check in each process. Do not reuse a failed response or a context result as cached permission to read.
 
@@ -87,8 +87,8 @@ The opener does not run a scan. Do not run ops scan or the skill link generator 
 
 Show at most 5 `[ ]` items of the review queue, and do not complete or delete them before the user confirms. Tell a failure to read the queue apart from an empty queue. The review queue file is not kept inside the core. There are 8 required fields: unresolved conflicts, reports awaiting review, current goal, next steps, branches in progress, open questions, main decisions and last session summary. The hub adds hub signals and the basis comparison, which makes 9.
 
-Fill in only the `{{...}}` in the sm-brief output, from actual evidence. Do not turn a warning you did not check into "none". Limit the next steps to at most 5 recognized `- [ ] ` / `* [ ] ` items of 110 characters each, and bundle the rest into a pointer to the source document. A briefing with a judgment place left open is not finished.
+Fill in only the `{{...}}` in the sm-brief output, from actual evidence. Do not turn a warning you did not check into "none". Limit the next steps to at most 5 recognized `- [ ] ` / `* [ ] ` items of 110 characters each, and bundle the rest into a pointer to the source document. A briefing with a judgment place left open is not finished. Give the briefing in the language of the user's latest message: if the skeleton's headings and what you take from the documents are in another language, translate them.
 
 This skill is a briefing for a project session. Do not treat separate automation, such as a briefing sent on a schedule, as an improvement of the opener. ops status observes the portfolio and does not replace the narrative session restore of this skill. Read `references/ops-status-vs-opener.md` for the details only when you need them.
 
-<!-- translated-from: SKILL.ko.md sha256:7f8a2a37897b93c7 -->
+<!-- translated-from: SKILL.ko.md sha256:6d23f1aef1e5170f -->

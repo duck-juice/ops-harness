@@ -3,7 +3,8 @@
   "version": "0.2.0",
   "description": "Start, set up, wrap up and diagnose work in a hub of many projects, through the hub core of ops-harness",
   "author": {
-    "name": "The ops-harness Authors"
+    "name": "JunYeong Lee",
+    "email": "yu030124@gmail.com"
   },
   "homepage": "https://github.com/duck-juice/ops-harness",
   "repository": "https://github.com/duck-juice/ops-harness",

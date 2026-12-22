@@ -27,6 +27,7 @@
 """
 import argparse
 import fnmatch
+import hashlib
 import ipaddress
 import json
 import os
@@ -46,7 +47,9 @@ DEFAULTS_FILE = HERE.parent / 'lib' / 'layout.defaults'
 DEFAULT_GIT = '/usr/bin/git'
 BLOCKLIST_ENV = 'OPS_LEAK_BLOCKLIST'
 
-Finding = namedtuple('Finding', 'level rule path line sample')
+# digest는 허용 목록 대조용 주소 지문이다. 가린 값이 드러나지 않게 출력에는 넣지 않는다.
+Finding = namedtuple('Finding', 'level rule path line sample digest', defaults=('',))
+ALLOW_EMAIL = re.compile(r'email=[0-9a-f]{32}')
 
 SYNTHETIC_HASHES = frozenset(('0123abc', 'deadbeef', 'cafe123', 'abc1234', '1234567'))
 EXAMPLE_DOMAINS = ('example.com', 'example.org', 'example.net')
@@ -82,6 +85,10 @@ def mask(value, limit=40):
     if size <= 2:
         return '*' * size + '(%d)' % size
     return text[0] + '*' * min(size - 2, limit) + text[-1] + '(%d)' % size
+
+
+def email_digest(address):
+    return hashlib.sha256(address.encode('utf-8')).hexdigest()[:32]
 
 
 def read_defaults(path=None):
@@ -299,7 +306,10 @@ class Blocklist:
 
 
 def load_allow(path):
-    """허용 목록: '상대경로<TAB>규칙<TAB>이유'. 경로는 fnmatch 패턴이고 규칙은 이름 또는 '*'다."""
+    """허용 목록: '상대경로<TAB>규칙<TAB>이유'. 경로는 fnmatch 패턴이고 규칙은 이름 또는 '*'다.
+
+    규칙 자리의 'email=<지문>'은 그 주소 하나만 허용한다. 이때 경로는 패턴이 아니라 정확한 파일 경로다.
+    """
     entries = []
     try:
         text = Path(path).read_text(encoding='utf-8')
@@ -311,12 +321,18 @@ def load_allow(path):
         fields = raw.split('\t')
         if len(fields) != 3 or not all(f.strip() for f in fields):
             raise UsageProblem('허용 목록 %d줄: 경로<TAB>규칙<TAB>이유 형식이 아닙니다' % number)
-        entries.append((fields[0].strip(), fields[1].strip()))
+        path_field, rule = fields[0].strip(), fields[1].strip()
+        if '=' in rule and (not ALLOW_EMAIL.fullmatch(rule) or re.search(r'[*?\[]', path_field)):
+            raise UsageProblem('허용 목록 %d줄: 정확한 경로와 email=<sha256 앞 32자리>만 쓸 수 있습니다' % number)
+        entries.append((path_field, rule))
     return entries
 
 
 def is_allowed(finding, allow):
-    return any(fnmatch.fnmatchcase(finding.path, path) and rule in ('*', finding.rule) for path, rule in allow)
+    names = {'*', finding.rule}
+    if finding.rule == 'email':
+        names.add('email=' + finding.digest)
+    return any(fnmatch.fnmatchcase(finding.path, path) and rule in names for path, rule in allow)
 
 
 def strip_owner_repo_url(text, owner):
@@ -337,7 +353,8 @@ class Scanner:
         for offset, line in enumerate(text.split('\n')):
             number = 0 if decoded else base_line + offset
             for rule, value in self.rules.fail_hits(line):
-                findings.append(Finding('FAIL', rule, path, number, mask(value)))
+                digest = email_digest(value) if rule == 'email' else ''
+                findings.append(Finding('FAIL', rule, path, number, mask(value), digest))
             if self.blocklist is not None:
                 checked = strip_owner_repo_url(line, self.owner) if owner_urls else line
                 for value in self.blocklist.matches(checked):
@@ -364,8 +381,8 @@ class Scanner:
                 stack.extend(item)
             elif isinstance(item, str):
                 for found in self.scan_text(path, item, decoded=True):
-                    if (found.rule, found.sample) not in seen:
-                        seen.add((found.rule, found.sample))
+                    if (found.rule, found.sample, found.digest) not in seen:
+                        seen.add((found.rule, found.sample, found.digest))
                         findings.append(found)
         return findings
 
@@ -376,7 +393,7 @@ class Scanner:
             return [Finding('FAIL', 'binary-or-non-utf8', path, 0, '-')]
         findings = self.scan_text(path, text, owner_urls=True)
         if path.lower().endswith('.json'):
-            seen = {(f.rule, f.sample) for f in findings}
+            seen = {(f.rule, f.sample, f.digest) for f in findings}
             findings.extend(self.scan_json_values(path, text, seen))
         return findings
 
@@ -625,7 +642,7 @@ def main(argv=None):
     applied = 'applied(%d)' % blocklist.count if blocklist is not None else 'not-applied'
     summary = dict(fail=fails, warn=warns, files=files, allowed=allowed, blocklist=applied, mode='git' if args.git else 'tree')
     if args.json:
-        sys.stdout.write(json.dumps(dict(summary=summary, findings=[f._asdict() for f in findings]), ensure_ascii=False) + '\n')
+        sys.stdout.write(json.dumps(dict(summary=summary, findings=[{k: v for k, v in f._asdict().items() if k != 'digest'} for f in findings]), ensure_ascii=False) + '\n')
     else:
         for f in findings:
             sys.stdout.write(format_line(f) + '\n')

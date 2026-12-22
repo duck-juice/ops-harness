@@ -6,6 +6,7 @@
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -441,6 +442,42 @@ class AllowListTests(Base):
             result = run_tool('--tree', self.tree, '--allow-no-blocklist', '--allow-file', allow)
             self.assertEqual(result.returncode, 2, text)
 
+    def test_an_allowed_address_is_that_address_in_that_file_only(self):
+        # The second address has the same first letter, last letter and length, so both are masked alike.
+        shown, twin = EMAIL, EMAIL.replace('person', 'parson')
+        self.assertEqual(leak_check.mask(shown), leak_check.mask(twin))
+        allow = put(self.outside, 'one.txt', ''.join('%s\temail=%s\t공개 연락처\n' % (path, leak_check.email_digest(shown))
+                                                      for path in ('LICENSE', 'meta/plugin.json')))
+        escaped = twin.replace('@', j('\\u00', '40'))
+        cases = (('the address in its files', {'LICENSE': shown, 'meta/plugin.json': '{"email": "%s"}' % shown}, None),
+                 ('the address in another file', {'LICENSE': shown, 'docs/a.md': shown}, 'docs/a.md'),
+                 ('the same name in another folder', {'docs/LICENSE': shown}, 'docs/LICENSE'),
+                 ('another address in the file', {'LICENSE': twin}, 'LICENSE'),
+                 ('both on one line', {'LICENSE': shown + ' ' + twin}, 'LICENSE'),
+                 ('a longer address around it', {'LICENSE': 'x' + shown}, 'LICENSE'),
+                 ('another address in JSON', {'meta/plugin.json': '{"email": "%s", "x": "%s"}' % (shown, twin)}, 'meta/plugin.json'),
+                 ('another address escaped in JSON', {'meta/plugin.json': '{"email": "%s", "x": "%s"}' % (shown, escaped)}, 'meta/plugin.json'))
+        for number, (what, files, caught) in enumerate(cases):
+            tree = self.base / ('case%d' % number)
+            for path, text in files.items():
+                put(tree, path, text + '\n')
+            for extra in ((), ('--json',)):
+                with self.subTest(what=what, extra=extra):
+                    result = run_tool('--tree', tree, '--allow-no-blocklist', '--allow-file', allow, *extra)
+                    self.assertEqual(result.returncode, 1 if caught else 0, result.stdout)
+                    self.assertNotIn(leak_check.email_digest(twin), result.stdout)
+                    if caught and not extra:
+                        self.assertFlags(result, 'FAIL', 'email', caught)
+
+    def test_an_address_entry_needs_an_exact_path_and_a_fingerprint(self):
+        put(self.tree, 'a.md', 'ok\n')
+        digest = leak_check.email_digest(EMAIL)
+        for path, rule in (('*', 'email=' + digest), ('docs/?.md', 'email=' + digest), ('a.md', 'email=' + digest[:31]), ('a.md', 'email='),
+                           ('a.md', 'ipv4=' + digest)):
+            with self.subTest(path=path, rule=rule):
+                allow = put(self.outside, 'bad-address.txt', '%s\t%s\t이유\n' % (path, rule))
+                self.assertEqual(run_tool('--tree', self.tree, '--allow-no-blocklist', '--allow-file', allow).returncode, 2)
+
     def test_the_allow_file_in_the_tree_is_itself_checked(self):
         put(self.tree, 'tools/leak_allow.txt', '# 합성\ndocs/a.md\tipv4\t주소 ' + EMAIL + '\n')
         allow = self.tree / 'tools/leak_allow.txt'
@@ -705,6 +742,28 @@ class RepositoryTests(unittest.TestCase):
         result = self.run_self(PUBLIC_DIRS, PUBLIC_ROOT_FILES)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('FAIL 0', result.stdout)
+
+    @unittest.skipUnless((REPO / 'LICENSE').is_file() and (REPO / '.claude-plugin').is_dir(), 'the root files are not part of this copy')
+    def test_the_published_address_passes_only_where_it_is_published(self):
+        published = ('LICENSE', '.claude-plugin/marketplace.json', 'plugins/ops-harness-hub/.claude-plugin/plugin.json')
+        allowed = [(path, rule) for path, rule in leak_check.load_allow(leak_check.DEFAULT_ALLOW) if '=' in rule]
+        self.assertEqual(sorted(path for path, _ in allowed), sorted(published))
+        address = re.search(r'<([^<>]+@[^<>]+)>', (REPO / 'LICENSE').read_text(encoding='utf-8')).group(1)
+        self.assertEqual({rule for _, rule in allowed}, {'email=' + leak_check.email_digest(address)})
+        with tempfile.TemporaryDirectory(prefix='leak-self-') as directory:
+            self.copy_public(directory, [], published)
+            self.assertEqual(run_tool('--tree', directory, '--allow-no-blocklist').returncode, 0)
+            put(directory, 'README.md', address + '\n')
+            result = run_tool('--tree', directory, '--allow-no-blocklist')
+            self.assertEqual([line.split()[:3] for line in result.stdout.splitlines() if line.startswith('FAIL')], [['FAIL', 'email', 'README.md:1']])
+            (Path(directory) / 'README.md').unlink()
+            for path in published:
+                target = Path(directory) / path
+                text = target.read_text(encoding='utf-8')
+                target.write_text(text.replace(address, EMAIL), encoding='utf-8')
+                with self.subTest(path=path):
+                    self.assertEqual(run_tool('--tree', directory, '--allow-no-blocklist').returncode, 1)
+                target.write_text(text, encoding='utf-8')
 
     @unittest.skipUnless((REPO / 'tools' / 'check_layout_literals.py').is_file(), 'check_layout_literals is not part of this copy')
     def test_tool_spells_no_layout_default_names(self):

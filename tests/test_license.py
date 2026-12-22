@@ -1,4 +1,5 @@
 """The license: an MIT text at the repository root, named in both READMEs, and carried by the copies the suites check."""
+import json
 import re
 import sys
 import unittest
@@ -14,6 +15,10 @@ import harness_verify  # noqa: E402
 
 LICENSE = lf.REPO / 'LICENSE'
 READMES = ((lf.REPO / 'README.ko.md', '## 라이선스와 미정 사항', '- 라이선스: '), (lf.REPO / 'README.md', '## License and open items', '- License: '))
+# A name, then at most one <address>.
+COPYRIGHT = re.compile(r'^Copyright \(c\) 20\d\d ([^\s<>@](?:[^<>@]*[^\s<>@])?)(?: <([^\s<>@]+@[^\s<>@]+)>)?$')
+MANIFESTS = ((lf.REPO / '.claude-plugin' / 'marketplace.json', 'owner'),
+             (lf.REPO / 'plugins' / 'ops-harness-hub' / '.claude-plugin' / 'plugin.json', 'author'))
 UNDECIDED = re.compile(r'미정|not decided|undecided', re.IGNORECASE)
 ABOUT_LICENSE = re.compile(r'라이선스|licen[sc]e', re.IGNORECASE)
 
@@ -36,7 +41,7 @@ class LicenseTests(unittest.TestCase):
         lines = text.split('\n')
         self.assertEqual(lines[0], 'MIT License')
         self.assertEqual(lines[1], '')
-        self.assertRegex(lines[2], r'^Copyright \(c\) 20\d\d \S[^<>@]*$')
+        self.assertRegex(lines[2], COPYRIGHT)
         flat = ' '.join(text.split())
         for phrase in ('Permission is hereby granted, free of charge, to any person obtaining a copy of this software',
                        'The above copyright notice and this permission notice shall be included in all copies or substantial portions '
@@ -46,6 +51,22 @@ class LicenseTests(unittest.TestCase):
             with self.subTest(phrase=phrase[:40]):
                 self.assertIn(phrase, flat)
         self.assertTrue(text.endswith('SOFTWARE.\n'))
+
+    def test_copyright_line_takes_a_name_and_at_most_one_address(self):
+        at = '@'
+        for line, good in (('Copyright (c) 2030 A Name', True), ('Copyright (c) 2030 A Name <a%sexample.com>' % at, True),
+                           ('Copyright (c) 2030 <a%sexample.com>' % at, False), ('Copyright (c) 2030 A Name a%sexample.com' % at, False),
+                           ('Copyright (c) 2030 A Name <example.com>', False), ('Copyright (c) 2030 A Name <a%sexample.com> x' % at, False),
+                           ('Copyright (c) 2030 A Name <a%sexample.com> <b%sexample.com>' % (at, at), False)):
+            with self.subTest(line=line):
+                self.assertEqual(COPYRIGHT.match(line) is not None, good)
+
+    @unittest.skipUnless(LICENSE.is_file() and all(path.is_file() for path, _ in MANIFESTS), 'the root files are not part of this copy')
+    def test_the_manifests_name_the_copyright_holder(self):
+        name, address = COPYRIGHT.match(LICENSE.read_text(encoding='utf-8').split('\n')[2]).groups()
+        for path, key in MANIFESTS:
+            with self.subTest(manifest=path.name):
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8'))[key], dict(name=name, **({'email': address} if address else {})))
 
     @unittest.skipUnless(READMES[0][0].is_file(), 'the root files are not part of this copy')
     def test_readmes_name_the_license_and_link_the_file(self):

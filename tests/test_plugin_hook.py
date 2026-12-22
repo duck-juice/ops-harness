@@ -1,4 +1,5 @@
 """The plugin's SessionStart hook and the core's sm-session-start: quiet outside the hub, short inside, never failing."""
+import re
 import subprocess
 import sys
 import unittest
@@ -13,7 +14,9 @@ from v2_fixture import child_env, unit, write_registry  # noqa: E402
 class HookTests(PluginCase):
     def hook(self, cwd, **kw):
         done = self.script('session-start', cwd=cwd, **kw)
-        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        # With a locale the system does not have, bash itself warns before our script starts (seen on Linux).
+        errors = re.sub(r'(?m)^/bin/bash: warning: setlocale: .*\n', '', done.stderr)
+        self.assertEqual((done.returncode, errors), (0, ''))
         self.assertLessEqual(len(done.stdout), 1001)
         return done.stdout
 

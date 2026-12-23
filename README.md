@@ -322,7 +322,7 @@ The problems a project ran into, how they were fixed, and the procedures that ge
 
 ## Keeping what was learned
 
-This cuts down on correcting the same thing again in every project. When a session is closed, the agent writes your corrections and repeated failures into `workspace/hub/LESSONS.md`, one line each. When the same thing comes up a second time, or when you said "from now on" or "always", it asks whether to make it a rule. A proposal you do not answer is asked once more only if the same thing happens again on another day. Say "show the open proposals" to see the ones you have not answered. One you decline is not proposed again.
+This cuts down on correcting the same thing again in every project. When a session is closed, the agent writes your corrections and repeated failures into `workspace/hub/LESSONS.md`, one line each. When the same thing comes up a second time, or when you said "from now on" or "always", it asks whether to make it a rule. A proposal you do not answer comes back each time the same thing happens again on a new day, and otherwise it is not repeated. Say "show the open proposals" to see the ones you have not answered. One you decline is not proposed again.
 
 ```
 Proposal L-0001: Write dates as 2026/12/01, with slashes, in CSV files for the accounting program.
@@ -469,4 +469,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:ed09f5794f57d1a5 -->
+<!-- translated-from: README.ko.md sha256:50e592a944669225 -->

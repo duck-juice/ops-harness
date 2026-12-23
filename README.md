@@ -156,7 +156,7 @@ core/bin/init
 ./ops doctor
 ```
 
-If the first command prints anything, stop and see first whether you changed something in the core folder yourself. `init` skips what exists and adds the skill links that are missing (`doctor`, when you come from v0.1.0). It does not change an existing `AGENTS.md`. To use the plugin as well, run the two install lines above after this. If you already use the plugin, update it together with `claude plugin update ops-harness-hub@ops-harness-hub`.
+If the first command prints anything, stop and see first whether you changed something in the core folder yourself. `init` skips what exists and adds the skill links that are missing (`doctor`, when you come from v0.1.0). It does not change an existing `AGENTS.md`. To use the plugin as well, run the two install lines above after this. If you already use the plugin, update it too: run `claude plugin marketplace update ops-harness-hub` and then `claude plugin update ops-harness-hub@ops-harness-hub`, and restart Claude Code. Both commands are needed; `plugin update` alone can report that the old version is the latest. If you later take the core back to an earlier version, remove the plugin too (`claude plugin uninstall ops-harness-hub@ops-harness-hub`), because it keeps its own copy of the skills.
 
 From v0.3.0 the closer also does "Keeping what was learned", and it is on from the start. If you do not want it, put the off line from "Keeping what was learned" below into the policy.
 
@@ -322,7 +322,7 @@ The problems a project ran into, how they were fixed, and the procedures that ge
 
 ## Keeping what was learned
 
-This cuts down on correcting the same thing again in every project. When a session is closed, the agent writes your corrections and repeated failures into `workspace/hub/LESSONS.md`, one line each. When the same thing comes up a second time, or when you said "from now on" or "always", it asks once whether to make it a rule.
+This cuts down on correcting the same thing again in every project. When a session is closed, the agent writes your corrections and repeated failures into `workspace/hub/LESSONS.md`, one line each. When the same thing comes up a second time, or when you said "from now on" or "always", it asks whether to make it a rule. A proposal you do not answer can come up again at a later closing; one you decline is not proposed again.
 
 ```
 Proposal L-0001: Write dates as 2026/12/01, with slashes, in CSV files for the accounting program.
@@ -468,4 +468,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:c1cb6872c87060be -->
+<!-- translated-from: README.ko.md sha256:8f9ef04caa5175b0 -->

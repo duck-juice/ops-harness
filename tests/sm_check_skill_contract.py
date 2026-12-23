@@ -78,7 +78,7 @@ closer_tools = bin_contract('closer', closer, closer_path.parent)
 for tool in ('ops', 'sm-ctx4', 'sm-decisions', 'sm-read', 'sm-hub-signals', 'sm-brief', 'sm-handoff-target'):
     check('opener: %s 호출' % tool, tool in opener_tools)
 for tool in ('sm-handoff-target', 'sm-context-write', 'sm-decision-write', 'sm-logblock', 'sm-rollover',
-             'sm-ctx-size', 'sm-registry-sync', 'sm-label'):
+             'sm-ctx-size', 'sm-registry-sync', 'sm-label', 'sm-lessons'):
     check('closer: %s 호출' % tool, tool in closer_tools)
 
 # 스캔은 소비만 한다. 정기 실행 방식·시각을 문서가 약속하지 않는다.
@@ -310,8 +310,15 @@ for korean, translated in (
         ('비밀값, 주소, 사람 이름은 빼고 적는다', 'Leave out secret values, addresses and names of people.'),
         ('파일 도구로 연다', 'It is not a handoff document, so open it with your file tools, not with ops read or `sm-read`.'),
         ('넘친 후보를 지우는 데는 승인이 필요 없다', 'Deleting these extra candidates needs no approval.'),
-        ('제안은 한 번 닫을 때 하나만 한다', 'Make only one proposal per closing.'),
-        ('거절된 것은 다시 제안하지 않는다', 'Do not propose a declined one again.'),
+        # 적을 것이 없어도 도구는 돈다. 이 두 줄이 빠지면 밀린 제안이 나오지 않는다.
+        ('없으면 바로 4번으로 간다.', 'If nothing fits, go straight to step 4.'),
+        ('4. 적은 것이 없어도 `../../bin/sm-lessons propose --lang en`을 꼭 한 번 실행한다',
+         '4. Always run `../../bin/sm-lessons propose --lang en` once, even when you recorded nothing'),
+        ('직접 고르거나 쓰지 않는다', 'Do not pick or word one yourself.'),
+        ('마지막 답의 맨 끝에 글자 그대로 옮긴다', 'copy them letter for letter to the very end of your last answer'),
+        ('`../../bin/sm-lessons pending --lang en`', '`../../bin/sm-lessons pending --lang en`'),
+        ('한 번 시킨 일(조사·점검·수정 요청은 규칙이 아니다)',
+         'work asked for once (a request to look into, check or fix something is not a rule)'),
         ('사용자가 그 제안에 승인하면 그때만 고친다', 'Change the policy or a runbook only when the user approves that proposal.'),
         ('정책의 다른 줄은', 'Do not change any other line of the policy.'),
         ('코어 폴더의 파일은 고치지 않는다', 'Do not edit files in the core folder.'),

@@ -329,7 +329,8 @@ class SmokeChecks:
         done = sm(self.root, self.CORE_NAME, 'sm-handoff-target', unit_dir, '--hub')
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         for args in (('sm-ctx4', '--hub'), ('sm-ctx4', 'alpha'), ('sm-decisions', '--hub'), ('sm-brief', '--hub'),
-                     ('sm-brief', 'alpha'), ('sm-hub-signals',), ('sm-ctx-size', '--hub')):
+                     ('sm-brief', 'alpha'), ('sm-hub-signals',), ('sm-ctx-size', '--hub'),
+                     ('sm-lessons', 'pending', '--lang', 'en')):
             with self.subTest(tool=' '.join(args)):
                 done = sm(self.root, self.CORE_NAME, *args)
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

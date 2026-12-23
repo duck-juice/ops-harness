@@ -48,11 +48,11 @@ def fresh_log(d, content='# SESSION LOG\n'):
 
 # ── 진입 보호: 코어 모듈 import 전에 바이트코드 끄기 → lib 경로 → ensure_runtime ──
 SM_TOOLS = ('sm-brief', 'sm-context-write', 'sm-ctx-size', 'sm-ctx4', 'sm-decision-write', 'sm-decisions',
-            'sm-handoff-target', 'sm-hub-signals', 'sm-label', 'sm-logblock', 'sm-read', 'sm-registry-sync',
+            'sm-handoff-target', 'sm-hub-signals', 'sm-label', 'sm-lessons', 'sm-logblock', 'sm-read', 'sm-registry-sync',
             'sm-rollover')
 LOCAL_MODULES = sorted(p.stem for p in (HERE.parent / 'lib').glob('*.py') if p.stem != 'entry_guard')
 # sm-session-start는 bash다: 훅이 부르므로 Python을 한 번만 띄운다(test_plugin_hook.py가 본다).
-check('진입 보호: sm-* 13개와 훅용 1개', sorted(p.name for p in BIN.glob('sm-*')), sorted(SM_TOOLS + ('sm-session-start',)))
+check('진입 보호: sm-* 14개와 훅용 1개', sorted(p.name for p in BIN.glob('sm-*')), sorted(SM_TOOLS + ('sm-session-start',)))
 for tool in SM_TOOLS:
     lines = (BIN / tool).read_text(encoding='utf-8').splitlines()
     def first(pattern):

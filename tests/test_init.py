@@ -1053,6 +1053,13 @@ class StepTests(InitCase):
                               timeout=60, check=True)
         self.assertEqual(read(done.stdout), ('%d %d' % sys.version_info[:2], sys.prefix))
 
+    def at_startup(self, site, code):
+        """code (one line) runs whenever the venv's Python starts. A .pth file, not sitecustomize.py: a Python that
+        brings a sitecustomize of its own (Homebrew's does) never looks at the one in the venv."""
+        hook = site / 'startup-hook.pth'
+        hook.write_text('import sys; ' + code + '\n', encoding='utf-8')
+        return hook
+
     def test_venv_whose_python_prints_at_startup_is_not_moved_aside(self):
         # A startup hook of the environment prints lines of its own; the check reads its own marked line.
         self.drive_venv(self.venv_path())
@@ -1060,25 +1067,30 @@ class StepTests(InitCase):
         (site / 'pip').mkdir()
         (site / 'pip' / '__init__.py').write_text('', encoding='utf-8')
         (site / 'pip' / '__main__.py').write_text("print('pip stub')\n", encoding='utf-8')
-        (site / 'sitecustomize.py').write_text("print()\nprint('startup notice')\n", encoding='utf-8')
+        hook = self.at_startup(site, "print(); print('startup notice')")
+        said = subprocess.run([str(self.venv_path() / 'bin/python'), '-c', ''], capture_output=True, text=True, timeout=60)
+        self.assertIn('startup notice', said.stdout)
         result = self.drive('kwargs = dict(make_venv=fake_venv, install=online)\n')
         value = result['value']
         self.assertEqual(result['calls'], ['install'], value)
         self.assertEqual(value.get('replaced', []), [], value)
         self.assertFalse(self.aside().exists())
-        self.assertTrue((site / 'sitecustomize.py').is_file())
+        self.assertTrue(hook.is_file())
 
     # ---- V3: a venv whose Python is older than the floor is moved aside, not installed into
 
     def old_venv(self):
-        """This hub's venv with pip, whose Python reports a version below the floor (a sitecustomize there)."""
+        """This hub's venv with pip, whose Python reports a version below the floor (a startup hook there)."""
         self.drive_venv(self.venv_path())
         site = next(self.venv_path().glob('lib/python*/site-packages'))
         (site / 'pip').mkdir()
         (site / 'pip' / '__init__.py').write_text('', encoding='utf-8')
         (site / 'pip' / '__main__.py').write_text("print('pip stub')\n", encoding='utf-8')
-        (site / 'sitecustomize.py').write_text('import sys\nsys.version_info = (3, 8, 18, "final", 0)\n', encoding='utf-8')
-        return self.venv_path() / 'bin' / 'python'
+        self.at_startup(site, 'sys.version_info = (3, 8, 18, "final", 0)')
+        python = self.venv_path() / 'bin' / 'python'
+        said = subprocess.run([str(python), '-c', hub_init.VENV_PROBE_CODE], capture_output=True, text=True, timeout=60)
+        self.assertEqual(hub_init.venv_probe_answer(said.stdout)[0], '3 8')  # or the test would prove nothing
+        return python
 
     def test_venv_older_than_the_floor_is_moved_aside_and_rebuilt(self):
         python = self.old_venv()
@@ -1097,7 +1109,7 @@ class StepTests(InitCase):
         self.assertEqual([r['path'] for r in value['replaced']], [self.venv_rel()])
         self.assertIn(hub_init.VENV_OLD_PYTHON, value['replaced'][0]['previous'])
         self.assertIn(self.aside().name, value['replaced'][0]['previous'])
-        self.assertTrue(next(self.aside().glob('lib/python*/site-packages/sitecustomize.py')).is_file())
+        self.assertTrue(next(self.aside().glob('lib/python*/site-packages/startup-hook.pth')).is_file())
         self.assertEqual(hub_init.import_probe(python), 'ok')
         self.assertTrue(all(c['ok'] for c in value['checks']), value['checks'])
         # The next run finds a working venv and calls neither step.

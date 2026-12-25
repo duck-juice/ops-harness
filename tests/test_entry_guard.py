@@ -229,7 +229,7 @@ class EntryGuardTests(unittest.TestCase):
         self.assert_unavailable(self.run_probe(env=self.env(OPS_HUB_ROOT='relative/hub')))
 
     def test_guard_imports_only_stdlib_and_layout(self):
-        stdlib = {'os', 'stat', 'sys', 're', 'types', 'dataclasses', 'pathlib', 'typing', 'unicodedata'}
+        stdlib = {'errno', 'os', 'stat', 'sys', 're', 'types', 'dataclasses', 'pathlib', 'typing', 'unicodedata'}
         self.assertEqual(_imports(lf.LIB / 'entry_guard.py', top_level=True) - stdlib, {'harness_layout'})
         # The only other import is the PyYAML probe inside the guard.
         self.assertEqual(_imports(lf.LIB / 'entry_guard.py') - stdlib, {'harness_layout', 'yaml'})

@@ -163,6 +163,11 @@ class Tool(unittest.TestCase):
             self.assertEqual((done.returncode, done.stdout), (2, ''))
         self.assertNotIn('물음', real.read_text(encoding='utf-8'))
         self.ledger.unlink()
+        self.ledger.symlink_to(self.ledger.name)  # a link to itself is not an empty ledger, on any Python
+        for command in ('propose', 'pending'):
+            done = self.tool(command, '--lang', 'ko')
+            self.assertEqual((done.returncode, done.stdout), (2, ''))
+        self.ledger.unlink()
         self.ledger.write_text(TWICE % (1, 1) + '\n', encoding='utf-8')
         with self.assertRaises(LockTimeout):
             with file_lock(self.ledger, 0):

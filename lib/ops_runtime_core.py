@@ -16,7 +16,7 @@ from typing import Any, Dict, Optional, Sequence
 
 import harness_layout
 from harness_layout import POLICY_FILE, LayoutError, load_layout
-from harness_paths import (GlobMatcher, actual_name, canonical, case_insensitive_fs,
+from harness_paths import (GlobMatcher, actual_name, canonical, case_insensitive_fs, resolved,
                            contains, validate_relative)
 from registry_schema import closed_reserved, closed_yaml, validate_registry, REQUIRED_UNIT_FIELDS
 
@@ -384,7 +384,7 @@ class PolicyGuard:
                     path = self._disk_ops_root / path.relative_to(self.ops_root)
                 except ValueError:
                     pass
-            return actual_name(path, self.insensitive).resolve()
+            return resolved(actual_name(path, self.insensitive))
         except (OSError, RuntimeError, ValueError) as exc:
             raise PolicyBlocked('path resolution failed') from exc
 

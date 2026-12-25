@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import layout_fixture as lf
 from v2_fixture import (CANARY, HARNESS, child_env, create_hub, ledger_rows,
                         run_ops, unit, write_body, write_registry)
-from harness_paths import GlobMatcher, case_insensitive_fs, validate_pattern
+from harness_paths import GlobMatcher, case_insensitive_fs, resolved, validate_pattern
 from harness_config import DEFAULTS, defaults_for, load_config
 from ops_runtime_cli import parse_args, resolve_hub_root
 from ops_runtime_core import (BodyReadFailure, BoundsExceeded, ConfigInvalid, MAX_BODY_BYTES,
@@ -68,6 +68,52 @@ class CoreBase(unittest.TestCase):
         if code != 'E_POLICY_BLOCKED':
             self.assertNotIn('data', value)
         return value
+
+
+class SymlinkLoopTests(CoreBase):
+    """A path that runs in a circle leads nowhere, so nothing can be judged by it: blocked on every Python (Path.resolve
+    itself stopped failing on it with 3.13)."""
+
+    def assert_blocked(self, guard, name='alpha', path='CONTEXT.md'):
+        for ask in (guard.validate_path, guard.read_text):
+            with self.assertRaises(PolicyBlocked) as caught:
+                ask(name, path)
+            self.assertEqual(str(caught.exception), 'path resolution failed')
+
+    def link(self, path, target):
+        (self.root / path).symlink_to(target)
+
+    def test_a_circle_anywhere_blocks_what_is_judged_by_it(self):
+        self.link('self', 'self')
+        self.link('there', 'back')
+        self.link('back', 'there')
+        self.link('into', 'self/deeper')
+        for name in ('self', 'there', 'into'):
+            with self.subTest(unit=name):  # another project: where it is cannot be told, so no read is safe
+                guard = self.guard([unit(), unit(name)])
+                self.assert_blocked(guard)
+                self.assert_blocked(guard, name)
+        with self.subTest('deny alias'):
+            write_registry(self.root, [unit()], default_deny=['self/**'])
+            self.assert_blocked(PolicyGuard(self.root, load_hub_registry(self.root)))
+        self.assert_error(['read', 'alpha', 'CONTEXT.md', '--json'], 'E_POLICY_BLOCKED', 3)
+
+    def test_a_circle_inside_a_project_blocks_that_document(self):
+        self.link('alpha/loop.md', 'loop.md')
+        self.link('alpha/folder', 'folder')
+        guard = self.guard([unit(handoff_docs=['CONTEXT.md', 'loop.md', 'folder/CONTEXT.md'])])
+        self.assert_blocked(guard, path='loop.md')
+        self.assert_blocked(guard, path='folder/CONTEXT.md')
+        self.assertIn('safe', guard.read_text('alpha', 'CONTEXT.md'))
+
+    def test_what_is_only_missing_or_far_is_not_a_circle(self):
+        self.link('gone', 'nowhere/at/all')
+        for number in range(8):
+            self.link('step%d' % number, 'step%d' % (number + 1) if number < 7 else 'alpha')
+        guard = self.guard([unit(), unit('gone'), unit('missing')])
+        self.assertIn('safe', guard.read_text('alpha', 'CONTEXT.md'))
+        self.assertEqual(resolved(self.root / 'step0/CONTEXT.md'), (self.root / 'alpha/CONTEXT.md').resolve())
+        self.assertEqual(resolved(self.root / 'gone'), self.root.resolve() / 'nowhere/at/all')
 
 
 class CoreTests(CoreBase):

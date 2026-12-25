@@ -1,4 +1,5 @@
 """Shared root-anchored deny dialect and filesystem comparison helpers."""
+import errno
 import os
 import re
 import unicodedata
@@ -97,6 +98,18 @@ def case_insensitive_fs(path, probe_name=None):
         return (before.st_dev, before.st_ino) == (after.st_dev, after.st_ino)
     except OSError:
         return True
+
+
+def resolved(path):
+    """path.resolve(), failing on a symlink loop. Up to Python 3.12 resolve() itself failed; since 3.13 it returns
+    the path with the loop still in it, which names no place and must not be judged as one."""
+    real = Path(path).resolve()
+    try:
+        real.stat()
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise
+    return real
 
 
 def actual_name(path, insensitive):

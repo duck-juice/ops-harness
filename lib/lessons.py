@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from handoff_io import atomic_write, file_lock
+from harness_paths import resolved
 
 NAME = 'LESSONS.md'
 MAX_BYTES = 1024 * 1024
@@ -141,7 +142,7 @@ class Ledger:
 
     def validate(self):
         """The file itself inside the hub: no symlink on the way, a regular file if it is there."""
-        if self.path.resolve() != self.root.resolve() / self.relative:
+        if resolved(self.path) != self.root.resolve() / self.relative:
             raise ValueError('symlink ledger refused')
         if not self.path.parent.is_dir() or (self.path.exists() and not self.path.is_file()):
             raise ValueError('ledger unavailable')

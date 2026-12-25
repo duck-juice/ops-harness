@@ -130,7 +130,9 @@ _BEGINNINGS = tuple(re.compile(pattern, re.M) for pattern in (
 
 
 def first_part(text, limit):
-    """The longest beginning of text that has at most limit bytes and ends where a record does, if one ends there."""
+    """The longest beginning of text that has at most limit bytes and ends where a record does. When that is less than
+    half of what fits, because a longer record follows, it ends inside that one: after an item, a line or a character.
+    So each part but the last is worth a file of its own."""
     raw = text.encode('utf-8')
     if len(raw) <= limit:
         return text
@@ -141,7 +143,7 @@ def first_part(text, limit):
             if match.start() > len(head):
                 break
             cut = match.start()
-        if cut:
+        if nbytes(text[:cut]) * 2 >= limit:
             return text[:cut]
     return head
 

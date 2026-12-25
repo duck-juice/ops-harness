@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Which number a full archive gets, what a kill in between leaves, and where a text is cut."""
+import json
 import os
 import random
+import re
 import unittest
 from unittest import mock
 from archive_support import Archives
 from kill_support import block, files
 from record_support import DEFAULT_DOCS, LIMIT, tag
-from sm_support import registry, unit
+from sm_support import registry, run, unit
 from handoff_transform import first_part, parts
 from handoff_writer import ManagedTarget
 from harness_bridge import ConsumerFailure
@@ -50,7 +52,8 @@ class Numbers(Archives):
 
     def test_no_number_left(self):
         result = self.after(lambda: self.aside(999).write_text('BY HAND\n'), None)
-        self.assertIn('no number up to 999 is free', self.warning(result))
+        self.assertIn('it is full and SESSION_LOG.archive.999.md has the highest number there is', self.warning(result))
+        self.assertNotIn('is free', self.warning(result))  # 1 to 998 are, but a lower number would be an older archive
         self.assertIn('OLD-0-', self.log.read_text())
 
     def test_closed_numbers_are_passed_over_whether_they_are_there_or_not(self):
@@ -121,6 +124,102 @@ class Halfway(Archives):
                 self.assertEqual([kept.count('ARCHIVED-%d-' % n) for n in range(9)], [1] * 9)
 
 
+LINE = '- 2031-01-01 손으로 적은 한 줄\n'
+# Archives over the limit with one part in them that is over it as well. No tool writes these; a person may.
+BIG = {
+    'one part': '# T\n\n### 2031\n' + LINE * 6000,
+    'one part of plain lines': '# T\n\n### 2031\n' + LINE[2:] * 6000,
+    'one line': '# T\n' + '가' * 90000 + '\n' + LINE * 3000,
+    'one line and no more': '# T\n' + '가' * 90000 + '\n',
+    'a small part before a big one': '# T\n\n### a\nx\n\n### b\n' + LINE * 6000,
+    'a big part between small ones': '# T\n' + ''.join(block(n, 'A') for n in range(1, 9)) + '\n### b\n' + LINE * 6000 + ''.join(block(n, 'B') for n in range(11, 19)),
+    'the head of a numbered archive': '# T\n\n> 앞선 보관: X.archive.001.md\n\n### 2031\n' + LINE * 6000,
+}
+
+
+class BigParts(Archives):
+    """An archive with one part in it that is longer than a whole file may be."""
+
+    def test_few_files_and_the_text_stays_whole(self):
+        logs, contexts = self.log.read_text(), self.context.read_text()
+        for path, start in ((self.log, logs), (self.context, contexts)):
+            archive = path.with_name(path.stem + '.archive.md')
+            for name, text in BIG.items():
+                with self.subTest(document=path.name, archive=name):
+                    for left in files(path):
+                        left.unlink()
+                    path.write_text(start)
+                    archive.write_text(text)
+                    for number in range(2):
+                        if path.name == 'SESSION_LOG.md':
+                            result = self.close(number)
+                        else:
+                            result = self.ok(run(self.root, 'sm-context-write', path, '--agent', 'claude', stdin=json.dumps({'append': {'done': ['- [x] %s %s' % (tag(number), 'y' * 700)]}})))
+                        self.assertNotIn('old text stays', result.stderr)
+                    found = files(path)
+                    self.assertLessEqual(len(found), 5)
+                    self.assertLessEqual(max(p.stat().st_size for p in found), LIMIT)
+                    numbered = [p.read_text() for p in found if p not in (path, archive)]
+                    heads = re.compile(r'\A# [^\n]*\n\n> 앞선 보관: %s[^\n]*\n' % re.escape(archive.stem))
+                    whole = ''.join(heads.sub('', part) for part in numbered + [archive.read_text()])
+                    squeeze = lambda value: re.sub(r'\s', '', value)
+                    self.assertIn(squeeze(text), squeeze(whole))
+
+    def stopped(self, cut):
+        """The warning of a closing for which a beginning is what cut says it is."""
+        content = self.log.read_text()
+        with mock.patch.dict(os.environ, OPS_HUB_ROOT=str(self.root)):
+            target = ManagedTarget(self.log)
+            with mock.patch('handoff_writer.first_part', side_effect=cut), target.lock():
+                warnings = target.save(content.replace('OLD-0-', ''), content, content, 'MOVED\n', 'T')
+        self.assertEqual(self.log.read_text(), content)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('old text stays in SESSION_LOG.md', warnings[0])
+        return warnings[0]
+
+    def test_stops_when_the_archive_would_not_get_shorter(self):
+        for cut in (lambda text, limit: text[:5], lambda text, limit: text[:300]):
+            self.archive.write_text(BIG['one part'])
+            self.assertIn('would not make it shorter). Nothing in it was changed;', self.stopped(cut))
+            self.assertEqual(files(self.log), [self.log, self.archive])
+            self.assertEqual(self.archive.read_text(), BIG['one part'])
+
+    def test_says_what_was_done_before_it_stopped(self):
+        self.archive.write_text('# T\n' + LINE * 12000)
+        cuts = iter([first_part, lambda text, limit: text[:5]])
+        warning = self.stopped(lambda text, limit: next(cuts)(text, limit))
+        self.assertNotIn('Nothing in it was changed', warning)
+        self.assertIn('; the older text of SESSION_LOG.archive.md is now in SESSION_LOG.archive.001.md', warning)
+        self.assertEqual(self.kept(self.log).count(LINE), 12000)
+
+    def test_says_that_a_part_of_the_old_text_was_moved(self):
+        """So much old text that it goes in parts, and the disk is full after the first."""
+        content, moved, real, calls = self.log.read_text(), LINE * 9000, ManagedTarget.write, []
+        def write(target, path, *args, **more):
+            calls.append(path)
+            if len(calls) == 2:
+                raise OSError(28, 'No space left on device')
+            real(target, path, *args, **more)
+        with mock.patch.dict(os.environ, OPS_HUB_ROOT=str(self.root)), mock.patch.object(ManagedTarget, 'write', write):
+            target = ManagedTarget(self.log)
+            with target.lock():
+                warnings = target.save(content, content, content, moved, 'T')
+        self.assertGreater(self.archive.read_text().count(LINE), 100)
+        self.assertNotIn('Nothing in it was changed', warnings[0])
+        self.assertIn('SESSION_LOG.archive.md has a part of the old text already, so that part is in both', warnings[0])
+
+    def test_a_long_run_of_blank_lines(self):
+        for text in ('# T\n' + '\n' * 400000 + 'LAST\n', '# T\n' + (' ' * 30 + '\n') * 20000 + 'LAST\n', 'x\n' + '\n' * (LIMIT - 40) + 'LAST'):
+            with self.subTest(text=text[:40]):
+                for path in files(self.log)[1:]:
+                    path.unlink()
+                self.archive.write_text(text)
+                self.log.write_text('# SESSION LOG\n' + ''.join(block(20 + n, 'OLD-%d-' % n) for n in range(6)))
+                self.assertNotIn('old text stays', self.close(1).stderr)
+                self.assertLessEqual(len(files(self.log)), 4)
+                self.assertEqual(self.kept(self.log).count('LAST'), 1)
+
+
 class Pieces(unittest.TestCase):
     def test_put_together_they_are_the_text(self):
         r = random.Random(3)
@@ -130,6 +229,18 @@ class Pieces(unittest.TestCase):
             pieces = parts(text, limit)
             self.assertEqual(''.join(pieces), text)
             self.assertTrue(all(0 < len(piece.encode()) <= limit for piece in pieces))
+
+    def test_no_piece_is_a_sliver(self):
+        """A piece that is much smaller than it may be leaves the text as long as it was."""
+        line = '- 2031-01-01 한 줄\n'
+        for name, text in BIG.items():
+            for limit in (300, 1000, 5000):
+                with self.subTest(text=name, limit=limit):
+                    pieces = parts(text, limit)
+                    self.assertEqual(''.join(pieces), text)
+                    self.assertGreaterEqual(min(len(piece.encode()) for piece in pieces[:-1]), limit // 2)
+        # The last line that fits, not the middle of one.
+        self.assertTrue(all(piece.endswith('\n') for piece in parts('# T\n\n### 2031\n' + line * 100, 300)))
 
     def test_cut_between_records(self):
         records = ['---\n### 2031-01-0%d 10:00 | x\n\n**목표:** %s\n\n' % (n, '가' * 20) for n in range(1, 6)]

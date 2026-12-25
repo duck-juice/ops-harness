@@ -93,9 +93,10 @@ def rollover_log(text, max_lines):
             return datetime.datetime.strptime(match.group(1) + ' ' + (match.group(2) or '00:00'), '%Y-%m-%d %H:%M')
         except ValueError:
             return None
-    ordered = sorted((stamp(block), i) for i, block in enumerate(blocks) if stamp(block) is not None)
+    # The newest stands on top, so of two blocks of the same minute the lower one is the older.
+    ordered = sorted((stamp(block), -i) for i, block in enumerate(blocks) if stamp(block) is not None)
     removed = set()
-    for _, i in ordered:
+    for _, i in ((when, -place) for when, place in ordered):
         if len(blocks) - len(removed) <= 1 or len((prefix + ''.join(b for j,b in enumerate(blocks) if j not in removed)).splitlines()) <= max_lines:
             break
         removed.add(i)

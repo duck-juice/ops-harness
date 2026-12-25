@@ -210,6 +210,12 @@ class Writers(unittest.TestCase):
         self.assertNotIn('OLDEST', self.log.read_text())
         self.assertIn('synthetic summary', self.log.read_text())
 
+    def test_records_of_one_minute_move_oldest_first(self):
+        # A new record goes on top, so the lowest of the same minute is the oldest.
+        blocks = ['---\n### %s 08:15 | codex\n\n**목표:** %s\n\n' % (days_ago(3), name) for name in ('NEWEST', 'MIDDLE', 'OLDEST')]
+        kept, moved, _ = rollover_log('# SESSION LOG\n\n' + ''.join(blocks), 13)
+        self.assertEqual((kept, moved), ('# SESSION LOG\n\n' + blocks[0] + blocks[1], blocks[2]))
+
     def test_decision_max_plus_one_two_writers_and_body_immutability(self):
         path = self.root / 'alpha/DECISIONS.md'
         old = path.read_text()

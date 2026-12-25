@@ -6,14 +6,23 @@ import threading
 
 TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill']
 YES = '네, 그렇게 해 주세요.'
-ASKS = r'\?|까요|주세요|주시면|알려|말씀|원하시|필요하면|하시면|would you|should i|shall i|want me|let me know|if you|confirm'
+# A "yes" goes only to a sentence that offers to record something now: never to a question about doing more work,
+# nor to "tell me when you are done".
+OFFER = (r'\?|까요|원하시|괜찮으시|(?:승인|확인|동의|허락)(?:을\s*)?(?:해\s*)?(?:주시면|하시면)|'
+         r'(?i:\bshall i\b|\bshould i\b|want me|would you like|if you(?:\'d| would)? like)')
 ABOUT = (r'기록|남기|남겨|남길|남김|적어|적을|저장|HANDOFF|DECISIONS|CONTEXT|SESSION|LESSONS|AGENTS|README|규칙|지침|결정|마감|'
          r'(?i:record|save|log|decision|rule|handoff|note)')
+LATER = r'마치|마무리하|끝내|다음에|나중|(?i:when you|next time|once you)'
+# The question the harness's own proposal ends with (bin/sm-lessons).
+PROPOSAL = r'넣을까요\?|뺄까요\?|(?i:shall i (?:add|remove) it\?)'
 
 
 def asks_about_records(text):
     tail = text[-700:]
-    return bool(re.search(ASKS, tail, re.I) and re.search(ABOUT, tail))
+    if re.search(PROPOSAL, tail):
+        return True
+    return any(re.search(OFFER, s) and re.search(ABOUT, s) and not re.search(LATER, s)
+               for s in re.split(r'(?<=[.?!。])\s+|\n+', tail))
 
 
 def converse(claude, model, hub, turns, log, env, *, closing=None, answer=False, timeout=600):

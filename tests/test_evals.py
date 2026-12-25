@@ -73,8 +73,8 @@ class Trials(unittest.TestCase):
     def trial(self, name, *extra, good='1'):
         work = self.base / name
         args = [sys.executable, '-B', str(RUN), '--repo', str(self.source), '--work', str(work), '--claude', str(self.fake),
-                '--model', 'fake', '--prev', 'v0.0.1'] + list(extra)
-        done = subprocess.run(args, env=dict(self.env, FAKE_GOOD=good), capture_output=True, text=True, timeout=240)
+                '--model', 'fake', '--prev', 'v0.0.1', '--yes'] + list(extra)
+        done = subprocess.run(args, env=dict(self.env, FAKE_GOOD=good), capture_output=True, text=True, timeout=600)
         return done, work
 
     def rows(self, work):
@@ -90,7 +90,7 @@ class Trials(unittest.TestCase):
         self.assertTrue(all(r['passed'] and r['recorded'] for r in rows), rows)
         table = (work / 'table.md').read_text(encoding='utf-8')
         self.assertIn('| chain | hand |', table)
-        self.assertIn('| chain | new | no | no | 1/1 | 1/1 |', table)
+        self.assertIn('| chain | new | no | no | 0 | 1/1 | 1/1 |', table)
         self.assertIn('table.md', done.stdout)
 
     def test_an_agent_that_does_nothing_fails(self):

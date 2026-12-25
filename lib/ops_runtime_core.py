@@ -397,6 +397,12 @@ class PolicyGuard:
                 raise PolicyBlocked('handoff belongs to another registered unit')
         return root, candidate
 
+    def _denies(self, insensitive):
+        """The matcher for every denied pattern of this registry, which does not change while the guard lives."""
+        if insensitive not in self._deny_matchers:
+            self._deny_matchers[insensitive] = GlobMatcher(self.registry.effective_denies, insensitive)
+        return self._deny_matchers[insensitive]
+
     def _unit_hint(self, path):
         """' for unit <name>' when path lies in a registered folder; '' when a unit around it needs confirmation."""
         if self.registry is None:
@@ -409,12 +415,6 @@ class PolicyGuard:
         if not owners or any(requires_confirmation(self.registry.applied_sensitivity(u.name)) for u in owners):
             return ''
         return ' for unit ' + max(owners, key=lambda u: len(u.primary_path)).name
-
-    def _denies(self, insensitive):
-        """The matcher for every denied pattern of this registry, which does not change while the guard lives."""
-        if insensitive not in self._deny_matchers:
-            self._deny_matchers[insensitive] = GlobMatcher(self.registry.effective_denies, insensitive)
-        return self._deny_matchers[insensitive]
 
     def _resolve(self, path, places=None):
         """Where path really is. Paths that belong to one judgement share its Places, which answers in plain strings."""

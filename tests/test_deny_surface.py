@@ -12,6 +12,7 @@ session. A deny rule also wins over an allow rule, so the only way to relax one 
 import json
 import os
 import re
+import site
 import subprocess
 import sys
 import unittest
@@ -43,7 +44,7 @@ class DenySurfaceTests(InitCase):
         env = {k: v for k, v in os.environ.items() if k not in ('OPS_HUB_ROOT', 'OPS_ENTRY_REEXEC')}
         env.update(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
         if home is not None:
-            env['HOME'] = str(home)
+            env.update(HOME=str(home), PYTHONUSERBASE=site.getuserbase())  # PyYAML may be installed in the user site
         done = subprocess.run([str(self.hub / harness_layout.ENTRY_NAME)] + list(args), env=env, cwd=str(self.hub), input=stdin,
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

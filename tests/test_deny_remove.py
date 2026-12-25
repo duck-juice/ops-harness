@@ -1,5 +1,6 @@
 """Deny rules in the user's own agent settings: shown first, written on their words, and all taken back."""
 import json
+import site
 import subprocess
 import sys
 import tempfile
@@ -29,8 +30,12 @@ class DenyFixture(unittest.TestCase):
         self.settings.parent.mkdir(parents=True)
         self.settings.write_text(json.dumps({'model': 'x', 'permissions': {'deny': [MINE]}}), encoding='utf-8')
 
+    def at_home(self):
+        """The made-up home, with the caller's user site packages: PyYAML may be installed there."""
+        return {'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': '', 'PYTHONUSERBASE': site.getuserbase()}
+
     def ops(self, *args, code=0):
-        done = run_ops(self.root, *args, env_overrides={'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''})
+        done = run_ops(self.root, *args, env_overrides=self.at_home())
         self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         return json.loads(done.stdout)
 
@@ -111,7 +116,7 @@ class DenyRemoveTests(DenyFixture):
         self.assertTrue(any('very-private' in rule for rule in self.rules()))
         unnamed(self.ops('gen-deny', '--json', '--remove', '--dry-run'))
         self.settings.write_text(json.dumps({'permissions': {'deny': [MINE]}}), encoding='utf-8')
-        done = run_ops(self.root, 'self-check', '--json', env_overrides={'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''})
+        done = run_ops(self.root, 'self-check', '--json', env_overrides=self.at_home())
         unnamed([row for row in json.loads(done.stdout)['data']['checks'] if row['id'] == 'R-5.6.3'])
 
     def test_registering_a_high_project_offers_no_links(self):
@@ -155,7 +160,7 @@ class DenyRemoveTests(DenyFixture):
 
     def test_self_check_compares_the_user_settings_too(self):
         def deny_findings():
-            done = run_ops(self.root, 'self-check', '--json', env_overrides={'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''})
+            done = run_ops(self.root, 'self-check', '--json', env_overrides=self.at_home())
             return [row for row in json.loads(done.stdout)['data']['checks'] if row['id'] == 'R-5.6.3']
 
         self.write()
@@ -203,7 +208,7 @@ class KilledRunTests(DenyFixture):
     def killed(self, step, *args):
         done = subprocess.run([sys.executable, '-B', '-c', _KILLED_AT, str(REPO / 'lib'), str(step), 'gen-deny', *args],
                               capture_output=True, text=True, timeout=30,
-                              env=child_env(self.root, {'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''}))
+                              env=child_env(self.root, self.at_home()))
         self.assertIn(done.returncode, (0, 99), done.stdout + done.stderr)
         return done.returncode == 99
 

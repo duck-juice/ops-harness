@@ -347,6 +347,35 @@ class DoctorTests(unittest.TestCase):
         self.assertIn('Once a decisions document is full no more decisions can be written', reason)
         self.assertTrue(reason.isascii(), reason)  # English like the other reasons; the skill passes it on in the user's language
 
+    def many(self, count, *documents):
+        """Projects with folder names so long that a reason naming them all is cut off."""
+        folders = ['units/%02d-%s' % (i, 'long-folder-name-' * 5) for i in range(count)]
+        write_registry(self.root, [unit('p%02d' % i, folder, handoff_docs=list(documents)) for i, folder in enumerate(folders)])
+        return folders
+
+    def test_what_a_full_decisions_document_means_survives_a_cut_reason(self):
+        for folder in self.many(9, 'CONTEXT.md', 'DECISIONS.md'):
+            self.big(folder + '/CONTEXT.md', 190_000)
+            self.big(folder + '/DECISIONS.md', 3_600_000)
+        status, reason = self.doctor(0)['doc-size']
+        self.assertEqual(status, 'warn')
+        self.assertTrue(reason.endswith('...'), reason)
+        self.assertTrue(reason.startswith('Once a decisions document is full no more decisions can be written'), reason)
+        self.assertIn('DECISIONS.md (85%)', reason)
+
+    def test_locks_say_how_many_there_are_when_not_all_are_named(self):
+        folders = self.many(12, 'CONTEXT.md')
+        for folder in folders:
+            (self.root / folder).mkdir(parents=True, exist_ok=True)
+            (self.root / folder / '.CONTEXT.md.lock').write_text('not a lock')
+        status, reason = self.doctor(0)['locks']
+        self.assertEqual(status, 'warn')
+        self.assertTrue(reason.startswith('12 lock files need a person: '), reason)
+        self.assertTrue(reason.endswith('...'), reason)
+        for folder in folders[1:]:
+            (self.root / folder / '.CONTEXT.md.lock').unlink()
+        self.assertTrue(self.doctor(0)['locks'][1].startswith('1 lock file needs a person: '), self.doctor(0)['locks'][1])
+
     def test_hub_documents_count_and_denied_documents_are_left_alone(self):
         primary = unit()['primary_path']
         self.big(self.layout.hub_doc_rel('SESSION_LOG.md'), 190_000)

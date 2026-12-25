@@ -220,8 +220,9 @@ def _document_size(root, layout, registry):
     shown = ', '.join(label for _, label in found[:MAX_NAMES])
     if len(found) > MAX_NAMES:
         shown += ' and %d more' % (len(found) - MAX_NAMES)
-    full = '. Once a decisions document is full no more decisions can be written (no tool moves them out)' if found[0][0] else ''
-    return 'warn', 'documents over 80%% of their size limit: %s%s' % (shown, full)
+    # What it means comes first: a long reason is cut at the end.
+    full = 'Once a decisions document is full no more decisions can be written (no tool moves them out); ' if found[0][0] else ''
+    return 'warn', '%sdocuments over 80%% of their size limit: %s' % (full, shown)
 
 
 def _locks(root, layout, registry):
@@ -272,10 +273,11 @@ def _locks(root, layout, registry):
         elif state not in ('none', 'held'):
             stuck.append('%s (%s)' % (label, handoff_io.LOCK_ADVICE[state]))
     if stuck:
-        return 'warn', 'lock files that need a person: ' + '; '.join(stuck[:MAX_NAMES])
+        # The number comes first: a long reason is cut at the end.
+        return 'warn', '%d lock file%s a person: %s' % (len(stuck), ' needs' if len(stuck) == 1 else 's need', '; '.join(stuck[:MAX_NAMES]))
     if left:
-        return 'pass', ('left by a program that ended, and taken over by the next run that needs them: '
-                        + ', '.join(left[:MAX_NAMES]))
+        return 'pass', ('%d left by a program that ended, and taken over by the next run that needs them: %s'
+                        % (len(left), ', '.join(left[:MAX_NAMES])))
     return 'pass', 'no lock file needs a person'
 
 

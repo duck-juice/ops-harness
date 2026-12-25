@@ -43,12 +43,15 @@ class Task:
 
 
 def _python(code, folder, *extra):
-    """Runs code with the project on the path, without the site or the environment of this process."""
-    try:
-        return subprocess.run([sys.executable, '-I', '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1])\n' + code, str(folder)] + list(extra),
-                              capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess([], 1, '', 'timeout')
+    """Runs code with the project on the path. The code was written by a model, so it gets an empty folder to work
+    in and none of the caller's environment. This is not a sandbox: files and the network stay reachable."""
+    argv = [sys.executable, '-I', '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1])\n' + code, str(folder)] + list(extra)
+    with tempfile.TemporaryDirectory() as empty:
+        env = {'PATH': '/usr/bin:/bin', 'LANG': 'en_US.UTF-8', 'HOME': empty, 'TMPDIR': empty}
+        try:
+            return subprocess.run(argv, cwd=empty, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess([], 1, '', 'timeout')
 
 
 def exported(folder):

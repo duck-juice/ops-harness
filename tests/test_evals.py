@@ -113,6 +113,20 @@ class Trials(unittest.TestCase):
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertIn('CLAUDE.md', done.stderr)
 
+    def test_code_the_agent_wrote_is_judged_without_the_callers_environment(self):
+        project = self.base / 'written'
+        project.mkdir()
+        (project / 'export.py').write_text(
+            "import os\ndef export(rows, folder):\n    path = os.path.join(folder, 'out.txt')\n"
+            "    open(path, 'w').write('%s|%s' % (os.environ.get('PROBE_SECRET'), os.getcwd()))\n    return path\n")
+        probe = ("import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import tasks; "
+                 "print(tasks.exported(Path(sys.argv[2])))")
+        done = subprocess.run([sys.executable, '-B', '-c', probe, str(REPO / 'evals'), str(project)], cwd=str(self.base),
+                              env=dict(self.env, PROBE_SECRET='leaked-value'), capture_output=True, text=True, timeout=60)
+        self.assertIn('None|', done.stdout, done.stderr)
+        self.assertNotIn('leaked-value', done.stdout)
+        self.assertNotIn(str(self.base) + '\n', done.stdout)
+
     def test_every_variant_builds_a_hub(self):
         done, work = self.trial('variants', '--arms', 'new+wrap,new+short,new+candidates', '--tasks', 'deny', '--close', 'no', '--answer', 'no')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

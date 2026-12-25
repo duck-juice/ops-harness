@@ -5,6 +5,8 @@
     python3 evals/run.py --dry-run            # what would run, without a model
 
 Needs git, PyYAML and a logged-in `claude`. Every trial is real model usage and costs money.
+The agent may run shell commands, and the judges run the code it wrote. Neither is sandboxed: run the trials on
+a machine or account where that is acceptable.
 
 Arms (--arms): `hand` (three rules in AGENTS.md, no harness), `prev` (--prev, default: the latest tag before HEAD),
 `new` (HEAD), and `prev+<variant>` / `new+<variant>` for a change of text only (see hubs.VARIANTS).

@@ -184,7 +184,7 @@ def _document_size(root, layout, registry):
                 continue  # as ops context does without a confirmation: neither names nor sizes
             for document in unit.handoff_docs:
                 try:
-                    path = guard.validate_path(unit.name, document, force_high=True)
+                    path = guard.validate_path(unit.name, document)
                 except RuntimeFailure:  # denied or outside the unit: not looked at
                     continue
                 look(str(path), unit.primary_path + '/' + document)

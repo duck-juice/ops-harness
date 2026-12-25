@@ -315,6 +315,23 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn(primary, reason)
         self.assertNotIn('95%', reason)
 
+    def test_a_folder_linked_into_a_high_project_is_not_looked_at(self):
+        inner, plain = unit()['primary_path'], 'units/plain'
+        write_registry(self.root, [unit(handoff_docs=['CONTEXT.md']),
+                                   unit('vault', 'units/vault', sensitivity='high', handoff_docs=['CONTEXT.md']),
+                                   unit('plain', plain, handoff_docs=['CONTEXT.md'])])
+        (self.root / 'units/vault/sub').mkdir(parents=True)
+        self.big('units/vault/sub/CONTEXT.md', 190_000)
+        (self.root / inner).rmdir()
+        (self.root / inner).symlink_to(self.root / 'units/vault/sub')
+        (self.root / plain).mkdir(parents=True)
+        self.big(plain + '/CONTEXT.md', 170_000)
+        status, reason = self.doctor(0)['doc-size']
+        self.assertEqual(status, 'warn', reason)
+        self.assertIn(plain + '/CONTEXT.md (85%)', reason)
+        self.assertNotIn(inner, reason)
+        self.assertNotIn('95%', reason)
+
     def deny_reason(self, adapters):
         primary = unit()['primary_path']
         write_registry(self.root, [unit(do_not_read=[primary + '/private/**'])])

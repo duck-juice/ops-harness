@@ -264,6 +264,7 @@ class DoctorTests(unittest.TestCase):
         found = self.doctor(0)
         self.only(found, 'policy', 'warn')
         self.assertIn(POLICY_LINE, found['policy'][1])
+        self.assertIn('word for word', found['policy'][1])
         self.policy().write_text(self.policy().read_text(encoding='utf-8') + '\n' + POLICY_LINE + '\n', encoding='utf-8')
         self.assertEqual(self.doctor(0)['policy'][0], 'pass')
 

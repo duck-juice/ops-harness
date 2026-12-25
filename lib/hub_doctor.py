@@ -86,7 +86,7 @@ def _policy(root, config):
     if not has_closing_line(text):
         template = harness_layout.core_dir() / 'templates' / 'hub' / harness_layout.POLICY_FILE
         return 'warn', 'no line has the work recorded at the end without asking. Show this line to the user and, on a ' \
-            'yes, add it under "## 인계 문서" in %s: %s' % (harness_layout.POLICY_FILE,
+            'yes, add it word for word, dropping no sentence, under "## 인계 문서" in %s: %s' % (harness_layout.POLICY_FILE,
                                                         closing_line(template.read_text(encoding='utf-8')))
     return 'pass', 'required tokens present'
 

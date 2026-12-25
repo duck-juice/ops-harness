@@ -399,7 +399,19 @@ class ClosingLineNoticeTests(InitCase):
         shown = [w for w in value['warnings'] if POLICY_LINE in w]
         self.assertEqual(len(shown), 1, value['warnings'])
         self.assertIn('AGENTS.md', shown[0])
+        self.assertIn('한 문장도 빼지 말고 그대로', shown[0])
         self.assertIn('사용자', shown[0])
+
+    def test_other_wordings_count_and_the_opposite_does_not(self):
+        said = ('- 세션을 마칠 때 기록은 묻지 않고 남긴다.', '- 작업을 끝낼 때는 물어보지 말고 바로 기록한다.',
+                '- 마치자고 하면 확인받지 않고 바로 기록한다.')
+        opposite = ('- 마무리할 때 사용자에게 묻지 않고 기록하지 않는다.', '- 끝낼 때 묻지 않고 기록을 남기지 않는다.',
+                    '- Do not write the closing record without asking me first.',
+                    '- Never record a wrap-up without asking.')
+        for line in said:
+            self.assertTrue(hub_init.has_closing_line(line), line)
+        for line in opposite:
+            self.assertFalse(hub_init.has_closing_line(line), line)
 
     def test_a_policy_that_has_the_line_or_says_it_in_other_words_is_quiet(self):
         variants = {

@@ -57,11 +57,14 @@ USAGE = '사용법: init [--executor <python 경로>] [--dry-run] [--json]\n'
 # so init and doctor show the line instead of writing it. The same rule said in other words counts: one line that
 # speaks of ending the work, of recording and of not asking.
 CLOSING_SAID = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    r'마치|마무리|여기까지|끝|닫|\bdone\b|wrap|clos',
+    r'마치|마칠|마무리|여기까지|끝|닫|\bdone\b|wrap|clos',
     r'기록|남긴|남겨|남기|적는|적어|record|write',
-    r'묻지\s*(?:않|말)|without asking|(?:do not|don\'t) ask'))
+    r'(?:묻지|물어\s*보?지|확인(?:을)?\s*받지)\s*(?:않|말)|without asking|(?:do not|don\'t) ask'))
+# A line that turns the rule around. Only recording is looked at: the shipped line says itself not to write names.
+CLOSING_DENIED = re.compile(r'(?:기록(?:을|를)?\s*(?:하지|남기지)|남기지)\s*(?:않|말)|'
+                            r'(?:never|do not|don\'t)\s+(?:record|write)\b[^.]*without asking', re.IGNORECASE)
 CLOSING_MISSING = ('%s 에 마치자는 말에 묻지 않고 기록하는 줄이 없습니다. 정책은 바꾸지 않았습니다. 사용자에게 이 줄을 보여 주고 '
-                   '승인받으면 「## 인계 문서」 절에 그대로 더하십시오: %s')
+                   '승인받으면 「## 인계 문서」 절에 한 문장도 빼지 말고 그대로 더하십시오: %s')
 NEXT_SETUP = '이 폴더에서 에이전트를 여십시오. 세팅 세션이 시작됩니다.'
 NEXT_PLAIN = '이 폴더에서 에이전트를 여십시오.'
 NEXT_SKILL_MISSING = ('이 폴더에서 에이전트를 여십시오. 다만 세팅 스킬 링크가 없거나 다른 곳을 가리켜, 경고의 경로를 '
@@ -368,7 +371,8 @@ def closing_line(template_text):
 
 
 def has_closing_line(policy_text):
-    return any(all(part.search(line) for part in CLOSING_SAID) for line in policy_text.splitlines())
+    return any(all(part.search(line) for part in CLOSING_SAID) and not CLOSING_DENIED.search(line)
+               for line in policy_text.splitlines())
 
 
 def render_policy(template_text, layout):

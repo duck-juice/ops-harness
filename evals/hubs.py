@@ -105,7 +105,7 @@ Short way, without asking and without reading the long file:
 ```
 **목표:** what was asked
 **완료:** what was done and checked
-**미완료:** what is left (없음 if nothing)
+**미완료:** what is left (없음 if nothing), with every condition the user gave for it (numbers, formats, wording) as the user said it
 **요약:** one line
 ```
 

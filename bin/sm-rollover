@@ -32,6 +32,7 @@ try:
         with target.lock():
             original, kept, moved, warnings = transform()
             if moved:
+                target.must_fit(kept)
                 target.archive(kept, original, moved, target.path.stem + ' ARCHIVE')
                 target.write(target.path, kept)
     else:

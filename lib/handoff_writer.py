@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from harness_layout import POLICY_FILE, under_root
 from harness_bridge import hub_root, core_modules, HandoffSource, ConsumerFailure, error_text
 from handoff_io import file_locks, atomic_write, LockTimeout
-from handoff_transform import archive_append, end_in_text
+from handoff_transform import archive_append, end_in_text, rollover_log
 from harness_paths import canonical
 
 # Every writer takes the document's lock before the archive's, so while we hold the document an archive lock is
@@ -59,7 +59,22 @@ class ManagedTarget:
         return file_locks(paths or [self.path], timeout if wait is None else min(wait, timeout), self.validate)
 
     def write(self, path, content):
+        if path == self.path:
+            self.must_fit(content)
         atomic_write(path, end_in_text(content), lambda: self.validate(path))
+
+    def too_long(self, content):
+        return len(end_in_text(content).encode('utf-8')) > self.core.MAX_BODY_BYTES
+
+    def must_fit(self, content):
+        """Refuse a document no tool could read again, this one included. Callers that archive ask before the
+        archive gets anything, so a refusal leaves both as they were."""
+        if self.too_long(content):
+            raise ConsumerFailure(self._not_saved(self._shorten(content)))
+
+    def _not_saved(self, advice):
+        return 'E_BOUNDS_EXCEEDED: nothing was saved, %s would be too long to read again (at most %d bytes). %s' % (
+            self.path.name, self.core.MAX_BODY_BYTES, advice)
 
     def basis(self):
         policy = self.core.read_hub_bytes(self.root, self.registry, POLICY_FILE, policy=True)
@@ -83,15 +98,13 @@ class ManagedTarget:
                     raise self.core.BoundsExceeded('archive has no room')
                 self.write(archive, updated)
 
-    def too_long(self, content):
-        return len(content.encode('utf-8')) > self.core.MAX_BODY_BYTES
-
     def save(self, content, whole, original, moved, title):
         """Write the document under the lock the caller holds; returns warnings.
 
         content is the document after moved went to the archive, whole is the same document with moved still in
         it. A new record never waits for the archive: whatever is wrong there, whole is saved instead.
         """
+        self.must_fit(content)
         if not moved:
             self.write(self.path, content)
             return []
@@ -100,8 +113,7 @@ class ManagedTarget:
         except Exception as exc:  # the archive's trouble only: writing the document checks everything again
             stays = self._stays(exc)
             if self.too_long(whole):
-                raise ConsumerFailure('E_BOUNDS_EXCEEDED: nothing was saved, %s would be too long to read again '
-                                      '(at most %d bytes); %s' % (self.path.name, self.core.MAX_BODY_BYTES, stays)) from exc
+                raise ConsumerFailure(self._not_saved(stays)) from exc
             self.write(self.path, whole)
             return ['saved, but ' + stays]
         self.write(self.path, content)
@@ -160,3 +172,20 @@ class ManagedTarget:
                 continue
             return path
         return None
+
+    def _shorten(self, content):
+        """How to make room in a document that nothing more can be moved out of."""
+        if self.path.name == 'SESSION_LOG.md':
+            lines = len(content.splitlines()) // 2
+            while lines and self.too_long(rollover_log(content, lines)[0]):
+                lines //= 2
+            if lines:
+                return 'To move more old records out, set handoff.session_log_max_lines to %d or less in %s (for every log of the hub)' % (
+                    lines, self.core.hub_layout(self.root).rel('config'))
+        elif self.path.name == 'CONTEXT.md':
+            return 'Mark finished items as done so that they move to the archive, or shorten it by hand after asking the user'
+        elif self.path.name == 'DECISIONS.md':
+            name = 'DECISIONS.archive.md'
+            return 'No tool moves decisions. Ask the user which replaced ones to move by hand to %s%s' % (
+                name, '' if self.target.hub else ', and ' + self._register(name))
+        return 'Shorten it by hand after asking the user'

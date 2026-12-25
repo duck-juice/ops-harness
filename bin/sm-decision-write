@@ -45,6 +45,7 @@ try:
         return append_decision(text, archives, payload, target.target.hub, target.decisions)
     if args.dry_run:
         text, ident = transform()
+        target.must_fit(text)
         print(end_in_text(text), end='')
     else:
         # Lock histories too: another writer cannot move a high ID past allocation.

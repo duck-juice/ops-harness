@@ -309,6 +309,97 @@ class AdviceFollowed(Base):
         self.assertIn('ask the user', line)
 
 
+class TooLong(Base):
+    """No tool writes a document it could not read again. The advice in the refusal gets the record saved."""
+
+    def refused(self, tool, path, text, *options):
+        folder = path.parent
+        before = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+        for extra in (['--dry-run'], []) if tool != 'sm-rollover' else ([],):
+            result = run(self.root, tool, path, *options, *extra, stdin=text)
+            self.assertNotEqual(result.returncode, 0, result.stdout[-300:])
+            self.assertEqual(result.stdout, '')
+            self.assertIn('E_BOUNDS_EXCEEDED: nothing was saved, %s would be too long' % path.name, result.stderr)
+            self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}, before)
+        self.assertEqual(ops(self.root, 'read', 'alpha', path.name, '--json').returncode, 0)
+        return result.stderr
+
+    def test_log_of_few_long_records(self):
+        self.declare(*ARCHIVES)
+        self.log.write_text('# SESSION LOG\n')
+        text = lambda n: RECORD % n + 'x' * 18000
+        saved = 0
+        for result in run_many(self.root, [('sm-logblock', [self.log, '--agent', 'claude'], text(n)) for n in range(12)]):
+            saved += result.returncode == 0
+        self.assertTrue(9 <= saved < 12, saved)
+        error = self.refused('sm-logblock', self.log, text(saved), '--agent', 'claude')
+        lines = int(re.search(r'set handoff.session_log_max_lines to (\d+) or less in (\S+)', error).group(1))
+        write_config(self.root, 'handoff:\n  session_log_max_lines: %d\n' % lines)
+        self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=text(saved)))
+        kept = self.log.read_text() + self.log.with_name('SESSION_LOG.archive.md').read_text()
+        self.assertEqual([kept.count(tag(n)) for n in range(saved + 1)], [1] * (saved + 1))
+
+    def test_log_too_long_even_after_moving_leaves_the_archive_alone(self):
+        self.declare(*ARCHIVES)
+        write_config(self.root, 'handoff:\n  session_log_max_lines: 15\n')
+        blocks = ''.join('\n---\n### %s 08:15 | codex\n\n**목표:** g\n**요약:** OLD-%d\n' % (days_ago(9 + n), n) for n in range(4))
+        self.log.write_text('# SESSION LOG\n' + 'x' * (LIMIT - 700) + '\n' + blocks)
+        error = self.refused('sm-logblock', self.log, RECORD % 1 + 'y' * 600, '--agent', 'claude')
+        self.assertIn('Shorten it by hand after asking the user', error)
+        self.assertFalse(self.log.with_name('SESSION_LOG.archive.md').exists())
+
+    def test_more_waits_than_one_archive_can_hold(self):
+        self.declare(*ARCHIVES)
+        write_config(self.root, 'handoff:\n  session_log_max_lines: 15\n')
+        blocks = ''.join('---\n### %s 08:15 | codex\n\n**목표:** g\n**요약:** OLD-%03d %s\n\n' % (days_ago(9), n, 'x' * 900) for n in range(203))
+        self.log.write_text('# SESSION LOG\n\n' + blocks + '---\n### %s 08:15 | codex\n\n**목표:** ' % days_ago(12) + 'x' * (LIMIT - 65 - len(blocks.encode())) + '\n')
+        self.assertTrue(LIMIT - 40 < self.log.stat().st_size <= LIMIT, self.log.stat().st_size)
+        before = self.log.read_bytes()
+        result = run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('more than one archive can hold', result.stderr)
+        self.assertNotIn('mv ', result.stderr)
+        self.assertEqual((self.log.read_bytes(), self.log.with_name('SESSION_LOG.archive.md').exists()), (before, False))
+
+    def test_context(self):
+        self.declare(*ARCHIVES)
+        text = CONTEXT.replace('- [ ] pending\n', '- [ ] pending\n- [ ] long %s\n' % ('x' * (LIMIT - 1000)))
+        self.context.write_text(text)
+        patch = {'append': {'next': ['- [ ] ' + 'y' * 1500]}}
+        error = self.refused('sm-context-write', self.context, json.dumps(patch), '--agent', 'claude')
+        self.assertIn('finished', error)
+        self.assertFalse(self.context.with_name('CONTEXT.archive.md').exists())
+        self.context.write_text(text.replace('- [ ] long', '- [x] long'))
+        self.ok(run(self.root, 'sm-context-write', self.context, '--agent', 'claude', stdin=json.dumps(patch)))
+        self.assertLess(self.context.stat().st_size, 5000)
+
+    def test_rollover_that_would_make_it_longer(self):
+        # The line that says where the items went can be longer than the items.
+        self.declare(*ARCHIVES)
+        body = CONTEXT.replace('- [x] completed\n', '').replace('- [x] old done\n', '- [x] a\n')
+        self.context.write_text(body.replace('summary\n', 'x' * (LIMIT - 5 - len(body.encode())) + 'summary\n'))
+        self.assertLessEqual(self.context.stat().st_size, LIMIT)
+        self.refused('sm-rollover', self.context, None, '--apply')
+
+    def test_decisions(self):
+        path = self.root / 'alpha/DECISIONS.md'
+        old = path.read_text()
+        replaced = '## D-0002 · 2031-03-29 · superseded\n- **상태:** 대체됨(→D-0003)\n'
+        self.assertIn(replaced, old)
+        path.write_text(old.replace(replaced, replaced + 'x' * (LIMIT - 100 - len(old.encode())) + '\n'))
+        payload = json.dumps(dict(title='t', agreement='a', decision='d', rejected='없음', reason='r'))
+        error = self.refused('sm-decision-write', path, payload)
+        name = re.search(r'move by hand to (\S+?\.md)', error).group(1)
+        self.assertIn('add "%s" to handoff_docs of unit "alpha"' % name, error)
+        # As it says: a replaced decision goes to that document, which is registered.
+        text = path.read_text()
+        start, end = text.index('## D-0002'), text.index('## D-0001')
+        path.with_name(name).write_text('# DECISIONS ARCHIVE\n\n' + text[start:end])
+        path.write_text(text[:start] + text[end:])
+        self.declare(name)
+        self.assertEqual(self.ok(run(self.root, 'sm-decision-write', path, stdin=payload)).stdout.strip(), 'D-0004')
+
+
 class NotSaved(Base):
     """What cannot be called saved still fails and leaves the document as it was."""
 

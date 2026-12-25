@@ -46,6 +46,7 @@ try:
         return original, merged, kept, moved, warnings
     if args.dry_run:
         _, _, kept, _, warnings = transform()
+        target.must_fit(kept)
         print(end_in_text(kept), end='')
     else:
         with target.lock():

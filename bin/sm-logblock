@@ -315,7 +315,11 @@ if args.dry_run:
     # lockfile 을 만들지 않는다 — "비변경 실행" 계약. 검증·렌더는 전부 수행한다.
     if not os.access(str(p.parent), os.W_OK):
         die('디렉토리에 쓰기 권한이 없습니다: %s — 실제 삽입도 실패합니다' % p.parent)
-    render(read_log(p))
+    rendered = render(read_log(p))
+    try:
+        managed.must_fit(rollover_log(rendered, managed.config['handoff']['session_log_max_lines'])[0])
+    except Exception as exc:
+        raise SystemExit(cli_error(exc))
     print(block, end='')
     print('[logblock] dry-run — 검증 전부 통과, 파일 미변경', file=sys.stderr)
     raise SystemExit(0)

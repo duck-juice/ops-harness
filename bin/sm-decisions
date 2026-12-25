@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from entry_guard import ensure_runtime  # noqa: E402
 
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
-from context_sections import decision_lines
+from context_sections import left_out_text, list_decisions
 from harness_bridge import source_arguments, source_from_args, core_modules, cli_error
 
 ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -17,11 +17,13 @@ ap.add_argument('--archive', action='store_true', help='explicit declared .archi
 args = ap.parse_args()
 try:
     source = source_from_args(args)
-    text = source.read('DECISIONS.archive.md' if args.archive else 'DECISIONS.md')
-    rows = decision_lines(text, core_modules(source.root)[2].parse if source.hub else None)
+    text = source.read('DECISIONS.archive.md') if args.archive else source.decisions()
+    rows, left = list_decisions(text, core_modules(source.root)[2].parse if source.hub else None)
     for head, status, warn in rows:
         print('%s — %s%s' % (head, status, ' ⚠' if warn else ''))
     print('[dec] 목록 %d건 · ⚠ %d건; 부분 대체 잔여 범위 보존' %
           (len(rows), sum(w for _, _, w in rows)), file=sys.stderr)
+    if left:
+        print('[dec] 목록에서 뺀 결정 %s; 하나씩 보려면 sm-read --path DECISIONS.md --section <번호>' % left_out_text(left), file=sys.stderr)
 except Exception as exc:
     raise SystemExit(cli_error(exc))

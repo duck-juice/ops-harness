@@ -124,6 +124,37 @@ def archive_append(existing, moved, title, token=None):
     return existing + ('\n' if not existing.endswith('\n') else '') + '\n' + marker + moved
 
 
+# Where a record begins: a log block with the line above it or the mark of one move; else an item; else any line.
+_BEGINNINGS = tuple(re.compile(pattern, re.M) for pattern in (
+    r'^(?:---[ \t]*\n\s*###[ \t]|###[ \t]|<!-- sm-rollover )', r'^[-*] ', r'^'))
+
+
+def first_part(text, limit):
+    """The longest beginning of text that has at most limit bytes and ends where a record does, if one ends there."""
+    raw = text.encode('utf-8')
+    if len(raw) <= limit:
+        return text
+    head = raw[:limit].decode('utf-8', 'ignore')  # without the character the limit runs through
+    for pattern in _BEGINNINGS:
+        cut = 0
+        for match in pattern.finditer(text):
+            if match.start() > len(head):
+                break
+            cut = match.start()
+        if cut:
+            return text[:cut]
+    return head
+
+
+def parts(text, limit):
+    """text in pieces of at most limit bytes; put together they are text again."""
+    out = []
+    while text:
+        out.append(first_part(text, limit))
+        text = text[len(out[-1]):]
+    return out
+
+
 def format_warnings(filename, text, cfg):
     labels = cfg['labels']
     warnings = []

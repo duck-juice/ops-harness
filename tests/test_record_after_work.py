@@ -69,6 +69,12 @@ class RecordAfterWork(unittest.TestCase):
                     entry_guard.ensure_runtime(str(base / 'links' / 'closer') + '/../../bin/tool', argv=[])
             self.assertEqual(called[0][2], str(base / 'core' / 'bin' / 'tool'))
 
+    def test_the_closer_says_what_a_project_name_as_the_answer_does(self):
+        for name, sentence in (('SKILL.md', 'the user answers with a project name'), ('SKILL.ko.md', '프로젝트 이름으로 답하면')):
+            self.assertIn(sentence, (REPO / 'skills' / 'closer' / name).read_text(encoding='utf-8'), name)
+        self.assertIn('answers with a project name',
+                      (REPO / 'plugins/ops-harness-hub/skills/closer/SKILL.md').read_text(encoding='utf-8'))
+
     def test_the_closer_does_not_write_them_twice(self):
         for name, sentence in (('SKILL.md', 'are not written again'), ('SKILL.ko.md', '다시 적지 않고')):
             self.assertIn(sentence, (REPO / 'skills' / 'closer' / name).read_text(encoding='utf-8'), name)

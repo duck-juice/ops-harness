@@ -39,7 +39,7 @@ description: "프로젝트 세션 시작 시 호출. bootstrap → exact context
 | context available | 선언된 파일의 존재·over_limit을 확인한 뒤 ops read로 다시 검증 |
 | context none | 선언 없음. 자동 template·등록·파일 추측 없음 |
 | context missing_root | 본문 없음, 루트 경로 추측 없음 |
-| over_limit / read 실패·교체 감지 | 본문 출력 없이 실패. 앞부분 직독도 하지 않는다 |
+| over_limit / read 실패·교체 감지 | 본문 출력 없이 실패. 앞부분 직독도 하지 않는다. `DECISIONS.md`가 한도를 넘었으면 `../../bin/sm-decisions <정확한 unit>`으로 목록을 보고 `../../bin/sm-read <정확한 unit> --path DECISIONS.md --section D-0001`로 하나씩 읽는다 |
 | E_CONFIG_INVALID | 설정 소비 helper 실패를 명시. bootstrap 성공만으로 소비자 성공 처리하지 않는다 |
 | E_INTERNAL executor or dependencies unavailable | 허브 실행기나 PyYAML을 쓸 수 없다. 실행기 파일과 의존성을 고치라고 보고하고 직독으로 우회하지 않는다 |
 
@@ -71,7 +71,7 @@ sm-ctx4·sm-brief·sm-ctx-size는 같은 `lib/context_sections.py`와 허브 설
 
 ## DECISIONS와 SESSION_LOG
 
-sm-decisions는 `유효`인 항목을 요약하며 부분 대체 항목의 범위 문자열을 그대로 보존한다. 완전 대체 항목은 주요 결정 요약에서 빼고 ⚠가 있는 항목은 충돌 확인 대상으로 따로 표시한다. 필요한 블록은 ops read로 받은 content에서만 확인한다.
+sm-decisions는 `유효`(뒤에 설명이 붙은 것도)인 항목을 요약하고 목록에서 뺀 수를 마지막 줄에 적으며 부분 대체 항목의 범위 문자열을 그대로 보존한다. 완전 대체 항목은 주요 결정 요약에서 빼고 ⚠가 있는 항목은 충돌 확인 대상으로 따로 표시한다. 필요한 블록은 ops read로 받은 content에서만 확인한다.
 
 허브 HUB-D 인용과 역사 D 헤더의 1:1 조회는 코어의 `harness_decisions.parse/canonical`을 재사용한다. unit 결정은 해당 unit의 D 번호 공간을 유지한다. 과거 헤더·ID·본문을 정규화해 다시 쓰지 않는다. `--archive`는 **명시적으로 선언된 `DECISIONS.archive.md`** 요청이며 주 파일 실패의 폴백이 아니다.
 

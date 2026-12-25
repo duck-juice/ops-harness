@@ -106,7 +106,9 @@ Python만 하는 검사는 실행기가 있을 때 4로 끝나고, 실행기가 
 
 1. **등록 시점.** `StrictRegistryLoader(path, *, reserved)`와 `validate_registry(source, *, reserved)`의 `reserved`는 기본값 없는 필수 키워드 인자입니다. 빠뜨리거나 `None`·문자열을 주면 `TypeError`로 닫힙니다. unit의 `primary_path`가 예약 경로와 같거나 조상·자손이면(NFC와 대소문자 접기 비교) "harness cannot be a unit"으로 `E_REGISTRY_INVALID`(4)입니다. 허브 루트 자체(`.`)로 풀리는 경로도 거부합니다. 표준 진입은 `load_hub_registry(hub_root)`입니다.
 2. **읽기·쓰기 시점.** `PolicyGuard.validate_path`가 해석된 unit 루트를 예약 경로와 조상까지 비교하고, 대상은 자신과 자손만 비교합니다. 예약 경로의 해석된 실경로와 같거나 그 안이거나 그 위여도 막습니다. 걸리면 `PolicyBlocked`("handoff path is reserved")입니다. unit 폴더를 심링크로 `state`나 코어로 이어 우회하는 길을 막습니다.
-3. **허브 인계 문서.** 위 검사 밖의 별도 분기로만 읽습니다. 상대 경로가 `hub_handoff_dir/` 뒤에 `CONTEXT`, `DECISIONS`, `SESSION_LOG`(와 `.archive`·`-archive-…` 변형) `.md` 이름 패턴에 맞아야 하고, 실경로가 `<허브 루트>/<hub_handoff_dir>` 안이어야 합니다.
+3. **허브 인계 문서.** 위 검사 밖의 별도 분기로만 읽습니다. 상대 경로가 `hub_handoff_dir/` 뒤에 `CONTEXT`, `DECISIONS`, `SESSION_LOG`(와 `.archive`·`-archive-…` 변형) `.md` 이름 패턴에 맞아야 하고, 실경로가 `<허브 루트>/<hub_handoff_dir>` 안이어야 합니다. 번호가 붙은 보관 파일(`SESSION_LOG.archive.001.md`)은 자기 파일일 때만(심링크와 하드링크가 아님) 읽습니다.
+4. **등록한 문서의 보관 파일.** `CONTEXT.md`나 `SESSION_LOG.md`가 `handoff_docs`에 있으면 같은 폴더의 `.archive.md`와 `.archive.001.md`~`.archive.999.md`는 따로 등록하지 않아도 읽고 씁니다. 원래 문서, 최신 보관 파일, 그 파일 가운데 하나라도 막혀 있으면 막히고, 심링크와 하드링크는 거부합니다. `ops context`의 문서 목록에는 있는 것만 나옵니다. 다른 이름(`DECISIONS.archive.md` 등)은 등록해야 읽힙니다.
+5. **크기.** 한 번에 내주는 양은 200,000바이트까지입니다. `DECISIONS.md`가 자기 파일이면 4 MiB까지 읽어 결정 하나(`--section D-0001`)를 내주고, 통째로 달라는 읽기는 거절합니다. 쓰기 도구는 문서가 이 한도를 넘기 전에 멈춥니다.
 
 그 밖의 보호는 그대로입니다.
 

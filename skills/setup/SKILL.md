@@ -168,7 +168,7 @@ If it failed because the registry changed in the meantime, get the current list 
 What the registration response lists under `data.ask` writes outside the hub, so the user decides. For an item without `show_with`, only tell its `why`. For each of the others run its `show_with` command first (prefix `../../bin/`, `--json` before the other options) and tell the user what would be written where; on a yes run it again with `--confirmed "<the user's words>"` in place of `--dry-run`. If the user declines, do not ask again.
 
 - `project-links`: links the opening and closing skills into the project's `.agents/skills` and adds one line to that repository's `.git/info/exclude`. Without these links a wrap-up by an agent opened in that folder (Codex) may leave no record. They are not made for a `high` project.
-- `deny-rules`: writes read-deny rules into the agent's user settings. They stop the read tool, the built-in search tool and `cat`, not `grep -r`, `rg` or a script run in the shell. Say too that `../../bin/ops gen-deny --json --remove --confirmed "<the user's words>"` takes them out. A `gen-deny` without approval does not write to the user settings, so after adding a project or a path that must not be read, show it the same way and ask again.
+- `deny-rules`: writes read-deny rules into the agent's user settings. They stop the read tool, the built-in search tool and `cat`, not `grep -r`, `rg` or a script run in the shell. Say too that `../../bin/ops gen-deny --json --remove --confirmed "<the user's words>"` takes them out. A `gen-deny` without approval does not write to the user settings, so after adding a project or a path that must not be read, show it the same way and ask again. Run through the plugin, the tool is not given `CLAUDE_CONFIG_DIR`, so before writing check that the settings file in the preview belongs to the settings folder the user uses.
 
 Use the same `deny-rules` steps when the user only said what must not be read and the path is settled after `add-unit` has run.
 
@@ -231,4 +231,4 @@ Report briefly: the check result, the folders moved (original place → new plac
 
 If the first record was skipped in step 5 because the hub has closed its families, put this in the report: "the first record could not be written; to write handoff records with this agent, its family has to be added to `handoff.agents.families` in the hub configuration (the session label rule in the core README)". Also say that the handoff record at the end of a session (the closer) cannot be written for the same reason.
 
-<!-- translated-from: SKILL.ko.md sha256:5195c064e9f9ce77 -->
+<!-- translated-from: SKILL.ko.md sha256:e412cbba11c8615b -->

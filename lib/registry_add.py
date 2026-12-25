@@ -786,10 +786,14 @@ def _scaffold(hub_root, synthetic, unit, plan, made, labels=None):
 
 # --- what is left to ask ---------------------------------------------------------------------------
 
-def follow_up(unit):
-    """Things that write outside the hub and so are the user's to decide; each names the command that shows them."""
-    ask = [{'about': 'project-links', 'show_with': project_links.show_with(unit['name']),
-            'why': 'an agent opened in the project folder may not see the hub skills, so a wrap-up there is lost'}]
+def follow_up(registry, unit):
+    """Things that write outside the hub and so are the user's to decide; each names the command that shows them.
+    A high project gets no links, so it is only named, with the reason."""
+    if project_links.is_high(registry, unit['name']):
+        ask = [{'about': 'project-links', 'why': '%s: %s' % (unit['name'], project_links.NOT_FOR_HIGH)}]
+    else:
+        ask = [{'about': 'project-links', 'show_with': project_links.show_with(unit['name']),
+                'why': 'an agent opened in the project folder may not see the hub skills, so a wrap-up there is lost'}]
     if unit.get('do_not_read'):
         ask.append({'about': 'deny-rules', 'show_with': 'ops gen-deny --user-settings --dry-run',
                     'why': 'the paths are refused by ops, but not by the agent\'s own reading and search tools until '
@@ -974,7 +978,7 @@ def run(hub_root, registry, config, options):
     warnings = [] if plan.root_exists or make else [{'code': 'W_MISSING_ROOT', 'message': 'unit root is missing'}]
     warnings += [{'code': 'W_ARCHIVE_NOT_DECLARED', 'message': 'not declared, so records cannot move there: ' + path}
                  for path in left_out]
-    data['ask'] = follow_up(written)
+    data['ask'] = follow_up(synthetic, written)
     if options.get('dry_run'):
         data['scaffold']['would_create'] = plan.would_create
         return data, warnings, 0

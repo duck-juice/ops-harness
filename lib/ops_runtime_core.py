@@ -11,7 +11,7 @@ import stat
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Optional, Sequence
 
 import harness_layout
@@ -28,6 +28,10 @@ MAX_PURPOSE_CHARS = 512
 MAX_RESTRICTION_CHARS = 200
 MAX_BOOTSTRAP_BYTES = 512 * 1024
 MAX_BODY_BYTES = 200_000
+# Bytes one read hands out are at most MAX_BODY_BYTES. A decisions document only grows, so the tools that find, list
+# and add decisions read up to this much of it.
+MAX_DECISIONS_BYTES = 4 * 1024 * 1024
+MAX_LISTED_ARCHIVES = 16  # per document, the newest ones
 MAX_CONFIRM_CHARS = 200
 SENSITIVITY_RANK = {'low': 0, 'med': 1, 'high': 2}
 SENSITIVITY_BEHAVIOR = {'low': {'confirmation_required': False}, 'med': {'confirmation_required': False}, 'high': {'confirmation_required': True}}
@@ -165,6 +169,25 @@ class WriteTarget:
     resolved_path: Path
     exists: bool
     hub: bool = False
+
+
+_ARCHIVE_NAME = re.compile(r'(?:CONTEXT|SESSION_LOG)\.archive\.md|' + harness_layout.NUMBERED_ARCHIVE)
+
+
+def archive_of(relative_path):
+    """(document, newest archive) when the path is where the closing tools move old text of a CONTEXT.md or
+    SESSION_LOG.md beside it: its .archive.md and .archive.001.md to .archive.999.md. None for every other name."""
+    head, slash, name = str(relative_path).rpartition('/')
+    if _ARCHIVE_NAME.fullmatch(name) is None:
+        return None
+    document = head + slash + name.split('.')[0]
+    return document + '.md', document + '.archive.md'
+
+
+def is_handoff(unit, relative_path):
+    """Whether the path is a registered document of the unit or an archive of one."""
+    archive = archive_of(relative_path)
+    return relative_path in unit.handoff_docs or (archive is not None and archive[0] in unit.handoff_docs)
 
 
 def _safe_relative_path(value, label='path', allow_glob=False):
@@ -540,6 +563,8 @@ class PolicyGuard:
             real_path = self.validate_path(unit.name, path, reason is not None)
             info = self._stat_target(real_path, missing_ok=True)
             manifest.append({'relative_path':path, 'exists':info is not None, 'size_bytes':info.st_size if info else 0, 'over_limit':bool(info and info.st_size > MAX_BODY_BYTES)})
+        for path, size in self._archives(unit, reason is not None):
+            manifest.append({'relative_path':path, 'exists':True, 'size_bytes':size, 'over_limit':size > MAX_BODY_BYTES})
         warnings = []
         if reason is not None:
             self._ledger(unit, [], reason, 'context')
@@ -588,12 +613,12 @@ class PolicyGuard:
         except (OSError, ValueError, RuntimeFailure) as exc:
             raise RuntimeFailure('high confirmation ledger cannot be written') from exc
 
-    def _read_prevalidated(self, unit, relative_path, real_path, before, force_high, max_bytes):
+    def _read_prevalidated(self, unit, relative_path, real_path, before, force_high, max_bytes, single_link=False):
         if self.after_validate is not None:
             self.after_validate(real_path)
         self._fs('open', real_path)
         raw = _read_verified_regular(real_path, before, max_bytes,
-                lambda: self.validate_path(unit.name, relative_path, force_high), self.after_first_read)
+                lambda: self.validate_path(unit.name, relative_path, force_high), self.after_first_read, single_link)
         try:
             return raw.decode('utf-8', errors='strict')
         except UnicodeError as exc:
@@ -607,20 +632,110 @@ class PolicyGuard:
             return None
         return self._read_prevalidated(unit, relative_path, real_path, before, force_high, max_bytes)
 
+    def _plain_entry(self, unit, relative_path):
+        """Metadata of the name itself when it is a regular file with no second name, else None."""
+        path = self.ops_root / unit.primary_path / relative_path
+        self._fs('lstat', path)
+        try:
+            info = path.lstat()
+        except OSError:
+            return None
+        return info if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 else None
+
+    def _archive_path(self, unit, relative_path, force_high):
+        """Resolved path of an archive that goes with a registered document and is not registered itself.
+
+        It holds old text of that document. So whatever closes the document or its newest archive closes it too, and
+        only a file of its own opens: behind a link could be any other file of the project. The checks run in the
+        order in which nothing is said about a denied file, not even whether it is there.
+        """
+        archive = archive_of(relative_path)
+        if archive is None or archive[0] not in unit.handoff_docs:
+            raise PolicyBlocked('read path is not declared')
+        for path in dict.fromkeys(archive + (relative_path,)):
+            real_path = self.validate_path(unit.name, path, force_high)
+        if self._plain_entry(unit, relative_path) is None:
+            if os.path.lexists(self.ops_root / unit.primary_path / relative_path):
+                raise PolicyBlocked('read path is not declared')
+            raise BodyReadFailure('handoff is missing')
+        return real_path
+
+    def _archives(self, unit, force_high):
+        """(path, size) of the archives there are of the unit's registered documents, which context has just validated.
+        Registered ones are in the manifest already; one that _archive_path would not open is left out silently."""
+        found = []
+        for document in unit.handoff_docs:
+            head, slash, name = document.rpartition('/')
+            if name not in ('CONTEXT.md', 'SESSION_LOG.md'):
+                continue
+            try:
+                names = os.listdir(self.ops_root / unit.primary_path / head)
+            except OSError:
+                continue
+            paths = sorted((path for path in (head + slash + name for name in names)
+                            if (archive_of(path) or ('',))[0] == document and path not in unit.handoff_docs), key=lambda path: (len(path), path))
+            newest = document[:-len('.md')] + '.archive.md'
+            try:
+                if paths:
+                    self.validate_path(unit.name, newest, force_high)
+            except RuntimeFailure:
+                continue
+            # The newest one and the highest numbers. The first lines of an archive name the one before it.
+            for path in paths[:1] + paths[1:][-MAX_LISTED_ARCHIVES:]:
+                try:
+                    if path != newest:
+                        self.validate_path(unit.name, path, force_high)
+                except RuntimeFailure:
+                    continue
+                entry = self._plain_entry(unit, path)
+                if entry is not None:
+                    found.append((path, entry.st_size))
+        return found
+
+    def _open_document(self, unit, relative_path, reason, max_bytes, plain_bytes):
+        """(metadata, text) of a registered document or an archive of one, after the ledger line of a high unit.
+
+        max_bytes bounds what is read; plain_bytes does instead for a DECISIONS.md or archive that is a file of its own.
+        """
+        registered = relative_path in unit.handoff_docs
+        if registered:
+            real_path = self.validate_path(unit.name, relative_path, reason is not None)
+        else:
+            real_path = self._archive_path(unit, relative_path, reason is not None)
+        before = self._stat_target(real_path)
+        entry = self._plain_entry(unit, relative_path)
+        plain = (entry is not None and (entry.st_dev, entry.st_ino) == (before.st_dev, before.st_ino)
+                 and (is_decisions(relative_path) or archive_of(relative_path) is not None))
+        if reason is not None:
+            self._ledger(unit, [relative_path], reason, 'read')
+        return before, self._read_prevalidated(unit, relative_path, real_path, before, reason is not None,
+                                               plain_bytes if plain else max_bytes, single_link=plain or not registered)
+
     def read(self, exact_unit, relative_path, confirm_high=None, section=None):
         unit = self.registry.unit(exact_unit)
         reason = validate_confirmation(self.registry, unit, confirm_high)
         self._grade(unit, reason is not None)
-        if relative_path not in unit.handoff_docs:
+        if not is_handoff(unit, relative_path):
             raise PolicyBlocked('read path is not declared')
-        real_path = self.validate_path(unit.name, relative_path, reason is not None)
-        before = self._stat_target(real_path)
-        if reason is not None:
-            self._ledger(unit, [relative_path], reason, 'read')
-        content = self._read_prevalidated(unit, relative_path, real_path, before, reason is not None, MAX_BODY_BYTES)
+        decisions = is_decisions(relative_path)
+        try:
+            before, content = self._open_document(unit, relative_path, reason, MAX_BODY_BYTES,
+                                                  MAX_DECISIONS_BYTES if decisions and section is not None else MAX_BODY_BYTES)
+        except BoundsExceeded as exc:
+            raise BoundsExceeded('handoff body exceeds byte limit' + (READ_ONE_DECISION if decisions and section is None else '')) from exc
         if section is not None:
-            content = extract_section(content, section)
+            content = bounded_section(relative_path, content, section)
         return {'unit':unit.projection(), 'relative_path':relative_path, 'size_bytes':before.st_size, 'content':content}, self._confirmed_warning() if reason else []
+
+    def read_for_tool(self, exact_unit, relative_path, confirm_high=None):
+        """Text of a DECISIONS.md or an archive, up to MAX_DECISIONS_BYTES, for the tools that list, find, add and move
+        records. The checks and the ledger line are those of read. No command hands this text out whole."""
+        unit = self.registry.unit(exact_unit)
+        reason = validate_confirmation(self.registry, unit, confirm_high)
+        self._grade(unit, reason is not None)
+        if not is_handoff(unit, relative_path):
+            raise PolicyBlocked('read path is not declared')
+        return self._open_document(unit, relative_path, reason, MAX_BODY_BYTES, MAX_DECISIONS_BYTES)[1]
 
     def read_many(self, exact_unit, paths, confirm_high=None, command='status show'):
         unit = self.registry.unit(exact_unit)
@@ -718,13 +833,17 @@ class PolicyGuard:
                 raise PolicyBlocked('registry-free policy is canonical ' + POLICY_FILE + ' only')
         elif policy and any(contains(u.primary_path, relative_path, True) for u in self.registry.units):
             raise PolicyBlocked('policy input belongs to a registered unit')
-        real_path, info = self._fixed_target(relative_path, missing_ok, single_link=policy)
+        numbered = not policy and re.fullmatch(harness_layout.NUMBERED_ARCHIVE, PurePosixPath(relative_path).name) is not None
+        real_path, info = self._fixed_target(relative_path, missing_ok, single_link=policy or numbered)
         lexical = self.ops_root / relative_path
         if not policy and not contains(self._resolve(layout.path('hub_handoff_dir')), real_path, self.insensitive):
             raise PolicyBlocked('hub handoff escapes harness')
         if self.registry is not None:
             if self._is_denied(None, lexical, real_path):
                 raise PolicyBlocked('hub input is denied')
+            for name in archive_of(relative_path) if numbered else ():  # what closes the document closes its old text
+                if self._is_denied(None, self.ops_root / name, self._resolve(self.ops_root / name)):
+                    raise PolicyBlocked('hub input is denied')
             if policy:
                 for unit in self.registry.units:
                     owner_root = self._resolve(self.ops_root / unit.primary_path)
@@ -751,6 +870,14 @@ class PolicyGuard:
             return raw.decode('utf-8', errors='strict')
         except UnicodeError as exc:
             raise BodyReadFailure('hub input is not valid UTF-8') from exc
+
+    def read_hub_for_tool(self, relative_path):
+        """read_for_tool for the hub's own documents; None when there is no such file."""
+        _, before = self._hub_target(relative_path)
+        if before is None:
+            return None
+        plain = before.st_nlink == 1 and (is_decisions(relative_path) or archive_of(relative_path) is not None)
+        return self.read_hub(relative_path, max_bytes=MAX_DECISIONS_BYTES if plain else MAX_BODY_BYTES)
 
     def _validate_write_kind(self, path):
         self._fs('stat', path.parent)
@@ -1080,6 +1207,59 @@ def read_harness_input_bytes(hub_root, kind, max_bytes=MAX_BODY_BYTES):
         return None
     return _read_verified_regular(path, before, max_bytes,
         lambda: guard._fixed_target(relative, False, True)[0], single_link=True)
+
+
+READ_ONE_DECISION = '; read one decision with --section <decision ID>, or list them with sm-decisions'
+
+
+def is_decisions(relative_path):
+    return PurePosixPath(str(relative_path)).name == 'DECISIONS.md'
+
+
+def document_limit(relative_path):
+    """Bytes a handoff document may have before the tools that write it stop."""
+    return MAX_DECISIONS_BYTES if is_decisions(relative_path) else MAX_BODY_BYTES
+
+
+def bounded_section(relative_path, content, section, hub=False):
+    """The asked part of a document, never more than one read hands out."""
+    name = PurePosixPath(str(relative_path)).name
+    asked = _DECISION_ASKED.match(section.strip()) if name.startswith('DECISIONS') else None
+    text = (extract_decision(content, asked.group(1), section.strip()[asked.end():], hub) if asked
+            else extract_section(content, section))
+    if len(text.encode('utf-8')) > MAX_BODY_BYTES:
+        raise BoundsExceeded('requested section exceeds byte limit')
+    return text
+
+
+_DECISION_ASKED = re.compile(r'((?:HUB-)?D-[0-9]+)(?=[ \t\u00b7:]|$)')
+_DECISION_HEAD = re.compile(r'##[ \t]+((?:HUB-)?D-[0-9]{4})(?=[ \t\u00b7:]|$)([^\n]*)')
+
+
+def extract_decision(content, number, rest='', hub=False):
+    """The decision whose own number this is, and not one that only names it in its title. rest is what was asked for
+    after the number and has to be in the title. Two decisions of one number are both given: nothing is hidden. In the
+    hub's own document D-0001 is the old form of HUB-D-0001.
+
+    A decision ends at the next decision or the next section. A decision heading counts inside a code block as well,
+    as it does for the tools that number and list decisions, so an unclosed block hides none.
+    """
+    own = (lambda name: name if name.startswith('HUB-') else 'HUB-' + name) if hub else str
+    out, inside, fence = [], False, None
+    for line in re.findall(r'[^\n]*\n|[^\n]+', content):
+        head = _DECISION_HEAD.match(line)
+        marker = re.match(r'^\s{0,3}(`{3,}|~{3,})', line)
+        if head:
+            fence, inside = None, own(head.group(1)) == own(number) and rest.strip(' \t\u00b7:') in head.group(2)
+        elif marker:
+            fence = marker.group(1)[0] if fence is None else None if fence == marker.group(1)[0] else fence
+        elif fence is None and line.startswith('## '):
+            inside = False
+        if inside:
+            out.append(line)
+    if not out:
+        raise BodyReadFailure('requested section is missing')
+    return ''.join(out)
 
 
 def extract_section(content, title):

@@ -39,7 +39,7 @@ Each helper calls bootstrap once in its own process and then does exact context 
 | context available | Check that the declared files exist and their over_limit, then let ops read verify again |
 | context none | Nothing is declared. No automatic template, registration or guessing of files |
 | context missing_root | No bodies, and no guessing of the root path |
-| over_limit / read failure or replacement detected | Fails without printing the body. Do not read the first part directly either |
+| over_limit / read failure or replacement detected | Fails without printing the body. Do not read the first part directly either. For a `DECISIONS.md` over the limit, list the decisions with `../../bin/sm-decisions <exact-unit>` and read one with `../../bin/sm-read <exact-unit> --path DECISIONS.md --section D-0001` |
 | E_CONFIG_INVALID | Say that the helper that uses the configuration failed. A successful bootstrap does not mean its consumers succeeded |
 | E_INTERNAL executor or dependencies unavailable | The hub executor or PyYAML cannot be used. Report that the executor file and the dependencies need fixing, and do not get around it by reading directly |
 
@@ -71,7 +71,7 @@ Right before starting work, check the recent Git history of the area you will to
 
 ## DECISIONS and SESSION_LOG
 
-sm-decisions summarizes the items that are `유효` (in force) and keeps the scope text of partly superseded items as it is. Leave fully superseded items out of the summary of main decisions, and show items with ⚠ separately as conflicts to check. Check a block you need only in the content you got from ops read.
+sm-decisions summarizes the items that are `유효` (in force, also with a note after it), writes on its last line how many it left out, and keeps the scope text of partly superseded items as it is. Leave fully superseded items out of the summary of main decisions, and show items with ⚠ separately as conflicts to check. Check a block you need only in the content you got from ops read.
 
 The 1:1 lookup between HUB-D citations and historical D headers of the hub reuses the core's `harness_decisions.parse/canonical`. A unit's decisions keep that unit's own D numbering. Do not rewrite past headers, IDs or bodies into a normalized form. `--archive` is a request for **an explicitly declared `DECISIONS.archive.md`**, not a fallback for a failure of the main file.
 
@@ -91,4 +91,4 @@ Fill in only the `{{...}}` in the sm-brief output, from actual evidence. Do not 
 
 This skill is a briefing for a project session. Do not treat separate automation, such as a briefing sent on a schedule, as an improvement of the opener. ops status observes the portfolio and does not replace the narrative session restore of this skill. Read `references/ops-status-vs-opener.md` for the details only when you need them.
 
-<!-- translated-from: SKILL.ko.md sha256:d2ad630d93d12520 -->
+<!-- translated-from: SKILL.ko.md sha256:9d6790fe25d4878c -->

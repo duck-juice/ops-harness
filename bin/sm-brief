@@ -19,7 +19,7 @@ sys.path.insert(0, str(HERE.parent / 'lib'))
 from entry_guard import ensure_runtime  # noqa: E402
 
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
-from context_sections import split_sections, decision_lines, four_sections
+from context_sections import split_sections, four_sections, in_force, left_out_text, list_decisions
 from harness_bridge import source_arguments, source_from_args, core_modules, cli_error
 
 # 분량 상한 — 브리핑이 CONTEXT 재생산이 되지 않게 한다
@@ -27,6 +27,7 @@ MAX_GOAL = 220        # 현재 목표
 MAX_TODO = 5          # 다음 할 일 항목 수
 MAX_TODO_LINE = 110   # 항목당 문자
 MAX_DEC = 5           # 주요 결정 ID 수
+MAX_STATUS = 40       # 유효 뒤에 붙은 설명
 MAX_BRANCH = 200
 MAX_OPENQ = 300
 MAX_REVIEW_REPORTS = 5
@@ -45,8 +46,8 @@ args = ap.parse_args()
 try:
     source = source_from_args(args)
     # Finish validation of every body before producing any stdout.
-    documents = {name: source.read(name, optional=True)
-                 for name in ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')}
+    documents = {name: source.read(name, optional=True) for name in ('CONTEXT.md', 'SESSION_LOG.md')}
+    documents['DECISIONS.md'] = source.decisions(optional=True)
     if documents['CONTEXT.md'] is not None:
         documents['CONTEXT.md'] = four_sections(documents['CONTEXT.md'], source.config['handoff']['labels'])
     parser = core_modules(source.root)[2].parse if source.hub else None
@@ -62,7 +63,7 @@ def read(name):
 
 
 def decisions(text):
-    return decision_lines(text, parser)
+    return list_decisions(text, parser)[0]
 
 
 def sec_body(text, needle):
@@ -202,11 +203,14 @@ else:
 if dec is None:
     out += ['**주요 결정:** 없음 — `DECISIONS.md` 없음', '']
 else:
-    rows = [row for row in decisions(dec) if row[1] == '유효' or row[1].startswith('부분 대체됨(')]
-    ids = [h.split('·')[0].strip() + (' [' + status + ']' if status.startswith('부분 대체됨') else '')
+    shown, left = list_decisions(dec, parser)
+    rows = [row for row in shown if in_force(row[1])]
+    ids = [h.split('·')[0].strip() + ('' if status == '유효' else ' [' + (
+               status if status.startswith('부분 대체됨') else clip(status, MAX_STATUS)) + ']')
            for h, status, _ in rows][:MAX_DEC]
     tail = ' (유효 %d건 중 최근 %d)' % (len(rows), len(ids)) if len(rows) > len(ids) else ''
-    out += ['**주요 결정:** ' + (' · '.join(ids) + tail if ids else '없음'), '']
+    tail += ' (목록에서 뺀 결정 %s)' % left_out_text(left) if left else ''
+    out += ['**주요 결정:** ' + (' · '.join(ids) if ids else '없음') + tail, '']
 
 # ── 마지막 세션 요약 (필수) ────────────────────────────
 log = read('SESSION_LOG.md')

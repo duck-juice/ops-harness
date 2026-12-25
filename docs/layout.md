@@ -106,7 +106,9 @@ The protection has three layers.
 
 1. **At registration.** The `reserved` of `StrictRegistryLoader(path, *, reserved)` and `validate_registry(source, *, reserved)` is a required keyword argument with no default. Leaving it out, or giving `None` or a string, fails closed with `TypeError`. If a unit's `primary_path` equals a reserved path or is its ancestor or descendant (compared after NFC and case folding), the result is `E_REGISTRY_INVALID` (4) with "harness cannot be a unit". A path that resolves to the hub root itself (`.`) is refused too. The standard entry is `load_hub_registry(hub_root)`.
 2. **At read and write.** `PolicyGuard.validate_path` checks whether the resolved unit root equals a reserved path, is inside one or is above one, and checks the target only for equalling a reserved path or being inside one. It also blocks a path that equals, is inside or is above the resolved real path of a reserved path. A hit is `PolicyBlocked` ("handoff path is reserved"). This closes the way around through a unit folder symlinked to `state` or to the core.
-3. **Hub handoff documents.** They are read only through a separate branch outside the checks above. The relative path must match the name pattern of `hub_handoff_dir/` followed by `CONTEXT`, `DECISIONS` or `SESSION_LOG` (and the `.archive` and `-archive-…` variants) and `.md`, and the real path must be inside `<hub root>/<hub_handoff_dir>`.
+3. **Hub handoff documents.** They are read only through a separate branch outside the checks above. The relative path must match the name pattern of `hub_handoff_dir/` followed by `CONTEXT`, `DECISIONS` or `SESSION_LOG` (and the `.archive` and `-archive-…` variants) and `.md`, and the real path must be inside `<hub root>/<hub_handoff_dir>`. A numbered archive (`SESSION_LOG.archive.001.md`) is read only when it is a file of its own (not a symlink or a hard link).
+4. **Archives of registered documents.** When `CONTEXT.md` or `SESSION_LOG.md` is in `handoff_docs`, the `.archive.md` and the `.archive.001.md` to `.archive.999.md` in the same folder are read and written without being registered themselves. One is blocked when the document, its newest archive or the file itself is blocked, and symlinks and hard links are refused. The document list of `ops context` shows the ones that exist. Any other name (`DECISIONS.archive.md` and so on) has to be registered to be read.
+5. **Size.** One read hands out at most 200,000 bytes. A `DECISIONS.md` that is a file of its own is read up to 4 MiB to hand out one decision (`--section D-0001`), and a read that asks for all of it is refused. The write tools stop before a document passes its limit.
 
 The other protections are unchanged.
 
@@ -172,4 +174,4 @@ This gives `run/executor`, `run/ledger`, `run/REGISTRY.md` and so on.
 
 Tests pick a layout with `OPS_TEST_LAYOUT=default|legacy`. `default` is the default layout above, and `legacy` is an `.ops-layout` with the same keys as the hub-style example above (the schedule label is a synthetic name). `tests/run.sh` runs both layouts. Test code gets paths from the helpers in `tests/layout_fixture.py` and does not spell directory names itself.
 
-<!-- translated-from: layout.ko.md sha256:5ce7de3f69afd0b4 -->
+<!-- translated-from: layout.ko.md sha256:b2e47d0c853b1fdb -->

@@ -14,7 +14,7 @@ from hub_observations import json_bytes
 from portfolio_status import parse_context, parse_session_log, date_basis
 from harness_decisions import HubDecisions
 from scan_registry import collect
-from gen_deny import rules_for, targets_for, _read_json, NOTICE
+from gen_deny import rules_for, shown, targets_for, _read_json, NOTICE
 
 HUB_HANDOFF_DOCS = ('CONTEXT', 'DECISIONS', 'SESSION_LOG')
 
@@ -89,9 +89,12 @@ def run(hub_root, registry, config, options):
             owned = ledger.get('targets', {}).get(str(path.absolute()), {}).get('owned', [])
             stale = sorted(set(owned) - set(desired))
             if missing:
-                add(3, 'fail', '거부 규칙 누락', dict(runtime=runtime, settings_path=str(path), missing=missing))
+                missing, high = shown(registry, root, missing)
+                add(3, 'fail', '거부 규칙 누락', dict(runtime=runtime, settings_path=str(path), missing=missing,
+                                                 high=high))
             if stale:
-                add(3, 'warn', '생성기 소유의 과거 규칙', dict(settings_path=str(path), stale=stale))
+                stale, high = shown(registry, root, stale)
+                add(3, 'warn', '생성기 소유의 과거 규칙', dict(settings_path=str(path), stale=stale, high=high))
         if (root / layout.output_rel('deny_pending')).exists():
             add(3, 'fail', '미완료 deny transaction 복구 필요')
     except (OSError, ValueError, AttributeError, RuntimeFailure) as exc:

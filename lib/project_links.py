@@ -18,7 +18,7 @@ from pathlib import Path  # noqa: E402
 import harness_layout  # noqa: E402
 from hub_observations import atomic_bytes, json_bytes  # noqa: E402
 from ops_runtime_core import (FixedHarnessOutput, PolicyGuard, RuntimeFailure, read_harness_input_bytes,  # noqa: E402
-                              read_regular_bytes, write_harness_output)
+                              read_regular_bytes, requires_confirmation, write_harness_output)
 
 SKILLS = {'session-manager-opener': 'opener', 'session-manager-closer': 'closer'}
 # Where Codex looks inside a folder: the same path as the hub's default, whatever the hub's own layout says.
@@ -193,6 +193,14 @@ def _plan(real_root, entry):
     return repository, make, kept, skipped
 
 
+def is_high(registry, name):
+    """True for a registered high unit: its folder is not named and no links are made in it."""
+    return _registered(registry, name) is not None and requires_confirmation(registry.applied_sensitivity(name))
+
+
+NOT_FOR_HIGH = 'not linked: a high project, whose documents the wrap-up tool refuses'
+
+
 def _label(primary, name):
     return primary + '/' + FOLDER + '/' + name
 
@@ -204,6 +212,9 @@ def _link(root, registry, name, projects, dry_run):
     created = 'would_create' if dry_run else 'created'
     excluded = 'would_add_exclude' if dry_run else 'added_exclude'
     done.update({created: [], 'kept': [], excluded: []})
+    if is_high(registry, name):
+        done['skipped'].append(dict(reason=NOT_FOR_HIGH))
+        return done
     try:
         real_root = _project_root(root, registry, name, primary)
         folders = _check_folders(real_root)
@@ -328,10 +339,22 @@ def _unlink(root, registry, name, projects, entry, dry_run):
     return done
 
 
-def problems(root):
-    """What differs from the ledger, one line each; reads only (ops doctor)."""
+def _unnamed(name, done, removed):
+    """A removal's answer for a high unit: what was taken back by link name, and no folder."""
+    done[removed] = [os.path.basename(path) for path in done[removed]]
+    done['exclude_lines'] = []
+    done['skipped'] = [dict(path=name, reason=row['reason'] if '/' not in row['reason'] else 'could not be taken back')
+                       for row in done['skipped']]
+    return done
+
+
+def problems(root, registry):
+    """What differs from the ledger, one line each; reads only (ops doctor). A folder is named only for a unit
+    known not to be high."""
     found = []
     for name, entry in sorted(read_ledger(root).items()):
+        hidden = registry is None or is_high(registry, name)
+        before = len(found)
         for link, text in sorted(entry['links'].items()):
             label = _label(entry['path'], link)
             path = os.path.join(str(root), label)
@@ -341,6 +364,8 @@ def problems(root):
                 found.append((name, 'broken ' + label))
             elif not os.path.islink(path) or os.readlink(path) != text:
                 found.append((name, label + ' was changed'))
+        if hidden and len(found) > before:
+            found[before:] = [(name, 'the links of %s differ from the ledger' % name)]
     return found
 
 
@@ -359,7 +384,9 @@ def run(hub_root, registry, config, options):
         if remove:
             names = [name] if name is not None else sorted(set(projects) | {unit.name for unit in registry.units})
             found = [(n, projects.get(n) or _unrecorded(root, registry, n)) for n in names]
-            return [_unlink(root, registry, n, projects, entry, dry_run) for n, entry in found if entry]
+            removed = 'would_remove' if dry_run else 'removed'
+            rows = [(n, _unlink(root, registry, n, projects, entry, dry_run)) for n, entry in found if entry]
+            return [_unnamed(n, row, removed) if is_high(registry, n) else row for n, row in rows]
         names = [name] if name is not None else [unit.name for unit in registry.units]
         return [_link(root, registry, n, projects, dry_run) for n in names]
 

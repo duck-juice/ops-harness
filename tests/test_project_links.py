@@ -116,6 +116,33 @@ class ProjectLinkTests(unittest.TestCase):
         self.ops('--all', '--remove', '--confirmed', 'take them out')
         self.assertFalse(os.path.lexists(self.link(CLOSER)))
 
+    def test_a_high_project_is_not_linked_and_its_folder_is_not_named(self):
+        high = unit('vault', 'work/zz-hidden-path', sensitivity='high')
+        write_registry(self.root, [unit('alpha'), high])
+        (self.root / 'work' / 'zz-hidden-path').mkdir(parents=True)
+        for args in (('--dry-run',), ('--project', 'vault', '--confirmed', 'yes')):
+            done = self.ops(*args)
+            self.assertNotIn('zz-hidden', json.dumps(done))
+            row = done['data']['projects'][-1]
+            self.assertIn('high', row['skipped'][0]['reason'])
+        self.assertFalse((self.root / 'work' / 'zz-hidden-path' / '.agents').exists())
+
+    def test_a_project_raised_to_high_is_named_without_its_folder(self):
+        write_registry(self.root, [unit('alpha', 'work/zz-hidden-path')])
+        folder = self.root / 'work' / 'zz-hidden-path'
+        folder.mkdir(parents=True)
+        self.make()
+        write_registry(self.root, [unit('alpha', 'work/zz-hidden-path', sensitivity='high')])
+        self.link(CLOSER, folder).unlink()
+        found = json.loads(run_ops(self.root, 'doctor', '--json').stdout)['data']['results']
+        row = next(r for r in found if r['id'] == 'skill-links')
+        self.assertEqual(row['status'], 'warn')
+        self.assertIn('alpha', row['reason'])
+        self.assertNotIn('zz-hidden', row['reason'])
+        for args in (('--dry-run',), ('--confirmed', 'take them out')):
+            self.assertNotIn('zz-hidden', json.dumps(self.ops('--all', '--remove', *args)))
+        self.assertFalse((folder / '.agents').exists())
+
     def test_dry_run_says_what_would_be_made_and_writes_nothing(self):
         found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
         self.assertEqual(found['would_create'], ['alpha/.agents/skills/' + OPENER, 'alpha/.agents/skills/' + CLOSER])

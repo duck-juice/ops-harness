@@ -9,11 +9,12 @@ import os
 from pathlib import Path
 import re
 import stat
+from types import SimpleNamespace
 
 import harness_layout
 from hub_observations import atomic_bytes, json_bytes
 from ops_runtime_core import (RuntimeFailure, read_regular_bytes, read_harness_input_bytes, FixedHarnessOutput,
-    write_harness_output, hub_layout)
+    write_harness_output, hub_layout, requires_confirmation)
 
 NOTICE = '이 규칙은 플랫폼의 파일 읽기 도구만 막는다. 셸 명령, 검색 도구, 인터프리터는 막지 않는다'
 SUPPORTED = {'claude-read', 'claude', 'claude-code'}
@@ -63,6 +64,24 @@ def rules_for(registry, root, adapter):
                 # including glob-matched directories, not only literal prefixes.
                 rules.add('Read(' + absolute + '/**)')
     return sorted(rules)
+
+
+def shown(registry, root, rules):
+    """(rules that may be spelled out, {high unit: how many of its rules}): a rule of a high unit names its folder
+    or the paths refused inside it, so only its number is said."""
+    owners = {}
+    for unit in registry.units:
+        if not requires_confirmation(registry.applied_sensitivity(unit.name)):
+            continue
+        folder = 'Read(/' + str(Path(root) / unit.primary_path)
+        own = set(rules_for(SimpleNamespace(effective_denies=unit.effective_do_not_read), root, 'claude'))
+        for rule in rules:
+            if rule not in owners and (rule in own or rule.startswith((folder + '/', folder + ')'))):
+                owners[rule] = unit.name
+    counts = {}
+    for name in owners.values():
+        counts[name] = counts.get(name, 0) + 1
+    return [rule for rule in rules if rule not in owners], counts
 
 
 def _read_json(path, default):
@@ -204,7 +223,12 @@ def run(hub_root, registry, config, options):
             if remove and not permissions:
                 del settings['permissions']
             payload = json_bytes(settings)
-            result.update(added=sorted(set(merged) - set(current)), removed=sorted(set(current) - set(merged)), kept_manual=len(manual))
+            added_rules, added_high = shown(registry, root, sorted(set(merged) - set(current)))
+            removed_rules, removed_high = shown(registry, root, sorted(set(current) - set(merged)))
+            result.update(added=added_rules, removed=removed_rules, kept_manual=len(manual))
+            if added_high or removed_high:
+                result['high'] = [dict(unit=name, added=added_high.get(name, 0), removed=removed_high.get(name, 0))
+                                  for name in sorted(set(added_high) | set(removed_high))]
             if not remove:
                 record = dict(runtime=runtime, owned=added, settings_sha256=hashlib.sha256(payload).hexdigest())
                 if from_flag or entry.get(USER_FLAG):

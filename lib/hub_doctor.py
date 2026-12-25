@@ -310,14 +310,14 @@ def _skill_links(root, layout, registry):
     problems = gen_skill_links.link_problems(root, layout, gen_skill_links.parse_ledger(raw),
                                              gen_skill_links.parse_core_links_off(raw))
     said = ['; '.join(problems) + '; run gen-skill-links'] if problems else []
-    found = project_links.problems(root)
+    found = project_links.problems(root, registry)
     if found:
         said.append('show what would be made with %s and, on a yes, make it again with --confirmed: %s' % (
             project_links.show_with(found[0][0]), '; '.join(line for _, line in found[:MAX_NAMES])))
     if said:
         return 'warn', '. '.join(said)
     linked = project_links.read_ledger(root)
-    own = [u.name for u in registry.units if u.name not in linked
+    own = [u.name for u in registry.units if u.name not in linked and not project_links.is_high(registry, u.name)
            and os.path.lexists(os.path.join(str(root), u.primary_path, '.git'))] if registry is not None else []
     if own:
         return 'pass', ('links match the ledger; projects with their own git repository and no links (Codex opened '

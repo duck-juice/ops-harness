@@ -76,6 +76,40 @@ class DenyRemoveTests(DenyFixture):
         self.assertEqual(found['deny-rules']['status'], 'warn')
         self.assertIn('--user-settings', found['deny-rules']['reason'])
 
+    def test_rules_of_a_high_project_are_counted_and_not_spelled_out(self):
+        write_registry(self.root, [unit('alpha', do_not_read=['alpha/secret/**']),
+                                   unit('vault', 'work/zz-hidden-path', sensitivity='high',
+                                        do_not_read=['work/zz-hidden-path/very-private-name/**'])])
+        (self.root / 'work' / 'zz-hidden-path').mkdir(parents=True)
+
+        def unnamed(value):
+            text = json.dumps(value)
+            self.assertNotIn('zz-hidden', text)
+            self.assertNotIn('very-private', text)
+
+        preview = self.ops('gen-deny', '--json', '--user-settings', '--dry-run')
+        unnamed(preview)
+        target = preview['data']['targets'][0]
+        self.assertEqual([row['unit'] for row in target['high']], ['vault'])
+        self.assertGreater(target['high'][0]['added'], 0)
+        self.assertTrue(any('alpha/secret' in rule for rule in target['added']))
+        unnamed(self.write())
+        self.assertTrue(any('very-private' in rule for rule in self.rules()))
+        unnamed(self.ops('gen-deny', '--json', '--remove', '--dry-run'))
+        self.settings.write_text(json.dumps({'permissions': {'deny': [MINE]}}), encoding='utf-8')
+        done = run_ops(self.root, 'self-check', '--json', env_overrides={'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''})
+        unnamed([row for row in json.loads(done.stdout)['data']['checks'] if row['id'] == 'R-5.6.3'])
+
+    def test_registering_a_high_project_offers_no_links(self):
+        entry = unit('gamma', sensitivity='high')
+        done = subprocess.run(['bash', str(REPO / 'bin' / 'ops'), 'add-unit', '--dry-run'], input=json.dumps(entry),
+                              capture_output=True, text=True, env=child_env(self.root))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        ask = json.loads(done.stdout)['data']['ask']
+        self.assertEqual([row['about'] for row in ask], ['project-links'])
+        self.assertNotIn('show_with', ask[0])
+        self.assertIn('gamma', ask[0]['why'])
+
     def test_self_check_compares_the_user_settings_too(self):
         def deny_findings():
             done = run_ops(self.root, 'self-check', '--json', env_overrides={'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''})

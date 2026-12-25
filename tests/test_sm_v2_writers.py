@@ -126,7 +126,7 @@ class Writers(unittest.TestCase):
         lock = self.log.with_name('.SESSION_LOG.md.lock')
         with file_lock(self.log, 1):
             payload = json.loads(lock.read_text())
-            self.assertEqual(set(payload), {'pid', 'host', 'ts', 'computer', 'kernel_lock'})
+            self.assertEqual(set(payload), {'pid', 'host', 'ts', 'computer', 'kernel_lock', 'kernel'})
             self.assertEqual(payload['pid'], os.getpid())
             self.assertRegex(payload['ts'], r'[+-]\d\d:\d\d$')
             env = child_env(self.root)

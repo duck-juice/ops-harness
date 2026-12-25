@@ -64,6 +64,17 @@ def _computer():
     return hashlib.sha256('\n'.join(parts or [socket.gethostname()]).encode('utf-8', 'surrogateescape')).hexdigest()[:16]
 
 
+def _kernel(fd):
+    """Which kernel keeps the kernel lock of this file, None where that cannot be told. The containers and sandboxes of
+    one Linux share it, though a program number of one means nothing in another. Two mounts of one folder may keep
+    their locks apart, so the mount counts too. A Mac has one kernel and one way of counting programs."""
+    try:
+        start = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except (OSError, ValueError):
+        return None
+    return hashlib.sha256(('%s\n%d' % (start, os.fstat(fd).st_dev)).encode()).hexdigest()[:16] if start else None
+
+
 def _kernel_lock(fd):
     """True when taken, False when somebody holds it, None on a disk that has none."""
     try:
@@ -122,14 +133,16 @@ def _judge(fd):
             return 'unclear', False
         if type(owner) is not dict or type(owner.get('pid')) is not int or owner['pid'] <= 0 or type(owner.get('host')) is not str:
             return 'unclear', False
-        # v0.3 wrote neither computer nor kernel_lock.
-        if owner['computer'] != _computer() if 'computer' in owner else owner['host'] != socket.gethostname():
+        # v0.3 wrote none of computer, kernel_lock and kernel.
+        by_date, locked, kernel = 'computer' not in owner, owner.get('kernel_lock') is True, _kernel(fd)
+        here = owner['host'] == socket.gethostname() if by_date else owner['computer'] == _computer()
+        if not here and not (locked and kernel and owner.get('kernel') == kernel):
             return 'elsewhere', False
-        ended = not _running(owner['pid'])
-        # A program that took the kernel lock is judged by that alone: its number may be in use again.
-        if not ended and owner.get('kernel_lock') is not True:
+        ended = here and not _running(owner['pid'])
+        # A program that took the kernel lock is judged by that alone: its number may be in use again, or be that of
+        # another program in this container.
+        if not ended and not locked:
             return 'unclear' if age > LONG_SECONDS else 'held', False
-        by_date = 'computer' not in owner
         if by_date and age < V03_SECONDS:
             return _too_new(age), False
     taken = _kernel_lock(fd)
@@ -240,7 +253,7 @@ class OwnedLock:
     def _sign(self, kernel):
         payload = {'pid': os.getpid(), 'host': socket.gethostname(),
                    'ts': datetime.datetime.now().astimezone().isoformat(),
-                   'computer': _computer(), 'kernel_lock': bool(kernel)}
+                   'computer': _computer(), 'kernel_lock': bool(kernel), 'kernel': _kernel(self.fd)}
         self.signed = True
         os.ftruncate(self.fd, 0)
         os.write(self.fd, (json.dumps(payload, ensure_ascii=False) + '\n').encode('utf-8'))

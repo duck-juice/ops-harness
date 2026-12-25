@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lock_support  # noqa: E402  (its LIB is this core's lib/)
 import layout_fixture  # noqa: E402,F401  (also puts lib/ on sys.path)
+import handoff_io  # noqa: E402
 from handoff_io import LOCK_ADVICE, LockTimeout, file_lock, lock_path, lock_state  # noqa: E402
 from record_support import ARCHIVES, Base as Records, RECORD, tag  # noqa: E402
 from sm_support import child_env, days_ago, LOG, ops, output_path, ROOT, run, write_config  # noqa: E402
@@ -130,7 +131,7 @@ class LeftAlone(Base):
     def test_another_computer_or_container(self):
         # Two computers can have the same name, and a container that of its host. The name alone does not make it ours.
         texts = [('v0.3', self.owner(host='elsewhere')), ('no computer named', self.owner(host=None)),
-                 ('same name, another computer', self.this_version(pid=ended_pid(), computer='0123456789abcdef'))]
+                 ('same name, another computer', self.this_version(pid=ended_pid(), computer='0123456789abcdef', kernel='0123456789abcdef'))]
         for name, text in texts:
             with self.subTest(name):
                 self.leave(text)
@@ -209,6 +210,58 @@ fcntl.flock = slow
 with file_lock(Path(sys.argv[1]), 20):
     print('inside', flush=True)
 '''
+
+
+class SameKernel(Base):
+    """Containers and sandboxes of one Linux count programs and may name the computer each for itself, but their kernel
+    is one, and it knows whether the owner still holds its kernel lock."""
+
+    def leave_from(self, kernel, **fields):
+        with mock.patch.object(handoff_io, '_kernel', return_value=kernel):
+            text = self.this_version(**dict(dict(pid=os.getpid(), computer='another container'), **fields))
+        self.leave(text, age=0)
+
+    def here(self, kernel='one'):
+        return mock.patch.object(handoff_io, '_kernel', return_value=kernel)
+
+    def test_program_in_another_container_has_ended(self):
+        self.leave_from('one')
+        with self.here():
+            self.assertEqual(lock_state(self.lock), 'left')
+            self.assert_taken_over()
+
+    def test_program_in_another_container_is_running(self):
+        self.leave_from('one')
+        with self.here(), lock_support.hold(self.lock):
+            self.assertEqual(lock_state(self.lock), 'held')
+            self.assertIn('try again in a moment', self.assert_left_alone())
+
+    def test_another_kernel_or_none_that_is_known(self):
+        for there, here in (('one', 'two'), ('one', None), (None, 'one'), (None, None)):
+            with self.subTest(there=there, here=here):
+                self.leave_from(there)
+                with self.here(here):
+                    self.assertEqual(lock_state(self.lock), 'elsewhere')
+                    self.assert_left_alone(0.1)
+
+    def test_owner_without_a_kernel_lock(self):
+        self.leave_from('one', kernel_lock=False)
+        with self.here():
+            self.assertEqual(lock_state(self.lock), 'elsewhere')
+        # Without kernel locks only the number is left, and that of another container says nothing: not "has ended".
+        self.leave_from('one', pid=ended_pid())
+        with self.here(), mock.patch.object(fcntl, 'flock', side_effect=OSError(errno.ENOTSUP, 'no')):
+            self.assertEqual(lock_state(self.lock), 'unclear')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'the number of a start of the kernel is Linux')
+    def test_kernel_is_known_on_linux_and_not_written_out(self):
+        text = self.this_version()
+        self.assertEqual(len(json.loads(text)['kernel']), 16)
+        self.assertNotIn(Path('/proc/sys/kernel/random/boot_id').read_text().strip(), text)
+        # The same document reached through another mount: the kernel may keep the locks of the two apart.
+        here, there = os.open(self.folder, os.O_RDONLY), os.open('/proc', os.O_RDONLY)
+        self.addCleanup(os.close, here), self.addCleanup(os.close, there)
+        self.assertNotEqual(handoff_io._kernel(here), handoff_io._kernel(there))
 
 
 class StoodStill(Base):

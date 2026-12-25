@@ -14,7 +14,7 @@ sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'lib'))
 import layout_fixture as lf  # noqa: E402
-from v2_fixture import create_hub, run_ops, unit  # noqa: E402
+from v2_fixture import create_hub, run_ops, unit, write_registry  # noqa: E402
 
 OPENER, CLOSER = 'session-manager-opener', 'session-manager-closer'
 LINE = '/.agents/skills/session-manager-*er'
@@ -123,6 +123,15 @@ class ProjectLinkTests(unittest.TestCase):
         self.make('beta')
         lines = (self.root / '.git' / 'info' / 'exclude').read_text(encoding='utf-8').splitlines()
         self.assertIn('/beta' + LINE, lines)
+
+    def test_a_folder_registered_in_another_spelling_is_still_excluded(self):
+        other = self.root / 'ALPHA'
+        if not other.exists():
+            self.skipTest('this disk tells upper and lower case apart')
+        write_registry(self.root, [unit('alpha', 'ALPHA'), unit('beta')])
+        self.make()
+        self.assertEqual(self.exclude().count(LINE), 1)
+        self.assertEqual(git(self.project, 'status', '--porcelain'), '')
 
     def test_remove_takes_back_only_what_was_made(self):
         info = self.project / '.git' / 'info'

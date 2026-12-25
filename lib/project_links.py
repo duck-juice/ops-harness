@@ -81,7 +81,11 @@ def _repository(real_root):
     if done.returncode or len(lines) != 2:
         raise Refused('git does not answer for this folder, so tracked files cannot be told apart')
     exclude = Path(lines[1]) if os.path.isabs(lines[1]) else real_root / lines[1]
-    return Path(lines[0]).resolve(), Path(os.path.normpath(exclude))
+    # git answers in the disk's own spelling, the registry may not: the folders are told apart as files.
+    for folder in (real_root, *real_root.parents):
+        if os.path.samefile(folder, lines[0]):
+            return folder, Path(os.path.normpath(exclude))
+    raise Refused('the repository of this folder does not hold it')
 
 
 def _tracked(real_root, relative):

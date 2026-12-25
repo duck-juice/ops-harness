@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import stat
 
+import harness_layout
 from hub_observations import atomic_bytes, json_bytes
 from ops_runtime_core import (RuntimeFailure, read_regular_bytes, read_harness_input_bytes, FixedHarnessOutput,
     write_harness_output, hub_layout)
@@ -25,7 +26,9 @@ USER_FLAG = 'user_settings'
 def user_settings_path():
     """The settings file that reaches Claude Code sessions opened in any folder."""
     folder = os.environ.get('CLAUDE_CONFIG_DIR')
-    return os.path.join(os.path.abspath(folder), 'settings.json') if folder else '~/.claude/settings.json'
+    if folder:
+        return os.path.join(os.path.abspath(folder), os.path.basename(harness_layout.CLAUDE_SETTINGS[0]))
+    return '~/' + harness_layout.CLAUDE_SETTINGS[0]
 
 
 def target_path(root, settings_path):

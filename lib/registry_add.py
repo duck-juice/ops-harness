@@ -511,6 +511,31 @@ class Plan:
         self.docs, self.would_create = docs, would_create
 
 
+def archive_docs(hub_root, synthetic, name, declared):
+    """(to add, left out): the archive beside each declared CONTEXT.md and SESSION_LOG.md, which the closing
+    tools move old records into. They refuse an archive that is not declared, and the wrap-up then fails.
+    One the guard would not let a new unit declare is left out rather than failing the registration."""
+    add, left = [], []
+    guard = PolicyGuard(hub_root, synthetic)
+    for document in declared:
+        head, slash, base = document.rpartition('/')
+        if base not in ('CONTEXT.md', 'SESSION_LOG.md'):
+            continue
+        archive = head + slash + base[:-len('.md')] + '.archive.md'
+        if archive in declared or archive in add:
+            continue
+        try:
+            _check_existing_doc(guard, guard.validate_path(name, archive, force_high=True))
+        except RuntimeFailure:
+            left.append(archive)
+            continue
+        if len(declared) + len(add) >= MAX_MANIFEST:
+            left.append(archive)
+            continue
+        add.append(archive)
+    return add, left
+
+
 def check_unit(hub_root, synthetic, unit, scaffold):
     """The new unit's paths through the guard, with or without --scaffold; every check runs before anything
     is made. The root may not resolve out of the hub, onto a reserved path or into another unit, and may not
@@ -534,7 +559,10 @@ def check_unit(hub_root, synthetic, unit, scaffold):
     for doc in unit.get('handoff_docs', []):
         # Denied, escaping or reserved documents are refused whether or not this run makes them, and so is
         # one that exists but is not a regular file (a folder, a FIFO): the read commands would refuse it.
-        _check_existing_doc(guard, guard.validate_path(name, doc, force_high=True))
+        target_path = guard.validate_path(name, doc, force_high=True)
+        _check_existing_doc(guard, target_path)
+        if doc.rsplit('/', 1)[-1] in harness_layout.ARCHIVE_DOCS and not os.path.lexists(target_path):
+            continue  # nothing to make or to report until old records move there
         if not scaffold or high or doc not in templates:
             docs.append((doc, None))
             continue
@@ -913,14 +941,25 @@ def run(hub_root, registry, config, options):
     synthetic = load_synthetic(payload, layout)
     if not _same_shape(registry.source, synthetic.source, unit, today):
         raise _shape('registry text cannot be extended without changing existing entries')
-    check_bootstrap_room(synthetic)
     written = synthetic.source['units'][-1]
+    added, left_out = archive_docs(hub_root, synthetic, written['name'], written.get('handoff_docs', []))
+    if added:
+        unit = dict(unit, handoff_docs=unit['handoff_docs'] + added)
+        new_text, entry = splice(text, unit, today)
+        payload = new_text.encode('utf-8')
+        synthetic = load_synthetic(payload, layout)
+        if not _same_shape(registry.source, synthetic.source, unit, today):
+            raise _shape('registry text cannot be extended without changing existing entries')
+        written = synthetic.source['units'][-1]
+    check_bootstrap_room(synthetic)
     make = bool(options.get('scaffold'))
     plan = check_unit(hub_root, synthetic, written, make)
     data = {'unit': written, 'written': False, 'entry': entry, 'registry_revision_after': None, 'backup': None,
             'scaffold': {'created': [], 'skipped': []}}
     # The root is missing and nothing in this run makes it.
     warnings = [] if plan.root_exists or make else [{'code': 'W_MISSING_ROOT', 'message': 'unit root is missing'}]
+    warnings += [{'code': 'W_ARCHIVE_NOT_DECLARED', 'message': 'not declared, so records cannot move there: ' + path}
+                 for path in left_out]
     if options.get('dry_run'):
         data['scaffold']['would_create'] = plan.would_create
         return data, warnings, 0

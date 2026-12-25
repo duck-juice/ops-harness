@@ -9,7 +9,7 @@ import unicodedata
 
 from hub_observations import observe_git, observe_platform, GitObservation
 from ops_runtime_core import RuntimeFailure, PolicyGuard, requires_confirmation, FixedHarnessOutput, hub_layout
-from harness_layout import PATH_KEYS, REPORT_HEADER
+from harness_layout import ARCHIVE_DOCS, PATH_KEYS, REPORT_HEADER
 from harness_paths import GlobMatcher, canonical, case_insensitive_fs
 
 HANDOFF_NAMES = ['AGENTS.md', 'CONTEXT.md', 'DECISIONS.md', 'README.md', 'SESSION_LOG.md']
@@ -78,6 +78,8 @@ def collect(root, registry, config, *, discover=True):
             for filename in sorted(set(docs) - declared):
                 drift.append(dict(kind='handoff_docs', unit=unit.name, path=filename, state='undeclared_present'))
             for filename in sorted(declared):
+                if filename.rsplit('/', 1)[-1] in ARCHIVE_DOCS and not os.path.lexists(path / filename):
+                    continue
                 if (filename in conventional and filename not in docs) or (filename not in conventional and not (path / filename).is_file()):
                     drift.append(dict(kind='handoff_docs', unit=unit.name, path=filename, state='declared_missing'))
         if platform and not platform.error:

@@ -21,6 +21,9 @@ POINTER_FILE = 'CLAUDE.md'
 # Claude Code's own settings files in a folder it is opened in (split: the leak check reads the second as a host name).
 CLAUDE_SETTINGS = ('.claude/settings.json', '.claude/settings' + '.local.json')
 HUB_HANDOFF_DOCS = ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
+# Where the closing tools move old records once a document grows too long: declared for every new project, made only
+# when needed, so a missing one is not a fault.
+ARCHIVE_DOCS = ('CONTEXT.archive.md', 'SESSION_LOG.archive.md')
 ROOT_FILES = ('AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
 HUB_HANDOFF_NAMES = r'(?:CONTEXT|DECISIONS|SESSION_LOG)(?:\.archive|-archive(?:-[A-Za-z0-9_-]+)?)?\.md'
 MAX_LAYOUT_BYTES = 8192

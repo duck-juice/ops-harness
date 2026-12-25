@@ -122,7 +122,7 @@ Explain sensitivity like this.
 - `med`: it would be a problem outside, but the agent may read it in everyday work. For now it is read the same way as `low` and is told apart in lists and reports.
 - `high`: private information, money, secrets and the like. Every time the agent reads it, it gets the user's confirmation of what it reads and why. This core does not write handoff records (CONTEXT and so on) for a `high` project.
 
-By default, declare three handoff documents (`handoff_docs`): `CONTEXT.md`, `DECISIONS.md` and `SESSION_LOG.md`. Explain that these are the files the agent reads and writes when a session opens and closes. If the user says the project already has a file of rules for agents (`AGENTS.md`), declare that too.
+By default, declare three handoff documents (`handoff_docs`): `CONTEXT.md`, `DECISIONS.md` and `SESSION_LOG.md`. Explain that these are the files the agent reads and writes when a session opens and closes. `add-unit` also declares the archive files beside `CONTEXT.md` and `SESSION_LOG.md` (`CONTEXT.archive.md`, `SESSION_LOG.archive.md`); they are made only when a document grows long and old records move out. If the user says the project already has a file of rules for agents (`AGENTS.md`), declare that too.
 
 Settle the path (`primary_path`) separately from the name.
 
@@ -224,4 +224,4 @@ Report briefly: the check result, the folders moved (original place → new plac
 
 If the first record was skipped in step 5 because the hub has closed its families, put this in the report: "the first record could not be written; to write handoff records with this agent, its family has to be added to `handoff.agents.families` in the hub configuration (the session label rule in the core README)". Also say that the handoff record at the end of a session (the closer) cannot be written for the same reason.
 
-<!-- translated-from: SKILL.ko.md sha256:8541eee75b3f02af -->
+<!-- translated-from: SKILL.ko.md sha256:79951e25ea207e5b -->

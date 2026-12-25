@@ -122,7 +122,7 @@ test ! -e '<원래 위치>' && test ! -L '<원래 위치>' && test -d '<새 위�
 - `med`: 밖에 나가면 곤란하지만 평소 작업에서는 에이전트가 읽어도 되는 것. 지금은 `low`와 같게 읽고, 목록과 보고에서 구분해 보인다.
 - `high`: 개인 정보, 돈, 비밀 같은 것. 에이전트가 읽을 때마다 무엇을 왜 읽는지 사용자 확인을 받는다. 이 코어는 `high` 프로젝트에 인계 기록(CONTEXT 등)을 쓰지 않는다.
 
-인계 문서(`handoff_docs`)는 기본으로 `CONTEXT.md`, `DECISIONS.md`, `SESSION_LOG.md` 세 개를 선언한다. 세션을 열고 닫을 때 에이전트가 읽고 쓰는 파일이라고 설명한다. 프로젝트에 이미 에이전트 규칙 파일(`AGENTS.md`)이 있다고 사용자가 말하면 그것도 선언한다.
+인계 문서(`handoff_docs`)는 기본으로 `CONTEXT.md`, `DECISIONS.md`, `SESSION_LOG.md` 세 개를 선언한다. 세션을 열고 닫을 때 에이전트가 읽고 쓰는 파일이라고 설명한다. `add-unit`은 `CONTEXT.md`와 `SESSION_LOG.md` 옆의 옮길 파일(`CONTEXT.archive.md`, `SESSION_LOG.archive.md`)도 함께 선언한다. 문서가 길어져 옛 기록을 옮길 때에만 만들어진다. 프로젝트에 이미 에이전트 규칙 파일(`AGENTS.md`)이 있다고 사용자가 말하면 그것도 선언한다.
 
 경로(`primary_path`)는 이름과 따로 정한다.
 

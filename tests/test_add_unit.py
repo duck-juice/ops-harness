@@ -59,7 +59,8 @@ COMMENTED = (
 
 def new_unit(name='beta', primary_path=None, **overrides):
     value = dict(name=name, primary_path=primary_path or name, purpose='합성 등록 시험', kind='project',
-                 lifecycle='active', sensitivity='low', handoff_docs=['CONTEXT.md', 'SESSION_LOG.md'])
+                 lifecycle='active', sensitivity='low',
+                 handoff_docs=['CONTEXT.md', 'SESSION_LOG.md', 'CONTEXT.archive.md', 'SESSION_LOG.archive.md'])
     value.update(overrides)
     return value
 
@@ -1532,6 +1533,42 @@ class LockTests(AddUnitBase):
                         path.rmdir()
                     elif os.path.lexists(path):
                         path.unlink()
+
+
+class ArchiveRegistrationTests(AddUnitBase):
+    def docs(self, value=None, **options):
+        data, warnings, code = self.add(value or new_unit(), **options)
+        self.assertEqual(code, 0)
+        return data
+
+    def test_new_projects_declare_the_archives(self):
+        data = self.docs(new_unit(handoff_docs=['CONTEXT.md', 'SESSION_LOG.md']))
+        self.assertEqual(data['unit']['handoff_docs'],
+                         ['CONTEXT.md', 'SESSION_LOG.md', 'CONTEXT.archive.md', 'SESSION_LOG.archive.md'])
+        self.assertIn('SESSION_LOG.archive.md', data['entry'])
+
+    def test_only_for_declared_documents_beside_them_and_once(self):
+        data = self.docs(new_unit(handoff_docs=['docs/CONTEXT.md', 'DECISIONS.md', 'docs/CONTEXT.archive.md']))
+        self.assertEqual(data['unit']['handoff_docs'],
+                         ['docs/CONTEXT.md', 'DECISIONS.md', 'docs/CONTEXT.archive.md'])
+        data = self.docs(new_unit('gamma', handoff_docs=[]))
+        self.assertEqual(data['unit']['handoff_docs'], [])
+
+    def test_a_denied_archive_is_left_out_not_a_failure(self):
+        data, warnings, code = self.add(new_unit(handoff_docs=['CONTEXT.md', 'SESSION_LOG.md'],
+                                             do_not_read=['beta/*.archive.md']))
+        self.assertEqual(code, 0)
+        self.assertEqual(data['unit']['handoff_docs'], ['CONTEXT.md', 'SESSION_LOG.md'])
+        self.assertEqual([w['code'] for w in warnings if w['code'] == 'W_ARCHIVE_NOT_DECLARED'],
+                         ['W_ARCHIVE_NOT_DECLARED'] * 2, warnings)
+
+    def test_scan_is_quiet_about_an_archive_that_does_not_exist_yet(self):
+        self.add(new_unit(handoff_docs=['CONTEXT.md', 'SESSION_LOG.md', 'README.md']), scaffold=True)
+        done = run_ops(self.root, 'scan', '--json')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        missing = [d['path'] for d in json.loads(done.stdout)['data']['drift']
+                   if d.get('state') == 'declared_missing' and d['unit'] == 'beta']
+        self.assertEqual(missing, ['README.md'])
 
 
 if __name__ == '__main__':

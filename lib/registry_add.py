@@ -28,6 +28,7 @@ from yaml.nodes import MappingNode, ScalarNode, SequenceNode  # noqa: E402
 import handoff_templates  # noqa: E402
 import harness_config  # noqa: E402
 import harness_layout  # noqa: E402
+import project_links  # noqa: E402
 from harness_paths import contains, overlaps  # noqa: E402
 from ops_runtime_core import (BoundsExceeded, FixedHarnessOutput, LoadedRegistry, MAX_BOOTSTRAP_BYTES,  # noqa: E402
     MAX_MANIFEST, MAX_PURPOSE_CHARS, MAX_REGISTRY_BYTES, MAX_RESTRICTION_CHARS, MAX_UNITS, PolicyBlocked,
@@ -783,6 +784,19 @@ def _scaffold(hub_root, synthetic, unit, plan, made, labels=None):
     return {'created': created, 'skipped': skipped}
 
 
+# --- what is left to ask ---------------------------------------------------------------------------
+
+def follow_up(unit):
+    """Things that write outside the hub and so are the user's to decide; each names the command that shows them."""
+    ask = [{'about': 'project-links', 'show_with': project_links.show_with(unit['name']),
+            'why': 'an agent opened in the project folder may not see the hub skills, so a wrap-up there is lost'}]
+    if unit.get('do_not_read'):
+        ask.append({'about': 'deny-rules', 'show_with': 'ops gen-deny --user-settings --dry-run',
+                    'why': 'the paths are refused by ops, but not by the agent\'s own reading and search tools until '
+                           'deny rules are written'})
+    return ask
+
+
 # --- command ---------------------------------------------------------------------------------------
 
 def _hook(options, name):
@@ -960,6 +974,7 @@ def run(hub_root, registry, config, options):
     warnings = [] if plan.root_exists or make else [{'code': 'W_MISSING_ROOT', 'message': 'unit root is missing'}]
     warnings += [{'code': 'W_ARCHIVE_NOT_DECLARED', 'message': 'not declared, so records cannot move there: ' + path}
                  for path in left_out]
+    data['ask'] = follow_up(written)
     if options.get('dry_run'):
         data['scaffold']['would_create'] = plan.would_create
         return data, warnings, 0

@@ -205,11 +205,13 @@ def _deny_rules(root, registry, config):
     supported = len(targets) - len(unsupported)
     wanted = [unit.name for unit in registry.units if unit.do_not_read]
     said = []  # what to do about it comes first: a long reason is cut at the end
-    if wanted and read_harness_input_bytes(str(root), 'deny_ledger', max_bytes=MAX_SETTINGS_BYTES) is None:
-        how = 'run ops gen-deny' if supported else \
-            'name a %sdeny_targets entry in the config, then run ops gen-deny' % ('Claude Code ' if targets else '')
-        said.append('no deny rules were ever written for the agent, although these projects list paths that must not '
-                    'be read: %s; %s' % (_names(wanted), how))
+    raw = read_harness_input_bytes(str(root), 'deny_ledger', max_bytes=MAX_SETTINGS_BYTES) if wanted else None
+    if wanted and (raw is None or not json.loads(raw).get('targets')):
+        how = 'run ops gen-deny' if supported else (
+            'show the user what ops gen-deny --user-settings --dry-run would write and, on a yes, run it with '
+            '--confirmed (or name a %sdeny_targets entry in the config)' % ('Claude Code ' if targets else ''))
+        said.append('no deny rules %s for the agent, although these projects list paths that must not be read: %s; %s'
+                    % ('were ever written' if raw is None else 'are written', _names(wanted), how))
     if unsupported:
         said.append('no deny rules can be made for these deny_targets (Codex is not supported; only Claude Code is), '
                     'so nothing there is blocked: ' + _names(['%s (%s)' % (t['runtime'], t['adapter'])

@@ -84,8 +84,8 @@ while [[ $# -gt 0 ]]; do
   seen="$seen$opt "
   takes=0
   case "$cmd:$view:$opt" in
-    context:*:--confirm-high|read:*:--confirm-high|read:*:--section|status:show:--confirm-high|self-check:*:--record-policy-snapshot|verify:*:--policy-file|verify:*:--project|verify:*:--confirmed|setup:*:--confirmed|add-unit:*:--confirmed|link-skills:*:--confirmed|link-skills:*:--project) takes=1 ;;
-    status:show:--summary|status:list:--all|scan:*:--log|verify:*:--core|verify:*:--all|verify:*:--env-contract|verify:*:--scan|setup:*:--complete|setup:*:--later|add-unit:*:--dry-run|add-unit:*:--scaffold|link-skills:*:--all|link-skills:*:--remove|link-skills:*:--dry-run) ;;
+    context:*:--confirm-high|read:*:--confirm-high|read:*:--section|status:show:--confirm-high|self-check:*:--record-policy-snapshot|verify:*:--policy-file|verify:*:--project|verify:*:--confirmed|setup:*:--confirmed|add-unit:*:--confirmed|link-skills:*:--confirmed|link-skills:*:--project|gen-deny:*:--confirmed) takes=1 ;;
+    status:show:--summary|status:list:--all|scan:*:--log|verify:*:--core|verify:*:--all|verify:*:--env-contract|verify:*:--scan|setup:*:--complete|setup:*:--later|add-unit:*:--dry-run|add-unit:*:--scaffold|link-skills:*:--all|link-skills:*:--remove|link-skills:*:--dry-run|gen-deny:*:--dry-run|gen-deny:*:--remove|gen-deny:*:--user-settings) ;;
     *) fail E_USAGE 2 'unknown or misplaced option' ;;
   esac
   if [[ "$takes" == 1 ]]; then
@@ -127,8 +127,9 @@ if [[ "$cmd" == setup ]]; then
 fi
 if [[ "$cmd" == add-unit && "$seen" != *' --dry-run '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'add-unit requires confirmed'; fi
 if [[ "$cmd" == link-skills && "$seen" != *' --dry-run '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'link-skills requires confirmed'; fi
+if [[ "$cmd" == gen-deny && "$seen" != *' --dry-run '* && ( "$seen" == *' --remove '* || "$seen" == *' --user-settings '* ) ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'this gen-deny mode requires confirmed'; fi
 # A given --confirmed that is empty or ASCII whitespace only is refused with or without --dry-run, as the Python parser does.
-if [[ ( "$cmd" == setup || "$cmd" == add-unit || "$cmd" == link-skills ) && "$seen" == *' --confirmed '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'confirmed must be 1 to 200 characters'; fi
+if [[ ( "$cmd" == setup || "$cmd" == add-unit || "$cmd" == link-skills || "$cmd" == gen-deny ) && "$seen" == *' --confirmed '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'confirmed must be 1 to 200 characters'; fi
 # Before any interpreter starts (the executor dependency probe included): no bytecode in the core or the
 # interpreter's own cache (S3).
 export PYTHONDONTWRITEBYTECODE=1

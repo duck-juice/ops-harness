@@ -154,8 +154,8 @@ class Places:
     def _find(self, path):
         if path not in self.known:
             above, name = os.path.split(path)
-            if not name:  # the root of the file system
-                self.known[path] = path, path
+            if not name:  # the root of the file system, which may be written with two slashes
+                self.known[path] = path, str(resolved(path))
             else:
                 folder, place = self._find(above)
                 spelled = os.path.join(folder, self._spelling(folder, name))

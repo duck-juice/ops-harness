@@ -5,7 +5,7 @@ tempting to speed up. A faster judgement must not become a looser one. Here two 
 same hubs: the current PolicyGuard and boundary_reference.ReferenceGuard, which holds the v0.3.1 code. The hubs mix what
 the boundary is about: projects inside projects, folders and documents that are links (to another project, out of the
 hub, in a circle, into a reserved folder), denied patterns and their link aliases, high projects, copies of projects,
-paths spelled with another case or Unicode form than the disk, and hubs opened through a link or in another case.
+paths spelled with another case or Unicode form than the disk, and hubs opened through a link, in another case or with two slashes in front.
 
 OPS_BOUNDARY_HUBS sets how many hubs are drawn (default 24), OPS_BOUNDARY_SEED the first one.
 """
@@ -69,11 +69,14 @@ class RandomHub:
         self.register()
         # The path the hub is opened by, as OPS_HUB_ROOT gives it.
         self.opened = self.root
-        other = self.root.with_name(self.root.name + '-link' if self.random.random() < .5 else self.root.name.upper())
-        if self.random.random() < .3:
-            if other.name.endswith('-link'):
-                os.symlink(str(self.root), str(other))
-            self.opened = other if other.exists() else self.root
+        way = self.random.random()
+        if way < .15:
+            self.opened = self.root.with_name(self.root.name + '-link')
+            os.symlink(str(self.root), str(self.opened))
+        elif way < .3 and self.root.with_name(self.root.name.upper()).exists():
+            self.opened = self.root.with_name(self.root.name.upper())
+        elif way > .9:
+            self.opened = Path('/' + str(self.root))  # two slashes, which Path keeps and resolve() does not
 
     def place(self, folder):
         disk, draw = self.root / folder, self.random.random()
@@ -225,7 +228,7 @@ class ReadBoundaryTests(unittest.TestCase):
             endings |= ended
             seen += 1
             self.assertEqual(observed(hub, registry, PolicyGuard), observed(hub, registry, ReferenceGuard), hub.root.name)
-        self.assertEqual(wrong, [])
+        self.assertEqual(wrong[:5], [], '%d answers differ' % len(wrong))
         self.assertGreater(seen, HUBS // 2)
         if HUBS >= 24:
             self.assertEqual(ENDINGS - endings, set())
@@ -238,7 +241,7 @@ class ReadBoundaryTests(unittest.TestCase):
             for _ in range(2):
                 wrong += differences(hub, registry, lambda: guard, lambda: reference, hub.random)[0]
                 hub.change()
-        self.assertEqual(wrong, [])
+        self.assertEqual(wrong[:5], [], '%d answers differ' % len(wrong))
 
     def test_the_comparison_sees_a_looser_guard(self):
         """Guards that forget one rule each: the comparison above must not pass them."""

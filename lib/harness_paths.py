@@ -13,7 +13,9 @@ STRIP_CWD_FROM_SYS_PATH = 'import sys; sys.path[:] = [p for p in sys.path if p];
 
 
 def canonical(value):
-    return unicodedata.normalize('NFC', str(value)).casefold()
+    value = str(value)
+    # For ASCII both steps come down to lower(), and most names are ASCII.
+    return value.lower() if value.isascii() else unicodedata.normalize('NFC', value).casefold()
 
 
 def overlaps(first, second):

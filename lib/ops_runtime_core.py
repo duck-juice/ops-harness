@@ -381,7 +381,7 @@ class PolicyGuard:
         return self._deny_matchers[insensitive]
 
     def _resolve(self, path, places=None):
-        """Where path really is. places (one judgement's Places) is for the many paths the judged one is compared with."""
+        """Where path really is. Paths that belong to one judgement share its Places, which answers in plain strings."""
         self._fs('resolve', path)
         try:
             path, root = str(path), str(self.ops_root)
@@ -422,11 +422,11 @@ class PolicyGuard:
         self._grade(unit, force_high)
         self._unit_fs(unit)
         root, candidate = self._lexical(unit, relative_path)
-        real_root, real_path = self._resolve(root), self._resolve(candidate)
+        places = Places(self.insensitive)  # for this judgement only: the next one looks at the disk again
+        real_root, real_path = Path(self._resolve(root, places)), Path(self._resolve(candidate, places))
         if not contains(self.real_ops_root, real_root, self.insensitive) or not contains(real_root, real_path, self.insensitive):
             raise PolicyBlocked('handoff path escapes unit')
         self._reject_reserved(real_root, real_path)
-        places = Places(self.insensitive)  # for this judgement only: the next one looks at the disk again
         if self._is_denied(unit, candidate, real_path, places):
             raise PolicyBlocked('handoff path is denied')
         self._fs('stat', root)

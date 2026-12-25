@@ -16,7 +16,7 @@ from typing import Any, Dict, Optional, Sequence
 
 import harness_layout
 from harness_layout import POLICY_FILE, LayoutError, load_layout
-from harness_paths import (GlobMatcher, actual_name, canonical, case_insensitive_fs, resolved,
+from harness_paths import (GlobMatcher, Places, actual_name, canonical, case_insensitive_fs, resolved,
                            contains, validate_relative)
 from registry_schema import closed_reserved, closed_yaml, validate_registry, REQUIRED_UNIT_FIELDS
 
@@ -303,6 +303,7 @@ class PolicyGuard:
         self._layout = None
         self._reserved_real = None
         self._disk_ops_root = None
+        self._deny_matchers = {}
 
     def layout(self):
         """The hub layout, loaded on first use (never before the high gate)."""
@@ -366,44 +367,53 @@ class PolicyGuard:
         relative = candidate.relative_to(self.ops_root).as_posix()
         # Conservative lexical comparison before any root existence lookup.
         insensitive = self.insensitive if self.insensitive is not None else True
-        if GlobMatcher(self.registry.effective_denies, insensitive).matches(relative):
+        if self._denies(insensitive).matches(relative):
             raise PolicyBlocked('handoff path is denied')
         for owner in self.registry.units:
             if owner.name != unit.name and contains(owner.primary_path, relative, insensitive) and not (owner.primary_path != unit.primary_path and contains(owner.primary_path, unit.primary_path, insensitive)):
                 raise PolicyBlocked('handoff belongs to another registered unit')
         return root, candidate
 
-    def _resolve(self, path):
+    def _denies(self, insensitive):
+        """The matcher for every denied pattern of this registry, which does not change while the guard lives."""
+        if insensitive not in self._deny_matchers:
+            self._deny_matchers[insensitive] = GlobMatcher(self.registry.effective_denies, insensitive)
+        return self._deny_matchers[insensitive]
+
+    def _resolve(self, path, places=None):
+        """Where path really is. places (one judgement's Places) is for the many paths the judged one is compared with."""
         self._fs('resolve', path)
         try:
-            path = Path(path)
-            if self._disk_ops_root is not None:
+            path, root = str(path), str(self.ops_root)
+            if self._disk_ops_root is not None and (path == root or path.startswith(root + '/')):
                 # S1: the hub-root prefix takes the disk spelling even when the unit's own volume is
                 # case-sensitive, so resolved paths and real_ops_root always share one spelling.
-                try:
-                    path = self._disk_ops_root / path.relative_to(self.ops_root)
-                except ValueError:
-                    pass
+                path = str(self._disk_ops_root) + path[len(root):]
+            if places is not None:
+                return places.find(path)
             return resolved(actual_name(path, self.insensitive))
         except (OSError, RuntimeError, ValueError) as exc:
             raise PolicyBlocked('path resolution failed') from exc
 
-    def _is_denied(self, unit, lexical_path, real_path):
+    def _is_denied(self, unit, lexical_path, real_path, places=None):
+        places = places or Places(self.insensitive)
         for path, root in ((lexical_path, self.ops_root), (real_path, self.real_ops_root)):
             if not contains(root, path, self.insensitive):
                 raise PolicyBlocked('handoff path escapes hub')
             relative = _relative_within(root, path)
-            if GlobMatcher(self.registry.effective_denies, self.insensitive).matches(relative):
+            if self._denies(self.insensitive).matches(relative):
                 return True
         # A deny rooted at a link alias also protects its resolved destination.
         for pattern in self.registry.effective_denies:
             parts = pattern.split('/')
             split = next((i for i,p in enumerate(parts) if '*' in p or '?' in p), len(parts))
-            prefix = self._resolve(self.ops_root.joinpath(*parts[:split]))
+            prefix = self._resolve(os.path.join(str(self.ops_root), *parts[:split]), places)
             if contains(self.real_ops_root, prefix, self.insensitive):
                 rel = _relative_within(self.real_ops_root, prefix)
                 translated = '/'.join(([] if rel == '.' else [rel]) + parts[split:])
-                if translated and GlobMatcher([translated], self.insensitive).matches(_relative_within(self.real_ops_root, real_path)):
+                # A pattern that is spelled the same after its prefix was resolved was already asked above.
+                if translated and translated != pattern and GlobMatcher([translated], self.insensitive).matches(
+                        _relative_within(self.real_ops_root, real_path)):
                     return True
         return False
 
@@ -416,7 +426,8 @@ class PolicyGuard:
         if not contains(self.real_ops_root, real_root, self.insensitive) or not contains(real_root, real_path, self.insensitive):
             raise PolicyBlocked('handoff path escapes unit')
         self._reject_reserved(real_root, real_path)
-        if self._is_denied(unit, candidate, real_path):
+        places = Places(self.insensitive)  # for this judgement only: the next one looks at the disk again
+        if self._is_denied(unit, candidate, real_path, places):
             raise PolicyBlocked('handoff path is denied')
         self._fs('stat', root)
         try:
@@ -429,8 +440,8 @@ class PolicyGuard:
             raise PolicyBlocked('unit root metadata cannot be read') from exc
         insensitive = self.insensitive
         for owner in self.registry.units:
-            owner_lexical = self.ops_root / owner.primary_path
-            owner_real = self._resolve(owner_lexical)
+            owner_lexical = os.path.join(str(self.ops_root), owner.primary_path)
+            owner_real = self._resolve(owner_lexical, places)
             lex_owner = contains(owner_lexical, candidate, insensitive)
             real_owner = contains(owner_real, real_path, insensitive)
             if not (lex_owner or real_owner):

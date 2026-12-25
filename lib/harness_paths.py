@@ -45,7 +45,12 @@ def validate_pattern(value):
     return value
 
 
+_COMPILED = {}  # pattern -> regex; a pattern always compiles to the same one
+
+
 def _compile(pattern):
+    if pattern in _COMPILED:
+        return _COMPILED[pattern]
     result = '^'
     parts = pattern.split('/')
     for i, part in enumerate(parts):
@@ -55,21 +60,22 @@ def _compile(pattern):
             result += ''.join('[^/]*' if c == '*' else '[^/]' if c == '?' else re.escape(c) for c in part)
             if i < len(parts)-1:
                 result += '/'
-    return re.compile(result + '$')
+    _COMPILED[pattern] = re.compile(result + '$')
+    return _COMPILED[pattern]
 
 
 class GlobMatcher:
     def __init__(self, patterns, case_insensitive=False):
         self.case_insensitive = case_insensitive
         self.patterns = tuple(validate_pattern(p) for p in patterns)
-        self.regexes = tuple(_compile(canonical(p) if case_insensitive else p) for p in self.patterns)
+        self.spelled = tuple(canonical(p) if case_insensitive else p for p in self.patterns)
+        self.regexes = tuple(_compile(p) for p in self.spelled)
 
     def matches(self, relative_path):
         path = canonical(relative_path) if self.case_insensitive else str(relative_path)
         parts = path.split('/')
         ancestors = ['/'.join(parts[:n]) for n in range(1, len(parts)+1)]
-        for pattern, regex in zip(self.patterns, self.regexes):
-            pattern = canonical(pattern) if self.case_insensitive else pattern
+        for pattern, regex in zip(self.spelled, self.regexes):
             if pattern.endswith('/**') and pattern[:-3] in ancestors:
                 return True
             if any(regex.fullmatch(candidate) for candidate in ancestors):
@@ -126,3 +132,47 @@ def actual_name(path, insensitive):
             raise ValueError('ambiguous filesystem name')
         current /= matches[0] if matches else part
     return current
+
+
+class Places:
+    """str(resolved(actual_name(path, insensitive))) for many paths, looked up together.
+
+    The projects of a hub lie next to each other, so their paths share almost every folder above them. Here each folder
+    is listed once and each parent is resolved once; a name below a resolved parent is its own place unless it is a link,
+    and a link is resolved in full. What was looked up is as old as this object: make a new one for every judgement.
+    """
+    def __init__(self, insensitive):
+        self.insensitive = insensitive
+        self.known = {}  # path as asked -> (path as the disk spells it, where it is)
+        self.names = {}  # folder as the disk spells it -> {canonical name: names on the disk}
+
+    def find(self, path):
+        return self._find(str(path))[1]
+
+    def _find(self, path):
+        if path not in self.known:
+            above, name = os.path.split(path)
+            if not name:  # the root of the file system
+                self.known[path] = path, path
+            else:
+                folder, place = self._find(above)
+                spelled = os.path.join(folder, self._spelling(folder, name))
+                real = os.path.join(place, os.path.basename(spelled))
+                self.known[path] = spelled, str(resolved(spelled)) if os.path.islink(real) else real
+        return self.known[path]
+
+    def _spelling(self, folder, name):
+        if not self.insensitive:
+            return name
+        if folder not in self.names:
+            listed = {}
+            try:
+                for entry in os.scandir(folder):
+                    listed.setdefault(canonical(entry.name), []).append(entry.name)
+            except OSError:
+                listed = {}
+            self.names[folder] = listed
+        matches = self.names[folder].get(canonical(name), [])
+        if len(matches) > 1:
+            raise ValueError('ambiguous filesystem name')
+        return matches[0] if matches else name

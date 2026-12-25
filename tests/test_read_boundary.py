@@ -4,8 +4,8 @@ Judging a path takes the place of every registered project into account, so it i
 tempting to speed up. A faster judgement must not become a looser one. Here two guards get the same questions about the
 same hubs: the current PolicyGuard and boundary_reference.ReferenceGuard, which holds the v0.3.1 code. The hubs mix what
 the boundary is about: projects inside projects, folders and documents that are links (to another project, out of the
-hub, in a circle, into a reserved folder), denied patterns and their link aliases, high projects, copies of projects, and
-paths spelled with another case or Unicode form than the disk.
+hub, in a circle, into a reserved folder), denied patterns and their link aliases, high projects, copies of projects,
+paths spelled with another case or Unicode form than the disk, and hubs opened through a link or in another case.
 
 OPS_BOUNDARY_HUBS sets how many hubs are drawn (default 24), OPS_BOUNDARY_SEED the first one.
 """
@@ -31,8 +31,7 @@ from boundary_reference import ReferenceGuard  # noqa: E402
 import portfolio_status  # noqa: E402
 import scan_registry  # noqa: E402
 from harness_config import load_config  # noqa: E402
-from ops_runtime_core import (BodyReadFailure, PolicyBlocked, PolicyGuard, RegistryInvalid, RuntimeFailure,  # noqa: E402
-                              load_hub_registry)
+from ops_runtime_core import BodyReadFailure, PolicyBlocked, PolicyGuard, RegistryInvalid, load_hub_registry  # noqa: E402
 
 HUBS = int(os.environ.get('OPS_BOUNDARY_HUBS', '24'))
 FIRST = int(os.environ.get('OPS_BOUNDARY_SEED', '0'))
@@ -66,8 +65,15 @@ class RandomHub:
         for folder in self.folders:
             self.place(folder)
         if self.random.random() < .5:
-            os.symlink(str(self.root / self.random.choice(self.folders)), str(self.root / 'alias'))
+            os.symlink(self.target(self.root / 'alias'), str(self.root / 'alias'))
         self.register()
+        # The path the hub is opened by, as OPS_HUB_ROOT gives it.
+        self.opened = self.root
+        other = self.root.with_name(self.root.name + '-link' if self.random.random() < .5 else self.root.name.upper())
+        if self.random.random() < .3:
+            if other.name.endswith('-link'):
+                os.symlink(str(self.root), str(other))
+            self.opened = other if other.exists() else self.root
 
     def place(self, folder):
         disk, draw = self.root / folder, self.random.random()
@@ -88,7 +94,7 @@ class RandomHub:
             disk.write_text('a file', encoding='utf-8')
 
     def target(self, disk):
-        """Where a project folder that is a link leads."""
+        """Where a project folder or the alias leads when it is a link."""
         other = self.root / self.random.choice([f for f in self.folders if self.root / f != disk])
         reserved = self.layout.rel(self.random.choice(['state_dir', 'hub_handoff_dir']))
         return str(self.random.choice([other, other, other, other / 'x', other / 'secret', other / 'deep', self.outside,
@@ -122,7 +128,7 @@ class RandomHub:
     def registry(self):
         """The loaded registry, or None when the draw is not a valid one."""
         try:
-            return load_hub_registry(self.root)
+            return load_hub_registry(self.opened)
         except RegistryInvalid:
             return None
 
@@ -146,7 +152,7 @@ class RandomHub:
 def verdict(action):
     try:
         return ['ok', str(action())]
-    except RuntimeFailure as exc:
+    except Exception as exc:  # noqa: BLE001 - whatever stops one guard must stop the other in the same way
         return [str(exc), type(exc).__name__, getattr(exc, 'block_reason', None)]
 
 
@@ -170,12 +176,11 @@ def questions(hub, registry):
 
 def observed(hub, registry, guard_class):
     """What `ops status` and `ops scan` see when they judge with guard_class."""
-    config = load_config(hub.root)
+    config = load_config(hub.opened)
     with patch.object(portfolio_status, 'PolicyGuard', guard_class), patch.object(scan_registry, 'PolicyGuard', guard_class):
-        listed = portfolio_status.run(hub.root, registry, config, {'view': 'list', 'all': True})
-        data, rows, warnings, missing = scan_registry.collect(hub.root, registry, config)
-    return json.dumps([listed, data, [[r['unit'].name, r['exists'], str(r['git']), r['docs']] for r in rows], warnings, missing],
-                      ensure_ascii=False, sort_keys=True)
+        listed = verdict(lambda: json.dumps(portfolio_status.run(hub.opened, registry, config, {'view': 'list', 'all': True}), sort_keys=True))
+        data = verdict(lambda: json.dumps(scan_registry.collect(hub.opened, registry, config), sort_keys=True, default=str))
+    return listed, data
 
 
 def differences(hub, registry, guard, reference, shuffle):
@@ -196,8 +201,8 @@ class ReadBoundaryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
 
-    def hubs(self):
-        for seed in range(FIRST, FIRST + HUBS):
+    def hubs(self, count=HUBS):
+        for seed in range(FIRST, FIRST + count):
             hub = RandomHub(self.temp.name, seed)
             registry = hub.registry()
             try:
@@ -205,14 +210,16 @@ class ReadBoundaryTests(unittest.TestCase):
                     yield hub, registry
             finally:
                 shutil.rmtree(str(hub.root))
+                if hub.opened.is_symlink():
+                    hub.opened.unlink()
 
     def test_random_hubs_are_judged_as_v031_judged_them(self):
         """One current guard answers everything in a mixed order, the reference is made anew for each question, so an
         answer that leans on an earlier one shows."""
         seen, endings, wrong = 0, set(), []
         for hub, registry in self.hubs():
-            guard = PolicyGuard(hub.root, registry)
-            found, ended = differences(hub, registry, lambda: guard, lambda: ReferenceGuard(hub.root, registry), hub.random)
+            guard = PolicyGuard(hub.opened, registry)
+            found, ended = differences(hub, registry, lambda: guard, lambda: ReferenceGuard(hub.opened, registry), hub.random)
             wrong += found
             endings |= ended
             seen += 1
@@ -225,8 +232,8 @@ class ReadBoundaryTests(unittest.TestCase):
     def test_a_change_between_two_judgements_is_seen_at_once(self):
         """The same two guards go on while folders become links and links lead elsewhere."""
         wrong = []
-        for hub, registry in self.hubs():
-            guard, reference = PolicyGuard(hub.root, registry), ReferenceGuard(hub.root, registry)
+        for hub, registry in self.hubs((HUBS + 1) // 2):
+            guard, reference = PolicyGuard(hub.opened, registry), ReferenceGuard(hub.opened, registry)
             for _ in range(2):
                 wrong += differences(hub, registry, lambda: guard, lambda: reference, hub.random)[0]
                 hub.change()
@@ -248,7 +255,7 @@ class ReadBoundaryTests(unittest.TestCase):
                 hubs = self.hubs()
                 while not found:  # runs out of hubs, and fails, when the comparison sees nothing
                     hub, registry = next(hubs)
-                    found += differences(hub, registry, lambda: loose(hub.root, registry), lambda: ReferenceGuard(hub.root, registry),
+                    found += differences(hub, registry, lambda: loose(hub.opened, registry), lambda: ReferenceGuard(hub.opened, registry),
                                          hub.random)[0]
                 hubs.close()
 

@@ -17,7 +17,7 @@ CORE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 TOOLS = ('check-dev-deps.sh', 'gen-skill-links', 'init', 'ops', 'sm-brief', 'sm-context-write', 'sm-ctx-size', 'sm-ctx4',
          'sm-decision-write', 'sm-decisions', 'sm-handoff-target', 'sm-hub-signals', 'sm-label', 'sm-lessons', 'sm-logblock', 'sm-read',
          'sm-registry-sync', 'sm-rollover', 'sm-session-start')
-MODULES = ('agent_label', 'context_sections', 'core_check', 'core_version', 'decision_writer', 'entry_guard', 'gen_deny',
+MODULES = ('agent_label', 'bootstrap_head', 'context_sections', 'core_check', 'core_version', 'decision_writer', 'entry_guard', 'gen_deny',
            'gen_skill_links', 'handoff_io', 'handoff_templates', 'handoff_transform', 'handoff_writer', 'harness_bridge',
            'harness_checks', 'harness_config', 'harness_decisions', 'harness_layout', 'harness_paths', 'harness_verify',
            'hub_doctor', 'hub_init', 'hub_observations', 'lessons', 'ops_runtime_cli', 'ops_runtime_core', 'portfolio_status',

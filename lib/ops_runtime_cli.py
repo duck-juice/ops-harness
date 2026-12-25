@@ -229,12 +229,15 @@ def _run(argv):
         elif command == 'verify' and options.get('project'):
             unit = registry.unit(options['project'])
         if command == 'bootstrap':
-            # default_deny: the hub-wide denied globs, so the agent knows them before it reads or searches anything.
-            data = {'units':RoutingProjection.units(registry), 'default_deny':list(registry.source['meta']['default_deny'])}
-            value = _success(command, registry.revision, data)
-            # The cap is checked before the setup signal and its warning are added: the signal never fails bootstrap.
+            units = RoutingProjection.units(registry)
+            value = _success(command, registry.revision, {'units':units, 'default_deny':list(registry.source['meta']['default_deny'])})
+            # The cap is checked before the short head and the setup signal are added: neither ever fails bootstrap.
             if len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) > MAX_BOOTSTRAP_BYTES:
                 raise BoundsExceeded('bootstrap JSON exceeds byte limit')
+            # The denied globs come first, so the agent knows them before it reads or searches anything, even when it
+            # cuts the response off.
+            from bootstrap_head import head  # only this command loads it
+            data = value['data'] = dict(head(root, registry), units=units)
             signal, signal_warnings = _setup_signal(root)
             if signal is not None:
                 data['setup'] = signal

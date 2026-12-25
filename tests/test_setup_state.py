@@ -422,11 +422,15 @@ class BootstrapSizeTests(SetupBase):
 
     def test_signal_does_not_count_toward_the_cap(self):
         # The cap applies to the response without the setup signal and its warning, so the marker never
-        # makes bootstrap fail (the signal contract); a registry over the cap still fails on its own.
-        base, _ = self.bootstrap_size(1000)
-        length = 1000 + MAX_BOOTSTRAP_BYTES - base - 8
+        # makes bootstrap fail (the signal contract); a registry over the cap still fails on its own. Neither does
+        # the short head in front of the list count: a registry that fitted before there was one still fits.
+        base, text = self.bootstrap_size(1000)
+        data = json.loads(text)['data']
+        head = len(json.dumps(data, separators=(',', ':'))) - len(json.dumps({k: data[k] for k in ('units', 'default_deny')}, separators=(',', ':')))
+        self.assertGreater(head, 0)
+        length = 1000 + MAX_BOOTSTRAP_BYTES - base + head - 8
         size, _ = self.bootstrap_size(length)
-        self.assertLessEqual(size, MAX_BOOTSTRAP_BYTES)
+        self.assertLessEqual(size - head, MAX_BOOTSTRAP_BYTES)
         for raw, state, warnings in ((record('pending'), 'pending', []), (record('deferred'), 'deferred', []),
                                      (b'garbage', None, INVALID_WARNING)):
             with self.subTest(state=state):

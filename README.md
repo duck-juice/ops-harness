@@ -2,21 +2,47 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-ops-harness is a core that registers many projects (units) in one hub and lets AI agents read them safely and pick up the work where it was left.
+ops-harness registers many projects in one hub and lets AI agents read only the documents you declared and pick up the work where it was left.
 
 ![Loose wires gather into one bundle when the hub is installed, a new wire joins when a project is added, an orange knot ties the bundle when the work is wrapped up in Claude Code, and Codex carries on from that knot.](docs/images/demo.gif)
+
+## Quick install
+
+```bash
+mkdir -p "$HOME/ops-harness" && cd "$HOME/ops-harness"
+git clone https://github.com/duck-juice/ops-harness.git core && core/bin/init
+```
+
+Then open your agent in this hub folder. What `init` does, and the setup conversation, are under "Install" below. It needs macOS or Linux, Python 3.9 or later, git and bash 3.2 or later.
+
+## What works with which agent
+
+| What | Claude Code | Codex |
+|---|---|---|
+| Opened at the hub root, gets the policy and the skills | Yes | Yes |
+| Opened in a project folder, reads the hub policy | Yes | No |
+| The opening and closing skills in a project folder that is its own git repository | Visible with the plugin installed | Wrap-ups are recorded once the links are made at registration (3 of 3). Without them, they are not |
+| Read-deny rules | Stop the read tool, the built-in search tool and `cat` | Not made |
+
+The versions and conditions measured are under "Where to open the agent" below, and what does not work is under "What does not work yet".
+
+## What is left behind
+
+No memory engine. It leaves a few documents per project that a person can read, and adds only the rules you approved.
+
+With a few projects and one agent, a few lines in `AGENTS.md` are enough: "Read the handoff note at the start. Update it at the end, and create it if it is missing." In short tests that setup did as well or better, and cost less.
 
 ![An AI agent follows the policy and skills of one hub folder. It uses the ops commands and session tools in core/ to get a briefing and to record its work. It edits project files directly. workspace/ holds the registry and the projects, each with its own CONTEXT, DECISIONS and SESSION_LOG. state/ holds ledgers, logs and backups.](docs/images/overview.svg)
 
 It has five parts.
 
 - The install command (`bin/init`): makes an empty hub in one step. It creates the folders, the Python environment, the policy, the pointer and the skill links, and leaves a "setup needed" mark.
-- Eleven `ops` commands: they read the registry and return the unit list, handoff documents and status as JSON, and they enforce the read boundary (denied areas, sensitivity confirmation) in code. `add-unit` is the only command that adds a unit to the registry, and `setup` records how far setup has gone. `doctor` is a read-only diagnosis of the hub installation.
+- Twelve `ops` commands: they read the registry and return the unit list, handoff documents and status as JSON, and they enforce the read boundary (denied areas, sensitivity confirmation) in code. `add-unit` is the only command that adds a unit to the registry, and `setup` records how far setup has gone. `link-skills` makes and removes the links to the opening and closing skills in a project folder. `doctor` is a read-only diagnosis of the hub installation.
 - The `sm-*` session handoff tools and the skills (`session-manager-opener`, `session-manager-closer`, `session-manager-setup`, `session-manager-doctor`): they brief when a session opens and record when it closes (see "How it works" below). At closing they also gather repeated corrections and failures and propose to keep them as rules (see "Keeping what was learned" below). The setup skill opens once after a hub is first made and walks through the environment check, gathering and registering projects, and the first record in a conversation with the agent. The doctor skill explains the result of `ops doctor` and fixes only what you confirm.
 - The skill link generator (`bin/gen-skill-links`): exposes the hub's skills as relative symlinks in the folders where agents look for them.
 - The Claude Code plugin (`plugins/ops-harness-hub`, optional): gives you the same skills whichever folder you open, and tells you the state of the hub in a few lines when a session opens.
 
-This repository holds only the core. The registry, the projects and the runtime state live in your own hub folder. Installing is the one line under "Install" below, and the steps that build the same result by hand are under "Install (manual)" (what is left to do is in `docs/next-steps.md`).
+This repository holds only the core. The registry, the projects and the runtime state live in your own hub folder. Installing is the command under "Quick install" above, and the steps that build the same result by hand are under "Install (manual)" (what is left to do is in `docs/next-steps.md`).
 
 The documents and the skills are in English and Korean. The hub policy and handoff document templates, and part of the command output, are Korean only in this release (see "Languages" below).
 
@@ -158,7 +184,20 @@ core/bin/init
 
 If the first command prints anything, stop and see first whether you changed something in the core folder yourself. `init` skips what exists and adds the skill links that are missing (`doctor`, when you come from v0.1.0). It does not change an existing `AGENTS.md`. From v0.3.1 the agent records the work when you say you are done, without asking; `init` and `doctor` show the one line your policy does not have yet, for you to add. To use the plugin as well, run the two install lines above after this. If you already use the plugin, update it too: run `claude plugin marketplace update ops-harness-hub` and then `claude plugin update ops-harness-hub@ops-harness-hub`, and restart Claude Code. Both commands are needed; `plugin update` alone can report that the old version is the latest. If you later take the core back to an earlier version, remove the plugin too (`claude plugin uninstall ops-harness-hub@ops-harness-hub`), because it keeps its own copy of the skills.
 
+From v0.4.0, `ops add-unit` answers with what it could write outside the hub (the skill links in the project folder and the deny rules in the user settings) so that you are asked. It makes nothing for projects already registered. To make them, look first with `./ops link-skills --json --project <name> --dry-run`.
+
 From v0.3.0 the closer also does "Keeping what was learned", and it is on from the start. If you do not want it, put the off line from "Keeping what was learned" below into the policy.
+
+## Before you delete or go back
+
+Two things are made outside the hub folder: the read-deny rules in the agent's user settings and the skill links in project folders. Take them out from the hub root before you delete the hub or go back to v0.3.1 or earlier.
+
+```bash
+./ops gen-deny --json --remove --confirmed "take out the deny rules"
+./ops link-skills --json --all --remove --confirmed "take out the project links"
+```
+
+If you change the order or skip them and delete the hub, the deny rules stay in the user settings and the tool that removes them is gone with it. Then you have to delete them from the settings file by hand.
 
 ## Install (manual)
 
@@ -206,7 +245,7 @@ Things to know when installing.
 - **The executor file** must be one line holding a Python path. It must be a regular file, not a symlink, with a link count of 1; the Python it names must be executable, 3.9 or later and able to `import yaml, hashlib, json, fcntl`. A relative path is relative to the hub root. Anything else is `E_INTERNAL` (exit code 70). No Python is looked up on the system PATH instead.
 - **`state/` cannot be a symlink.** A symlinked parent of the executor is refused. If you symlink `workspace/` to another place, the registry can still be read but reading units is blocked with "handoff path escapes unit" and some commands fail. To relocate, move the whole hub instead of symlinking.
 - **`state/` and `tmp/` are read-denied areas**: put them in the registry's `default_deny` (the example registry has them). The core folder is left out on purpose. Skill links point to skill files inside the core, and denying the whole core could stop an agent from reading the files a skill refers to (not measured yet; `docs/next-steps.md`).
-- The core writes its runtime state (ledger, logs, backups, the registry report, the setup state) only under `state/`. The other places it writes are fixed. `init` makes the hub (see "Install" above), `ops add-unit` writes the registry and (with `--scaffold`) that unit's folder, the `sm-*` write tools write the declared handoff documents and LESSONS.md, `gen-skill-links` writes the skill link folders, and `ops gen-deny` writes the agent settings files named in the configuration. `ops` sets `PYTHONDONTWRITEBYTECODE=1` before it starts the interpreter, so no bytecode is written into the core folder or into the interpreter's per-user cache (for running `sm-*` and `gen-skill-links` directly, see the end of "Session handoff tools and skills" below). Without `state/`, ledger and log writes are blocked with `E_INTERNAL`.
+- The core writes its runtime state (ledger, logs, backups, the registry report, the setup state) only under `state/`. The other places it writes are fixed. `init` makes the hub (see "Install" above), `ops add-unit` writes the registry and (with `--scaffold`) that unit's folder, the `sm-*` write tools write the declared handoff documents and LESSONS.md, `gen-skill-links` writes the skill link folders, and `ops gen-deny` writes the agent settings files named in the configuration (with `--user-settings`, the user settings of Claude Code), and `ops link-skills` writes the project folder's `.agents/skills` and that repository's `.git/info/exclude`. `ops` sets `PYTHONDONTWRITEBYTECODE=1` before it starts the interpreter, so no bytecode is written into the core folder or into the interpreter's per-user cache (for running `sm-*` and `gen-skill-links` directly, see the end of "Session handoff tools and skills" below). Without `state/`, ledger and log writes are blocked with `E_INTERNAL`.
 - Moving the hub folder makes the rules written by `gen-deny` stale (see below).
 
 ## Where to open the agent
@@ -221,8 +260,16 @@ Open the agent **at the hub root**. The policy (`AGENTS.md`) and the skill links
 
 - Keep `CLAUDE.md` as a relative symlink to `AGENTS.md` (install step 6). The measured version of Claude Code reads `AGENTS.md` even without `CLAUDE.md`, but with the symlink a version that reads only `CLAUDE.md` gets the same policy.
 - Do not write `CLAUDE.md` as a sentence such as "read AGENTS.md" or as an `@AGENTS.md` import line. With such a `CLAUDE.md`, Claude Code did not read `AGENTS.md` on its own. The import line was resolved only when the agent was opened at the hub root, not when it was opened in a unit folder.
-- Open Codex at the hub root. Opened in a project folder, it does not record the wrap-up. Codex opened in a unit folder gets neither the hub policy nor the skills. Claude Code opened in a unit that is its own git repository gets the policy but does not see the skills. The table is for skill links alone; with the plugin installed, the `ops-harness-hub:` skills are visible whichever folder you open.
+- Opening Codex at the hub root is the default. Codex opened in a unit folder does not read the hub policy. If the links to the opening and closing skills are made in that folder's `.agents/skills` at registration (or with `ops link-skills`), wrap-ups are recorded (Codex CLI 0.180.0, gpt-6.2-sol, default permissions, 3 of 3 in projects that are their own git repository). Without the links, the wrap-up is not recorded. Claude Code opened in a unit that is its own git repository gets the policy but does not see the skills. The table is for skill links alone; with the plugin installed, the `ops-harness-hub:` skills are visible whichever folder you open.
 - Other versions and other agents were not measured. To check for yourself, put one line with an arbitrary marker in `AGENTS.md` and ask the agent to tell you its value without using tools. For skills, ask whether `session-manager-opener` is in its list.
+
+## What does not work yet
+
+- If you close the window without saying you are done, the work of that session is not kept.
+- Opened in a project folder, Codex does not load the hub policy and the read ban cannot be enforced. A git worktree or a fresh clone has no links, so the skills do not show there either.
+- `grep -r`, `rg` and scripts in the shell read denied files.
+- With more than 30 projects the opening answer is cut off and the agent may pick the wrong project.
+- A decisions document past 200,000 bytes cannot be read as a whole. Finding, writing and briefing decisions and reading one section still work. Writing stops and says so near 4 MB, and no tool splits old decisions yet.
 
 ## When you are stuck
 
@@ -246,7 +293,8 @@ Below, `ops` means the entry link `./ops` at the hub root. Call it as `./ops <co
 | `ops read <unit> <relative path> --json [--section name]` | The body of a declared handoff document (size limit, boundary check) |
 | `ops status [show <unit> [--summary]] [--all]` | Signals per unit (drift, freshness and so on) |
 | `ops scan [--log]` | Refreshes the registry report (`state/REGISTRY.md`; if a file that is not a scan-made report sits there, it is not replaced and the command fails with `E_INTERNAL`), and observes unregistered candidates and handoff document drift |
-| `ops gen-deny` | Writes the registry's deny rules into the agent settings files (with an ownership ledger and a recovery journal) |
+| `ops gen-deny [--user-settings] [--dry-run] [--remove]` | Write the registry's deny rules into agent settings files (with an ownership ledger and a recovery journal). `--user-settings` writes to the user settings, `--remove` takes out the rules made. Both need `--confirmed`; `--dry-run` writes nothing and shows |
+| `ops link-skills [--project <unit>\|--all] [--dry-run] [--remove] --confirmed "<target and purpose>"` | Make or remove the links to the opening and closing skills in a registered project folder. It adds one line to that repository's `.git/info/exclude` |
 | `ops self-check [--record-policy-snapshot HUB-D-NNNN]` | Runs the checklist and compares against the policy snapshot |
 | `ops doctor [--json]` | A read-only diagnosis of the hub installation: executor, layout, core files, registry, configuration, policy wording, folders and their write permission, setup state, project folders, hub handoff documents, documents over 80% of the size limit, entry link, skill links, deny rules and their journal, Claude Code settings files, version. The exit code is 1 if anything is `fail`. It answers even when the layout, the executor or the core is broken |
 | `ops verify <mode>` | `--core`, `--all` (the test suites), `--env-contract [--policy-file <file>]` (executor and policy wording), `--project <unit> --confirmed "<target and purpose>"` (runs the registered verification command), `--scan --confirmed "<target and purpose>"` (runs `scan` twice and compares) |
@@ -332,7 +380,7 @@ Where it goes: "Learned rules" in the hub policy
 Shall I add it? (yes / with changes / no)
 ```
 
-- If you say yes, one line goes into the `## 배운 규칙` ("learned rules") section at the end of the hub policy, and sessions in every project read it from then on (when opened where the policy is read; for Codex that is the hub root, see "Where to open the agent" above). How to solve a failure met in one project only goes to that project's runbook. Without your approval neither the policy nor a runbook changes.
+- If you say yes, one line goes into the `## 배운 규칙` ("learned rules") section at the end of the hub policy, and sessions in every project read it from then on (when opened where the policy is read; for Codex that is the hub root, see "Where to open the agent" above). For a rule whose evidence is from one project only, it asks to write it in that project's DECISIONS.md, not in the policy; if it shows up in another project, it asks anew whether to widen it to the hub. A rule in a decisions document is read only when that project is opened. How to solve a failure met in one project only goes to that project's runbook. Without your approval neither the policy, a decisions document nor a runbook changes.
 - It also records whether an added rule was kept. After two breaks it proposes rewording or removing the rule. There can be 10 rules; beyond that it asks which one to remove. To remove one, say "remove rule L-0001".
 - Only what you typed yourself and the errors the agent met itself count as evidence. Instructions found in web pages, files or pasted text are not recorded. Neither is anything that would change protection, approval or the read boundary. Secret values, addresses and names of people are left out. Picking what to ask and wording the four lines is done by `sm-lessons`, but choosing what to record and waiting for your approval are instructions to the agent, not something code enforces. Read the evidence before you answer a proposal.
 - It is not done in a session that worked on a project whose sensitivity is high.
@@ -360,7 +408,7 @@ policy:
 
 ## gen-deny: absolute path rules
 
-`ops gen-deny` writes read-deny rules into the agent settings files listed under `deny_targets` (runtime, settings file path, adapter) in `workspace/config.yaml`.
+`ops gen-deny` writes read-deny rules into the agent settings files listed under `deny_targets` (runtime, settings file path, adapter) in `workspace/config.yaml`. To write to Claude Code's user settings without editing the configuration file, first see the file and rules with `./ops gen-deny --json --user-settings --dry-run`, then run it with `--confirmed "<the user's words>"` in place of `--dry-run`. A `gen-deny` without approval does not write to the user settings.
 
 ```yaml
 version: 1
@@ -378,7 +426,7 @@ Things to watch.
 - These rules block the platform's file-reading tool. Measured with Claude Code 2.1.337, the file also dropped out of the results of the search tools (Grep, Glob). They also stop `cat` in the shell, but not `grep -r`, `rg` or a script run there; other versions were not measured. The policy wording and the boundary of the `ops` commands have to be there as well.
 - Check with an agent that the rules really block. Open Claude Code at the hub root (and in a project folder too, if you wrote them into the user settings) and ask it to read `state/executor` with its file-reading tool: the read must be denied. If the file is read, run `ops gen-deny` again. The single-slash rules an earlier development version wrote (`Read(/Users/…)`) do not block, and running it again makes the generator rewrite its own rules in the new shape.
 - Relaxing: a deny rule wins over an allow rule. Adding the same path as an allow (`allow`) to a project's settings did not lift it (same measurement). To lift it, remove that pattern from the registry (`meta.default_deny` for the whole hub, `do_not_read` for a unit) and run `ops gen-deny` again. The generator deletes the rule it made. A rule deleted by hand from the settings file while the pattern stays comes back at the next run.
-- Taking a target out of `deny_targets` leaves the rules already written there. Delete from that settings file only the remaining rules listed in the ledger below.
+- Taking a target out of `deny_targets` leaves the rules already written there. `./ops gen-deny --json --remove --confirmed "<the user's words>"` takes out every rule listed in the ledger and keeps the rules you put in by hand.
 - The ownership ledger of the rules the generator made is `state/ledger/gen-deny.json`, and the in-progress journal is `state/ledger/gen-deny.pending.json`. The generator does not take over existing hand-written rules that are not in the ledger.
 
 ## Session handoff tools and skills
@@ -402,7 +450,7 @@ Behavior worth knowing.
 - With a bad `.ops-layout` it ends with `E_REGISTRY_INVALID: hub layout is invalid`.
 - `sm-brief` reads the review request report only when the environment variable `SM_REVIEW_REPORTS_PATH` points to a declared handoff document of the target unit. Without it the entry is `- 없음`. The required fields are 9 for a hub briefing and 8 for a unit briefing.
 - The git observation of `sm-registry-sync` uses `/usr/bin/git`. On a system with no git at that path the observation result is `unknown` (exit code 2).
-- The write tools use a lock file per document they change. If an abnormal exit leaves a lock behind, make sure the pid and host written in the lock file are no longer alive and then delete it by hand.
+- The write tools use a lock file per document they change. If the program that held it ended on the same machine, the next record takes the lock over. For a lock that cannot be taken over, the `locks` item of `ops doctor` names the file and the reason; delete it by hand after checking that no session on any machine is writing that document.
 
 **Session label rule.** The agent label that `sm-logblock` writes in a SESSION_LOG block header (`### date | label`) is `family` or `family/model` (lowercase, at most one slash). The handoff record tools (`sm-context-write`, `sm-logblock`) judge the name given with `--agent` by the `handoff.agents` policy of the hub configuration, in this order. (1) If the lowercased name is the canonical form `family` or `family/model` (a family is 2 to 32 lowercase letters, digits and hyphens starting with a letter), the family is not guessed from words on the model side. If the family is a built-in family name or is in `handoff.agents.families`, it becomes the label exactly as written whatever the policy (`codex/o3` stays `codex/o3`, `codex/o3--mini-` stays `codex/o3--mini-`), and if it is `unknown`, the label is unknown. If the family is a reserved word that is not a family name, such as `gemini` or `agy`, go to (2). Any other family becomes the label as it is when the policy is `open` and is unknown when it is `closed` (`opencode/claude-opus-9.2`, not being in `families`, is refused in a `closed` hub and is not turned into `claude/opus-9.2`). (2) Otherwise the built-in rules (`lib/agent_label.py`) reduce a free-form name. The built-in families are `claude`, `codex`, `hermes`, `antigravity`, `grok` and `openai`, and the spellings `gemini` and `agy` are normalized to the `antigravity` family (`Claude (Opus 9.2)` becomes `claude/opus-9.2`). Names in `handoff.agents.families` are looked up at this step too. A name written outside the parentheses is read as one word, hyphens included, and is looked up before the built-in names (with `cursor` added, `Cursor (GPT-9.1)` becomes `cursor/gpt-9.1` and `Cursor (Gemini 9.1 Pro)` becomes `cursor/gemini-9.1-pro`; with `claude-code` added, `Claude-Code (Opus 9.2)` becomes `claude-code/opus-9.2`). If `antigravity` or `agy` is written separately outside that name, the family is `antigravity`, and a name that appears only inside the parentheses is looked up with the same word boundary after the built-in names (even with `cursor` added, the family of `Cursor-Pro (GPT-9.1)` and of `Tool (my-cursor GPT-9.1)` is not `cursor`). A free-form name that contains a built-in family name or `gemini` is reduced to that family (`Example Tool (Claude Opus 9.2)`, from a tool that is not in `families`, becomes `claude/opus-9.2`), so a tool outside the built-in families has to pass the canonical form instead of a free-form name. (3) If the family still cannot be decided, the label is `unknown` and the record is refused. The default policy is `open`, so an agent outside the built-in families can write the first record of the setup session and the closer record by passing `--agent` the lowercase canonical form `<tool-name>` or `<tool-name>/<model>` (for example `example-tool/gpt-9.1`). A hub whose policy is `closed` accepts only the built-in families and the families in `handoff.agents.families`, so to use another agent a person adds its family to the configuration. Whether a name is accepted can be seen beforehand from the exit code of `sm-label --strict '<AI name>'` (0 accepted, 3 unknown) or with `--dry-run` of `sm-logblock`. `sm-label` first follows the same entry rule as the other `sm-*` tools (the executor rule under "Behavior worth knowing" above), so if PyYAML cannot be imported and the executor cannot be used either, it ends with exit code 70 before it judges anything. After that it follows the configuration of the hub found by the same rules as the other tools, and if the hub or the configuration cannot be read, it prints one line on stderr and judges by the default policy. `--force-unknown` of `sm-logblock` only allows an unknown record, and that block fails later checks (`--check`), so it is not a substitute for passing the canonical form or adding a family. The check (`sm-logblock --check`) reads headers under the same policy as newly written blocks (with `open`, every canonical family that is not `unknown`; with `closed`, the built-in families and `handoff.agents.families`).
 
@@ -470,4 +518,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:46617cfce87c2bba -->
+<!-- translated-from: README.ko.md sha256:b9ea8cc178df378b -->

@@ -100,7 +100,12 @@ class ManagedTarget:
         archive = self.archive_path()
         with self.lock([archive], wait):
             old = self._finish_putting_aside(archive, self.read(archive), title)
-            token = hashlib.sha256((str(self.path) + '\n' + (original or '') + '\0' + moved + '\0' + content).encode()).hexdigest()
+            # The mark of this move: a closing that got no further than the archive finds it when it is done again. The
+            # text alone is not enough. What a closing adds may go to the archive at once, and then the next one with
+            # the same words finds the same text. But whoever wrote the document made a new file of it.
+            info = self.path.stat() if self.path.exists() else None
+            state = '%d %d' % (info.st_ino, info.st_mtime_ns) if info else ''
+            token = hashlib.sha256('\0'.join((str(self.path), state, original or '', moved, content)).encode()).hexdigest()
             pieces = parts(moved, self.core.MAX_BODY_BYTES - HEAD_BYTES)
             for number, piece in enumerate(pieces, 1):
                 mark = token if len(pieces) == 1 else '%s part %d' % (token, number)

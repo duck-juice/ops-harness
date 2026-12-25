@@ -227,7 +227,8 @@ def merge_context(text, patch, cfg, agent, stamp):
         for item in append.get(key, []):
             if not isinstance(item, str) or not item.strip() or '\r' in item or re.search(r'^## ', item, re.M):
                 raise ValueError('invalid appended item')
-            if item.strip() not in new.splitlines():
+            # What is to be done stands there once. What was done may be done again in the same words.
+            if key == 'done' or item.strip() not in new.splitlines():
                 new = new.rstrip('\n') + '\n' + item.rstrip('\n') + '\n\n'
         if new != body:
             edits.append((a, b, head + new))

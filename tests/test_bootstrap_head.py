@@ -86,7 +86,7 @@ class ShapeTests(HeadCase):
         done = run_ops(self.root, 'bootstrap', '--json')
         self.assertGreater(len(done.stdout), 8000)
         value = json.loads(done.stdout)
-        self.assertEqual(list(value['data']), ['default_deny', 'do_not_read', 'unit_count', 'recent', 'units'])
+        self.assertEqual(list(value['data']), ['unit_count', 'default_deny', 'do_not_read', 'recent', 'units'])
         self.assertEqual(value['data']['unit_count'], 80)
         head = done.stdout[:4000]
         for text in ('"**/.env"', '"work/p70/private/**"', '"unit_count":80', '"recent":[{"name":"p07"'):
@@ -137,6 +137,13 @@ class DoNotReadTests(HeadCase):
     def test_a_pattern_a_high_project_shares_is_listed_for_the_other(self):
         self.hub([project('safe', sensitivity='high', do_not_read=['**/*.key', 'work/safe/x']), project('alpha', do_not_read=['**/*.key'])])
         self.assertEqual(self.denied(), (['**/*.key'], 1))
+
+    def test_a_pattern_that_is_not_text_is_only_counted(self):
+        """Half a surrogate pair can be written in the registry and in no answer. v0.3.1 never put it into this one."""
+        self.hub([project('alpha', do_not_read=['work/alpha/SPLIT/**', 'work/alpha/private/**'])])
+        path = lf.registry_path(self.root)
+        path.write_text(path.read_text(encoding='utf-8').replace('work/alpha/SPLIT/**', '"work/alpha/\\ud800/**"'), encoding='utf-8')
+        self.assertEqual(self.denied(), (['work/alpha/private/**'], 1))
 
     def test_the_list_stays_short(self):
         self.hub([project('p%03d' % i, do_not_read=['work/p%03d/some-private-folder/%s/**' % (i, 'x' * 20)]) for i in range(100)])
@@ -227,6 +234,20 @@ class RecentTests(HeadCase):
             rows = bootstrap_head.recent(self.root, load_hub_registry(self.root))
         self.assertEqual([row['name'] for row in rows], ['p00', 'p01', 'p02'])
         self.assertLessEqual(len(set(opened)), 4)
+
+    def test_a_link_is_looked_at_only_after_it_was_judged(self):
+        """The time a high project's document was written must not show in the order of the others, neither through a
+        linked document nor through a linked folder. A link that may be read counts like any other document."""
+        self.hub([project('plain'), project('linked'), project('inside'), project('shared'), project('safe', sensitivity='high')])
+        for name in ('plain', 'linked'):
+            self.write(name, context(day(9)), changed=5 if name == 'plain' else 7)
+        self.write('shared/kept', context(day(9)), changed=6)
+        self.write('safe', None, log(day(1)))
+        self.write('safe/in', context(day(1)), log(day(1)))
+        os.symlink('../safe/SESSION_LOG.md', str(self.root / 'work/linked/SESSION_LOG.md'))
+        os.symlink('safe/in', str(self.root / 'work/inside'))
+        os.symlink('kept/CONTEXT.md', str(self.root / 'work/shared/CONTEXT.md'))
+        self.assertEqual([name for name, _ in self.recent()], ['plain', 'shared', 'linked'])
 
     def test_the_hub_s_own_label_is_used_and_a_broken_config_falls_back(self):
         config = lf.hub_layout(self.root).path('config')

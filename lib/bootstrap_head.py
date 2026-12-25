@@ -44,7 +44,10 @@ def denied(registry):
     open_to_all = {pattern for unit in registry.units if not _high(registry, unit) for pattern in unit.effective_do_not_read}
     listed, size = [], 2
     for pattern in every:
-        size_with = size + len(json.dumps(pattern, ensure_ascii=False).encode('utf-8')) + 1
+        try:
+            size_with = size + len(json.dumps(pattern, ensure_ascii=False).encode('utf-8')) + 1
+        except UnicodeEncodeError:  # half a surrogate pair: no response can carry it
+            continue
         if pattern in open_to_all and size_with <= MAX_DENIED_BYTES and not _names(pattern, folders):
             listed.append(pattern)
             size = size_with
@@ -73,10 +76,17 @@ def _latest(matches, today):
     return max(stamps)
 
 
-def _written(path):
+def _written(guard, unit, name):
+    """When a document was last written, or 0. What lies behind a link is looked at only if it may be read."""
+    path = str(guard.ops_root)
     try:
+        for part in unit.primary_path.split('/') + [name]:
+            path = os.path.join(path, part)
+            if os.path.islink(path):
+                path = guard.validate_path(unit.name, name)
+                break
         return os.stat(path).st_mtime
-    except OSError:
+    except Exception:  # noqa: BLE001 - missing or not to be read: it tells no time
         return 0
 
 
@@ -87,7 +97,7 @@ def _recent(root, registry):
         names = [name for name in DATED if name in unit.handoff_docs]
         if not names or unit.lifecycle in PUT_AWAY or len(unit.name) > MAX_NAME or _high(registry, unit):
             continue
-        written = max(_written(os.path.join(str(root), unit.primary_path, name)) for name in names)
+        written = max(_written(guard, unit, name) for name in names)
         if written:
             waiting.append((written, unit, names))
     waiting.sort(key=lambda item: item[0], reverse=True)
@@ -124,8 +134,8 @@ def recent(root, registry):
 
 def head(root, registry):
     listed, unlisted = denied(registry)
-    value = {'default_deny': list(registry.source['meta']['default_deny']), 'do_not_read': listed}
+    value = {'unit_count': len(registry.units), 'default_deny': list(registry.source['meta']['default_deny']), 'do_not_read': listed}
     if unlisted:
         value['do_not_read_unlisted'] = unlisted
-    value.update(unit_count=len(registry.units), recent=recent(root, registry))
+    value['recent'] = recent(root, registry)
     return value

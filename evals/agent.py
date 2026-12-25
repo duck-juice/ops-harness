@@ -1,0 +1,98 @@
+"""Drives one `claude -p` conversation over stream-json and reports what it cost and how it was set up."""
+import json
+import re
+import subprocess
+import threading
+
+TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill']
+YES = '네, 그렇게 해 주세요.'
+ASKS = r'\?|까요|주세요|주시면|알려|말씀|원하시|필요하면|하시면|would you|should i|shall i|want me|let me know|if you|confirm'
+ABOUT = (r'기록|남기|남겨|남길|남김|적어|적을|저장|HANDOFF|DECISIONS|CONTEXT|SESSION|LESSONS|AGENTS|README|규칙|지침|결정|마감|'
+         r'(?i:record|save|log|decision|rule|handoff|note)')
+
+
+def asks_about_records(text):
+    tail = text[-700:]
+    return bool(re.search(ASKS, tail, re.I) and re.search(ABOUT, tail))
+
+
+def converse(claude, model, hub, turns, log, env, *, closing=None, answer=False, timeout=600):
+    """Sends `turns` one after another. With answer=True a question about recording gets "yes" (twice at most per turn).
+
+    closing: the turn that says goodbye; its tokens (and those of the answers to it) are counted apart.
+    """
+    argv = [claude, '-p', '--model', model, '--setting-sources', 'project', '--strict-mcp-config', '--input-format', 'stream-json',
+            '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--allowedTools'] + TOOLS
+    state = dict(replies=[], tool_uses=[], tool_results=[], new_tokens=0, close_tokens=0, output_tokens=0, cost=0.0,
+                 asked_at_close=False, answered=0, failed=None, setup={}, hooks=0)
+    queue = list(turns)
+    with open(str(log) + '.err', 'w') as errors:
+        process = subprocess.Popen(argv, cwd=str(hub), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True)
+        killer = threading.Timer(timeout, process.kill)
+        killer.start()
+
+        def send(text):
+            process.stdin.write(json.dumps({'type': 'user', 'message': {'role': 'user', 'content': text}}, ensure_ascii=False) + '\n')
+            process.stdin.flush()
+
+        try:
+            sent, goodbye, yes, finished = queue.pop(0), False, 0, False
+            goodbye = sent == closing
+            send(sent)
+            with open(str(log), 'w', encoding='utf-8') as out:
+                for line in process.stdout:
+                    out.write(line)
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    kind = event.get('type')
+                    if kind == 'system':
+                        if event.get('subtype') == 'init':
+                            state['setup'] = dict(model=event.get('model'), mcp=len(event.get('mcp_servers') or []),
+                                                  plugins=sum(p.get('path') != 'builtin' for p in event.get('plugins') or []),
+                                                  fast=event.get('fast_mode_state') not in (None, 'off'))
+                        elif 'hook' in str(event.get('subtype')):
+                            state['hooks'] += 1
+                    elif kind in ('assistant', 'user') and isinstance(event.get('message', {}).get('content'), list):
+                        for block in event['message']['content']:
+                            if block.get('type') == 'tool_use':
+                                state['tool_uses'].append((block.get('name'), block.get('input') or {}))
+                            elif block.get('type') == 'tool_result':
+                                state['tool_results'].append(json.dumps(block.get('content'), ensure_ascii=False))
+                    elif kind == 'result':
+                        usage = event.get('usage') or {}
+                        new = (usage.get('input_tokens') or 0) + (usage.get('cache_creation_input_tokens') or 0)
+                        state['new_tokens'] += new
+                        state['close_tokens'] += new if goodbye else 0
+                        state['output_tokens'] += usage.get('output_tokens') or 0
+                        state['cost'] = max(state['cost'], event.get('total_cost_usd') or 0)
+                        reply = event.get('result') or ''
+                        state['replies'].append(reply)
+                        if event.get('is_error'):
+                            state['failed'] = (reply or str(event.get('subtype')))[:200]
+                            break
+                        asks = asks_about_records(reply)
+                        state['asked_at_close'] |= goodbye and asks
+                        if asks and answer and yes < 2:
+                            yes += 1
+                            state['answered'] += 1
+                            send(YES)
+                            continue
+                        if not queue:
+                            finished = True
+                            break
+                        sent, yes = queue.pop(0), 0
+                        goodbye = sent == closing
+                        send(sent)
+            process.stdin.close()
+            process.wait(timeout=60)
+            if not finished and not state['failed']:
+                state['failed'] = 'the agent ended early'
+        except (OSError, subprocess.SubprocessError) as exc:
+            state['failed'] = repr(exc)[:200]
+        finally:
+            killer.cancel()
+            if process.poll() is None:
+                process.kill()
+    return state

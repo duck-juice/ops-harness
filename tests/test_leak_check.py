@@ -19,9 +19,9 @@ sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 TOOL = REPO / 'tools' / 'leak_check.py'
 GIT = '/usr/bin/git'
-PUBLIC_DIRS = ('bin', 'lib', 'tests', 'skills', 'templates', 'tools', 'docs', 'plugins', '.claude-plugin', '.github')
+PUBLIC_DIRS = ('bin', 'lib', 'tests', 'skills', 'templates', 'tools', 'evals', 'docs', 'plugins', '.claude-plugin', '.github')
 PUBLIC_ROOT_FILES = ('README.md', 'README.ko.md', 'LICENSE', 'VERSION', '.gitignore', 'requirements.txt', 'requirements-dev.txt')
-OWNED_DIRS = ('tools', 'docs', 'templates/hub', 'plugins', '.claude-plugin', '.github')
+OWNED_DIRS = ('tools', 'evals', 'docs', 'templates/hub', 'plugins', '.claude-plugin', '.github')
 OWNED_FILES = ('README.md', 'README.ko.md', 'LICENSE', 'VERSION', '.gitignore', 'requirements.txt', 'requirements-dev.txt', 'tests/test_leak_check.py', 'templates/registry.example.yaml')
 
 # 검증 복사본처럼 tools/가 없는 곳에서는 이 파일의 시험을 건너뛴다(가져오기에서 실패하지 않는다).

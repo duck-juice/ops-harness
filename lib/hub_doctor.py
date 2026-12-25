@@ -327,7 +327,8 @@ def _skill_links(root, layout, registry):
 
 def _deny_journal(root, layout):
     if os.path.lexists(root / layout.output_rel('deny_pending')):
-        return 'fail', 'an unfinished gen-deny run left its journal; gen-deny refuses to run until a person has settled it'
+        return 'fail', ('an unfinished gen-deny run left its journal; running ops gen-deny again finishes it, or names the '
+                        'settings file that was changed since and what to do')
     return 'pass', 'no unfinished gen-deny run'
 
 

@@ -89,6 +89,37 @@ def _read_ledger(root):
     return ledger
 
 
+def _settled_ledger(journal):
+    """What the ledger is after an interrupted run, judged from each settings file as it is now.
+
+    A file as the run meant to leave it takes its new entry; an untouched one keeps its old entry. Anything else
+    stops the run, naming both files, because ownership cannot be told there.
+    """
+    receipt = _read_json(journal, {})
+    try:
+        if receipt['version'] != 1:
+            raise ValueError
+        old, new = receipt['old_ledger']['targets'], receipt['next_ledger']['targets']
+        rows = [(str(row['path']), row['before'], row['after']) for row in receipt['files']]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeFailure('cannot read the journal of an unfinished gen-deny run: %s; compare the settings file '
+                             'with it by hand, then delete it' % journal) from exc
+    targets = dict(old)
+    for key, before, after in rows:
+        now = _digest(Path(key))
+        if now == after:
+            if key in new:
+                targets[key] = new[key]
+            else:
+                targets.pop(key, None)
+        elif now != before:
+            raise RuntimeFailure(
+                '%s was changed after an unfinished gen-deny run, so which rules are ours cannot be told. Remove from '
+                'its permissions.deny the rules listed for it under next_ledger owned in %s that you did not add '
+                'yourself, delete that journal, and run ops gen-deny again' % (key, journal))
+    return dict(version=1, targets=targets)
+
+
 def targets_for(root, config, ledger, options):
     """(path, runtime, adapter, from --user-settings) for this run. A removal works from the ledger alone, so a
     target since taken out of the configuration is cleared too."""
@@ -115,10 +146,11 @@ def targets_for(root, config, ledger, options):
 def run(hub_root, registry, config, options):
     root = Path(hub_root)
     remove, dry_run = bool(options.get('remove')), bool(options.get('dry_run'))
-    # With nothing configured there may still be a settings file written with --user-settings: only then is the
-    # ledger read before the lock.
+    # With nothing configured there may still be a settings file written with --user-settings, or the journal of a
+    # run that was writing one: only then is the ledger read before the lock.
     if not (config['deny_targets'] or remove or options.get('user_settings')
-            or any(entry.get(USER_FLAG) for entry in _read_ledger(root)['targets'].values())):
+            or any(entry.get(USER_FLAG) for entry in _read_ledger(root)['targets'].values())
+            or os.path.lexists(root / hub_layout(root).output_rel('deny_pending'))):
         return dict(targets=[], notice=NOTICE), [], 0
     # Ownership ledger and pending journal live at the layout's fixed outputs.
     journal = root / hub_layout(root).output_rel('deny_pending')
@@ -130,9 +162,14 @@ def run(hub_root, registry, config, options):
     lock = (contextlib.nullcontext() if dry_run else FixedHarnessOutput(root, 'deny_lock'))
     with lock as lock_output, (contextlib.nullcontext() if dry_run
                                else lock_output.exclusive(json_bytes(dict(pid=os.getpid())))):
-        if journal.exists():
-            raise RuntimeFailure('incomplete deny transaction: preserve pending journal and recover explicitly')
-        ledger = _read_ledger(root)
+        if os.path.lexists(journal):
+            ledger = _settled_ledger(journal)
+            if not dry_run:
+                write_harness_output(root, 'deny_ledger', json_bytes(ledger), before_replace=registry.assert_unchanged)
+                with FixedHarnessOutput(root, 'deny_pending', create_parents=False) as pending_output:
+                    pending_output.remove()
+        else:
+            ledger = _read_ledger(root)
         new_ledger = dict(version=1, targets={} if remove else dict(ledger['targets']))
         for path, runtime, adapter, from_flag in targets_for(root, config, ledger, options):
             key = str(path.absolute())
@@ -182,26 +219,21 @@ def run(hub_root, registry, config, options):
         if dry_run or (not plans and new_ledger == ledger):
             return data, [], 0
         # Durable intent contains old ownership and intended hashes, no settings values.
-        # A partial failure leaves this journal, blocks future removal, and preserves
-        # the old ledger for operator reconciliation. No automatic uncertain adoption.
+        # A run that stops partway leaves this journal, and the next one settles the ledger from it.
         receipt = dict(version=1, registry_revision=registry.revision, old_ledger=ledger,
                        next_ledger=new_ledger, files=[dict(path=str(p), before=h,
                           after=hashlib.sha256(b).hexdigest()) for p,b,h in plans])
         write_harness_output(root, 'deny_pending', json_bytes(receipt), before_replace=registry.assert_unchanged)
-        try:
-            for path, payload, before in plans:
-                def guard(path=path, before=before):
-                    registry.assert_unchanged()
-                    if _digest(path) != before:
-                        raise RuntimeFailure('deny target changed concurrently')
-                guard()
-                atomic_bytes(path, payload, guard)
-                if options.get('_after_target'):
-                    options['_after_target'](path)
-            write_harness_output(root, 'deny_ledger', json_bytes(new_ledger), before_replace=registry.assert_unchanged)
-        except Exception:
-            # Explicit recovery required; old ledger and journal remain usable.
-            raise
+        for path, payload, before in plans:
+            def guard(path=path, before=before):
+                registry.assert_unchanged()
+                if _digest(path) != before:
+                    raise RuntimeFailure('deny target changed concurrently')
+            guard()
+            atomic_bytes(path, payload, guard)
+            if options.get('_after_target'):
+                options['_after_target'](path)
+        write_harness_output(root, 'deny_ledger', json_bytes(new_ledger), before_replace=registry.assert_unchanged)
         with FixedHarnessOutput(root, 'deny_pending', create_parents=False) as pending_output:
             pending_output.remove()
     return data, [], 0

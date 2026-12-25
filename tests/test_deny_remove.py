@@ -1,5 +1,6 @@
 """Deny rules in the user's own agent settings: shown first, written on their words, and all taken back."""
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,13 +11,13 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'lib'))
 import layout_fixture as lf  # noqa: E402
 import hub_init  # noqa: E402
-from v2_fixture import create_hub, run_ops, unit, write_registry  # noqa: E402
+from v2_fixture import create_hub, child_env, run_ops, unit, write_registry  # noqa: E402
 from test_v031_guide import POLICY_LINE  # noqa: E402
 
 MINE = 'Read(//somewhere/of/mine)'
 
 
-class DenyRemoveTests(unittest.TestCase):
+class DenyFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -39,6 +40,7 @@ class DenyRemoveTests(unittest.TestCase):
     def write(self):
         return self.ops('gen-deny', '--json', '--user-settings', '--confirmed', 'write them')
 
+class DenyRemoveTests(DenyFixture):
     def test_the_preview_names_the_file_the_rules_and_the_way_back(self):
         before = self.settings.read_bytes()
         data = self.ops('gen-deny', '--json', '--user-settings', '--dry-run')['data']
@@ -85,8 +87,6 @@ class DenyRemoveTests(unittest.TestCase):
         self.assertEqual([row['level'] for row in deny_findings()], ['fail'])
 
     def test_registration_says_what_to_ask(self):
-        import subprocess
-        from v2_fixture import child_env
         entry = dict(unit('gamma'), do_not_read=['gamma/secret/**'])
         done = subprocess.run(['bash', str(REPO / 'bin' / 'ops'), 'add-unit', '--dry-run'], input=json.dumps(entry),
                               capture_output=True, text=True, env=child_env(self.root))
@@ -95,6 +95,87 @@ class DenyRemoveTests(unittest.TestCase):
         self.assertEqual([row['about'] for row in ask], ['project-links', 'deny-rules'])
         self.assertIn('link-skills --project gamma --dry-run', ask[0]['show_with'])
         self.assertIn('gen-deny --user-settings --dry-run', ask[1]['show_with'])
+
+
+# Dies right before the n-th call that changes a file, with no cleanup, as a kill does.
+_KILLED_AT = '''
+import os, sys
+sys.path.insert(0, sys.argv[1])
+left = int(sys.argv[2])
+def counted(real):
+    class Call:
+        def __call__(self, *args, **kwargs):
+            global left
+            left -= 1
+            if not left:
+                os._exit(99)
+            return real(*args, **kwargs)
+    return Call()
+for name in ('replace', 'mkdir', 'unlink', 'fchmod'):
+    setattr(os, name, counted(getattr(os, name)))
+from ops_runtime_cli import main
+raise SystemExit(main(sys.argv[3:]))
+'''
+
+
+class KilledRunTests(DenyFixture):
+    """gen-deny killed at any step: the next run goes on, and our rules never become the user's."""
+
+    def killed(self, step, *args):
+        done = subprocess.run([sys.executable, '-B', '-c', _KILLED_AT, str(REPO / 'lib'), str(step), 'gen-deny', *args],
+                              capture_output=True, text=True, timeout=30,
+                              env=child_env(self.root, {'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''}))
+        self.assertIn(done.returncode, (0, 99), done.stdout + done.stderr)
+        return done.returncode == 99
+
+    def reset(self):
+        self.settings.write_text(json.dumps({'permissions': {'deny': [MINE]}}), encoding='utf-8')
+        for kind in ('deny_ledger', 'deny_pending', 'deny_lock'):
+            if lf.output_path(self.root, kind).exists():
+                lf.output_path(self.root, kind).unlink()
+
+    def assert_goes_on(self, *command, prepare=False):
+        step = 0
+        while True:
+            step += 1
+            self.reset()
+            if prepare:
+                self.write()
+            if not self.killed(step, *command):
+                break
+            with self.subTest(step=step):
+                self.ops('gen-deny', '--json', '--remove', '--dry-run')
+                self.ops(*(['gen-deny'] + list(command)))
+                self.ops('gen-deny', '--json', '--remove', '--confirmed', 'take them out')
+                self.assertEqual(self.rules(), [MINE])
+                self.assertFalse(lf.output_path(self.root, 'deny_pending').exists())
+        self.assertGreater(step, 6)
+
+    def test_a_write_killed_at_any_step_goes_on(self):
+        self.assert_goes_on('--json', '--user-settings', '--confirmed', 'write them')
+
+    def test_a_removal_killed_at_any_step_goes_on(self):
+        self.assert_goes_on('--json', '--remove', '--confirmed', 'take them out', prepare=True)
+
+    def test_a_settings_file_that_is_neither_before_nor_after_stops_and_says_what_to_do(self):
+        step = 0
+        journal = lf.output_path(self.root, 'deny_pending')
+        while len(self.rules()) == 1:
+            step += 1
+            self.reset()
+            self.assertTrue(self.killed(step, '--json', '--user-settings', '--confirmed', 'write them'))
+        self.assertTrue(journal.exists())
+        data = json.loads(self.settings.read_text(encoding='utf-8'))
+        data['model'] = 'changed since'
+        self.settings.write_text(json.dumps(data), encoding='utf-8')
+        before = self.settings.read_bytes()
+        for args in (('--remove', '--confirmed', 'take them out'), ('--remove', '--dry-run'), ()):
+            message = self.ops('gen-deny', '--json', *args, code=70)['error']['message']
+            self.assertIn(str(self.settings), message)
+            self.assertIn(journal.name, message)
+            self.assertIn('next_ledger', message)
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertTrue(journal.exists())
 
 
 class PolicyLineTests(unittest.TestCase):

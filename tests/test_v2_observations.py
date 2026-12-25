@@ -448,7 +448,7 @@ class DenyTests(Fixture):
         self.assertTrue((self.root/'new-settings.json').exists())
 
     @at(('AT-19','gen-deny'))
-    def test_partial_multifile_failure_preserves_journal_and_blocks_removal(self):
+    def test_partial_multifile_failure_keeps_the_journal_and_the_next_run_finishes(self):
         first=self.target('one.json')
         second=self.root/'two.json'
         self.config['deny_targets'].append(dict(runtime='two',settings_path='two.json',adapter='claude-read'))
@@ -462,10 +462,18 @@ class DenyTests(Fixture):
         self.assertEqual(before,second.read_bytes())
         self.assertTrue(self.output('deny_pending').exists())
         partial=first.read_bytes()
+        # The applied file is changed by someone else: neither state, so nothing is touched.
+        first.write_text(partial.decode()+' ')
         with self.assertRaises(RuntimeFailure):
-            self.invoke(gen_deny)
-        self.assertEqual(partial,first.read_bytes())
+            self.invoke(gen_deny,remove=True)
+        self.assertEqual(partial+b' ',first.read_bytes())
+        first.write_bytes(partial)
+        self.invoke(gen_deny)
+        self.assertFalse(self.output('deny_pending').exists())
         self.assertIn('Read(manual)',first.read_text())
+        self.invoke(gen_deny,remove=True)
+        self.assertEqual(json.loads(first.read_text())['permissions']['deny'],['Read(manual)'])
+        self.assertEqual(json.loads(second.read_text()),{'retain':1})
 
 
 class CheckTests(Fixture):

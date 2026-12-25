@@ -1,10 +1,13 @@
 """Transactions for declared handoff files, using the core's write boundary."""
 import hashlib
+import os
+import shlex
 from pathlib import Path, PurePosixPath
 from harness_layout import POLICY_FILE, under_root
 from harness_bridge import hub_root, core_modules, HandoffSource, ConsumerFailure, error_text
 from handoff_io import file_locks, atomic_write, LockTimeout
 from handoff_transform import archive_append, end_in_text
+from harness_paths import canonical
 
 # Every writer takes the document's lock before the archive's, so while we hold the document an archive lock is
 # almost always one left behind. Waiting long for it would only make the sessions behind us time out.
@@ -108,15 +111,52 @@ class ManagedTarget:
         """One line: what was not moved, why, and what to do about it."""
         archive, reason = self.archive_path().name, error_text(exc)
         if isinstance(exc, NotRegistered):
-            why = '%s is not registered. To move it, add "%s" to handoff_docs of unit "%s" in %s' % (
-                archive, PurePosixPath(self.target.relative_path).with_name(archive), self.target.unit.name,
-                self.core.hub_layout(self.root).rel('registry'))
+            why = '%s is not registered. To move it, %s' % (archive, self._register(archive))
         elif isinstance(exc, LockTimeout):
             why = '.%s.lock is there. If no session on any computer is writing, delete that lock file' % archive
         elif 'E_BOUNDS_EXCEEDED' in reason:
-            why = '%s has no room for it (at most %d bytes). To start a new one, rename it, for example to %s-archive-1.md%s' % (
-                archive, self.core.MAX_BODY_BYTES, self.path.stem,
-                '' if self.target.hub else ', and add that name to handoff_docs so it can still be read')
+            why = '%s has no room for it (at most %d bytes). %s' % (archive, self.core.MAX_BODY_BYTES, self._start_a_new_one())
+        elif 'E_POLICY_BLOCKED' in reason:
+            why = ('%s must not be read or is not a plain file (E_POLICY_BLOCKED). Do not open, rename or move it; '
+                   'ask the user what to do' % archive)
         else:
-            why = '%s cannot be used (%s). Repair that file or move it away' % (archive, reason)
+            why = '%s cannot be used (%s). Nothing in it was changed; ask the user what to do with it' % (archive, reason)
         return 'old text stays in %s: %s' % (self.path.name, why)
+
+    def _registered_as(self, name):
+        """What handoff_docs calls a document beside this one."""
+        return str(PurePosixPath(self.target.relative_path).with_name(name))
+
+    def _register(self, name):
+        return 'add "%s" to handoff_docs of unit "%s" in %s' % (
+            self._registered_as(name), self.target.unit.name, self.core.hub_layout(self.root).rel('registry'))
+
+    def _start_a_new_one(self):
+        """How to put a full archive aside. mv -n: the same line may be followed twice, or by two sessions."""
+        archive, new = self.archive_path(), self._free_name()
+        try:
+            size = archive.stat().st_size
+        except OSError:  # there is none to put aside
+            return 'What has to move is more than one archive can hold; ask the user to move part of it by hand'
+        if new is None:
+            return 'No free name to put it aside was found; ask the user what to do'
+        advice = 'To start a new one, run `mv -n %s %s`' % (shlex.quote(str(archive)), shlex.quote(str(new)))
+        if size > self.core.MAX_BODY_BYTES:
+            return advice + '. The old one is already too long for ops read, under any name'
+        return advice if self.target.hub else '%s, then %s so that it can still be read' % (advice, self._register(new.name))
+
+    def _free_name(self):
+        """The first archive name that is not on disk, not registered and not closed to this tool. A closed name is
+        passed over whether it is there or not."""
+        registered = [] if self.target.hub else [canonical(name) for name in self.target.unit.handoff_docs]
+        for number in range(1, 100):
+            path = self.path.with_name('%s-archive-%d.md' % (self.path.stem, number))
+            if os.path.lexists(path) or canonical(self._registered_as(path.name)) in registered:
+                continue
+            try:
+                self.core.resolve_handoff_target(self.root, self.registry, path,
+                                                 expected_unit=None if self.target.hub else self.target.unit.name)
+            except self.core.RuntimeFailure:
+                continue
+            return path
+        return None

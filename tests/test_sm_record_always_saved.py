@@ -146,13 +146,16 @@ class ArchiveUnavailable(Base):
         def prepare(archive):
             archive.write_text('x' * (LIMIT + 1))
             return self.watch(archive)
-        self.each(prepare, ['no room', 'rename'])
+        self.each(prepare, ['no room', 'mv -n ', 'too long for ops read'])
+        # Nothing makes such an archive readable again, so registering its new name is not offered as if it did.
+        result = self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1))
+        self.assertNotIn('handoff_docs', self.warning(result))
 
     def test_would_become_too_long_to_read(self):
         def prepare(archive):
             archive.write_text('x' * (LIMIT - 20) + '\n')
             return self.watch(archive)
-        self.each(prepare, ['no room', 'rename'])
+        self.each(prepare, ['no room', 'mv -n ', 'to handoff_docs of unit "alpha"'])
         for name in ARCHIVES:
             self.assertEqual(ops(self.root, 'read', 'alpha', name, '--json').returncode, 0)
 
@@ -186,7 +189,10 @@ class ArchiveUnavailable(Base):
         def prepare(archive):
             archive.write_text('DENIED-CANARY\n')
             return self.watch(archive)
-        self.each(prepare, ['cannot be used', 'E_POLICY_BLOCKED'])
+        self.each(prepare, ['must not be read', 'E_POLICY_BLOCKED', 'Do not open, rename or move it', 'ask the user'])
+        line = self.warning(self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1)))
+        for told in ('Repair', 'move it away', 'mv ', 'handoff_docs'):
+            self.assertNotIn(told, line)
         self.assertNotIn('DENIED-CANARY', self.log.read_text() + self.context.read_text())
 
     def test_hub_archive_full(self):
@@ -208,6 +214,99 @@ class ArchiveUnavailable(Base):
         for number, result in enumerate(results):
             self.ok(result)
             self.assertIn(tag(number), self.log.read_text())
+
+
+class AdviceFollowed(Base):
+    """An agent does what the line says, word for word, and nothing is lost by it."""
+
+    def setUp(self):
+        super().setUp()
+        write_config(self.root, 'handoff:\n  session_log_max_lines: 15\n')
+        self.docs = DEFAULT_DOCS + ARCHIVES
+        self.register()
+
+    def register(self, *more, **limits):
+        self.docs += more
+        registry(self.root, [unit('alpha', handoff_docs=self.docs, **limits)])
+
+    def advice(self, result):
+        """(the command to run, the name to register or None) of a no-room warning, or None without one."""
+        lines = [line for line in result.stderr.splitlines() if 'has no room' in line]
+        if not lines:
+            return None
+        command = re.search(r'run `(mv -n .*?)`', lines[0])
+        name = re.search(r'add "([^"]+)" to handoff_docs', lines[0])
+        return command.group(1), name and name.group(1)
+
+    def shell(self, command):
+        return subprocess.run(['/bin/sh', '-c', command], cwd='/', capture_output=True, text=True, timeout=30)
+
+    def big(self, number):
+        return 'sm-logblock', [self.log, '--agent', 'claude'], RECORD % number + 'x' * 18000
+
+    def test_three_times_in_a_row_with_names_already_taken(self):
+        self.log.write_text('# SESSION LOG\n')
+        mine = self.log.with_name('SESSION_LOG-archive-1.md')
+        mine.write_text('KEPT BY HAND\n')
+        self.register('SESSION_LOG-archive-2.md')  # a name of the registry whose file is not there yet
+        commands, count = [], 0
+        while len(commands) < 3:
+            self.assertLess(count, 60)
+            results = run_many(self.root, [self.big(n) for n in range(count, count + 3)])
+            self.assertEqual([r.returncode for r in results], [0] * 3, results[-1].stderr)
+            count += 3
+            advice = self.advice(results[-1])
+            if advice:
+                self.assertEqual(self.shell(advice[0]).returncode, 0)
+                self.register(advice[1])
+                commands.append(advice[0])
+                self.assertFalse(self.log.with_name('SESSION_LOG.archive.md').exists())
+        results = run_many(self.root, [self.big(n) for n in range(count, count + 2)])
+        self.assertIsNone(self.advice(results[-1]))
+        count += 2
+        files = sorted(p for p in self.log.parent.glob('SESSION_LOG*.md'))
+        self.assertEqual([p.name for p in files], ['SESSION_LOG%s.md' % part for part in ('-archive-1', '-archive-3', '-archive-4', '-archive-5', '.archive', '')])
+        self.assertEqual(mine.read_text(), 'KEPT BY HAND\n')
+        kept = ''.join(json.loads(ops(self.root, 'read', 'alpha', p.name, '--json').stdout)['data']['content'] for p in files if p != mine)
+        self.assertEqual([kept.count(tag(n)) for n in range(count)], [1] * count)
+        # Another session was told the same and does it later: the archive in use now is not put over the old one.
+        before = {p: p.read_bytes() for p in files}
+        for command in commands:
+            self.shell(command)
+        self.assertEqual({p: p.read_bytes() for p in files}, before)
+
+    def test_context_and_the_hub_and_odd_folder_names(self):
+        write_config(self.root, 'handoff:\n  session_log_max_lines: 15\n  context_soft_bytes: 100\n  context_hard_bytes: 600\n')
+        odd = "it's $HOME; (a) 폴더"
+        registry(self.root, [unit('alpha', path=odd, handoff_docs=self.docs)])
+        (self.root / 'alpha').rename(self.root / odd)
+        context, log = self.root / odd / 'CONTEXT.md', hub_doc(self.root, 'SESSION_LOG.md')
+        log.write_text(LOG)
+        for path, tool, text in ((context, 'sm-context-write', '{"append": {"next": ["- [ ] tag-001-"]}}'), (log, 'sm-logblock', RECORD % 1)):
+            with self.subTest(document=path.name):
+                archive = path.with_name(path.stem + '.archive.md')
+                archive.write_text('FIRST ' + 'x' * (LIMIT - 20) + '\n')
+                command, name = self.advice(self.ok(run(self.root, tool, path, '--agent', 'claude', stdin=text)))
+                self.assertEqual(name, None if path == log else 'CONTEXT-archive-1.md')
+                self.assertEqual(self.shell(command).returncode, 0)
+                self.ok(run(self.root, tool, path, '--agent', 'claude', stdin=text))
+                self.assertTrue(path.with_name(path.stem + '-archive-1.md').read_text().startswith('FIRST '))
+                self.assertTrue(archive.exists())
+        self.ok(run(self.root, 'sm-read', '--hub', '--path', 'SESSION_LOG-archive-1.md'))
+
+    def test_a_name_closed_to_reading_is_not_offered_and_not_told(self):
+        self.log.write_text(LOG)
+        self.log.with_name('SESSION_LOG.archive.md').write_text('x' * (LIMIT - 20) + '\n')
+        def told():
+            return self.warning(self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1)))
+        self.register(do_not_read=['alpha/SESSION_LOG-archive-1.md'])
+        self.assertIn('SESSION_LOG-archive-2.md', told())
+        self.log.with_name('SESSION_LOG-archive-1.md').write_text('DENIED')
+        self.assertIn('SESSION_LOG-archive-2.md', told())
+        self.register(do_not_read=['alpha/SESSION_LOG-archive-*.md'])
+        line = told()
+        self.assertNotIn('mv ', line)
+        self.assertIn('ask the user', line)
 
 
 class NotSaved(Base):

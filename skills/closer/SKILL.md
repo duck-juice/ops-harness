@@ -29,7 +29,7 @@ First run `../../bin/sm-handoff-target <absolute path of the current working dir
 ## Steps and the shared write contract
 
 1. Sort out the goal, what is done, what is not, new agreements and the actual checks of this conversation.
-2. Pass the intent for each section to sm-context-write as JSON on stdin. Do not overwrite with a whole snapshot.
+2. Pass the intent for each section to sm-context-write as JSON on stdin. Do not overwrite with a whole snapshot. Items and decisions already written during this conversation are not written again: add only what is missing.
 3. If there is a new agreement, add a decision in the v2 format with sm-decision-write. max+1 is issued only inside the lock.
 4. Pass the session body to sm-logblock on stdin. The helper makes the header, the separators and the hub basis line.
 5. Report the format, limit and archiving failures the helpers give, and check the files that were really written with the protected reader.
@@ -173,4 +173,4 @@ Do this once, after the handoff documents are written. When the user only asks t
 
 Report briefly: where you wrote and which files changed, new decision IDs, the size of the whole context and its 4 sections, how much was archived and the warnings left, the log check, the registry observation or unknown, historical archives and other dirty files you kept, what was actually checked and what was not, and the commit and cleanup result. Do not present a failure as clean, done or checked in live use.
 
-<!-- translated-from: SKILL.ko.md sha256:4c50f659d20f8bd1 -->
+<!-- translated-from: SKILL.ko.md sha256:b5ff160b08450bc6 -->

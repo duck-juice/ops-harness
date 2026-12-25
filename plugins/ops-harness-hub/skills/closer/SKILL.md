@@ -31,7 +31,7 @@ First run `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN
 ## Steps and the shared write contract
 
 1. Sort out the goal, what is done, what is not, new agreements and the actual checks of this conversation.
-2. Pass the intent for each section to sm-context-write as JSON on stdin. Do not overwrite with a whole snapshot.
+2. Pass the intent for each section to sm-context-write as JSON on stdin. Do not overwrite with a whole snapshot. Items and decisions already written during this conversation are not written again: add only what is missing.
 3. If there is a new agreement, add a decision in the v2 format with sm-decision-write. max+1 is issued only inside the lock.
 4. Pass the session body to sm-logblock on stdin. The helper makes the header, the separators and the hub basis line.
 5. Report the format, limit and archiving failures the helpers give, and check the files that were really written with the protected reader.

@@ -1,9 +1,11 @@
 ---
 name: closer
-description: "Use to wrap up a session before another AI or session takes over. Checks where to write through the core, then updates the handoff documents under a lock per file (re-read, merge, atomic replace), keeping decisions and concurrent work. Also use it to show the proposals the user has not answered ('show the open proposals')."
+description: "Open it at once when the user says they are done (`오늘은 여기까지`, that is all for today) and write the records without asking. Use to wrap up a session before another AI or session takes over. Checks where to write through the core, then updates the handoff documents under a lock per file (re-read, merge, atomic replace), keeping decisions and concurrent work. Also use it to show the proposals the user has not answered ('show the open proposals')."
 ---
 
 # session-closer
+
+When the user says they are done, write the records of the project you worked on right away, without asking. Write decisions and rules the user set into that project's DECISIONS.md with `sm-decision-write`. Do not write people's names or email addresses. Ask only before raising it to a hub-wide rule.
 
 Leave the results, checks and unfinished work of this conversation in the handoff the hub allows. The scope of work and the ownership limits the user gave come first. Implementing or testing this skill does not mean running the closer for real.
 

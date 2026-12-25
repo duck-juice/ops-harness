@@ -28,6 +28,7 @@
 
 - 허브 단위 인계 문서(CONTEXT.md, DECISIONS.md, SESSION_LOG.md)는 `workspace/hub/` 아래에 둔다.
 - unit의 인계 문서는 그 unit 폴더 안에 둔다. 세션을 마칠 때 변경·검증·미완료를 기록한다.
+- 사용자가 "오늘은 여기까지"처럼 마치자고 하면 닫는 스킬(`session-manager-closer`)을 바로 열어 작업한 unit의 인계 문서를 묻지 않고 기록한다. 결정과 사용자가 정한 규칙은 `sm-decision-write`로 그 unit의 DECISIONS.md에 적는다. 사람 이름과 이메일은 적지 않는다. 묻는 것은 허브 전체 규칙으로 올릴 때뿐이다.
 - 기록을 지우거나 되돌리지 않는다. 번복은 새 결정으로 남긴다.
 
 ## 런북과 사고 기록

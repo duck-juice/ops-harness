@@ -252,6 +252,17 @@ class ProjectLinkTests(unittest.TestCase):
         self.assertFalse((self.project / '.agents').exists())
         self.assertFalse((self.root / 'beta' / '.agents').exists())
 
+    def test_remove_leaves_a_link_the_repository_tracks(self):
+        self.make()
+        git(self.project, 'add', '-f', '.agents/skills/' + CLOSER)
+        git(self.project, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'own link')
+        lf.output_path(self.root, 'project_links').unlink()  # not in the ledger: only its text says whose it is
+        preview = self.ops('--all', '--remove', '--dry-run')['data']['projects']
+        self.assertEqual(preview[0]['would_remove'], ['alpha/.agents/skills/' + OPENER])
+        self.ops('--all', '--remove', '--confirmed', 'take them out')
+        self.assertTrue(self.link(CLOSER).is_symlink())
+        self.assertFalse(os.path.lexists(self.link(OPENER)))
+
     def test_remove_keeps_a_link_the_user_replaced_and_a_folder_with_their_files(self):
         self.make()
         self.link(CLOSER).unlink()

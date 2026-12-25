@@ -387,6 +387,9 @@ def has_closing_line(policy_text):
                for line in policy_text.splitlines())
 
 
+MANY_ADDITIONS = 6
+
+
 def _policy_lines(text):
     """(section heading, [sentences]) for each line of the rules, that is from the first "## " heading on; a list
     number or bullet is not part of a sentence, so a renumbered policy reads the same."""
@@ -397,6 +400,14 @@ def _policy_lines(text):
             section = line[3:]
         elif section is not None and line and not line.startswith('#'):
             yield section, re.split(r'(?<=[.!?]) ', re.sub(r'^(?:\d+\.|[-*]) ', '', line))
+
+
+def additions_notice_only(rows):
+    """What to say instead of the sentences when more of them are missing than an upgrade can explain; None while
+    they are few enough to show one by one. Nothing remembers a no, so a long list would come back every time."""
+    if len(rows) <= MANY_ADDITIONS:
+        return None
+    return '정책 양식의 문장 %d곳이 없습니다. 정책을 직접 쓴 것으로 보입니다.' % len(rows)
 
 
 def policy_additions(policy_text, template_text):
@@ -1147,7 +1158,11 @@ class Installer:
             return
         if not has_closing_line(text):
             self.warnings.append(CLOSING_MISSING % (POLICY_FILE, closing_line(template_text)))
-        for row in policy_additions(text, render_policy(template_text, self.layout)):
+        rows = policy_additions(text, render_policy(template_text, self.layout))
+        only = additions_notice_only(rows)
+        if only:
+            self.warnings.append('안내: %s 에 %s' % (POLICY_FILE, only))
+        for row in [] if only else rows:
             place = ADDITION_PLACE[row['where']]
             self.warnings.append(ADDITION_NOTICE % POLICY_FILE + '「## %s」 절, %s: %s' % (
                 row['section'], place % row['anchor'] if row['anchor'] else place, row['text']))

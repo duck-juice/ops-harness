@@ -8,11 +8,12 @@ import re
 from pathlib import Path
 
 from handoff_io import atomic_write, file_lock
-from harness_paths import resolved
+from harness_paths import canonical, resolved
 
 NAME = 'LESSONS.md'
 MAX_BYTES = 1024 * 1024
 DECISIONS = 'DECISIONS.md'
+HUB = 'hub'  # the name the evidence carries for the hub's own work
 DATE = r'\d{4}-\d{2}-\d{2}'
 LINE = re.compile(r'- (L-\d+) \| (후보\*?|적용 ' + DATE + r'|거절(?: ' + DATE + r')?) \| (\d+)회 \| (.+?) \| (?=' + DATE + r' [^"|]+ ")(.+)\Z')
 START = DATE + r' [^"|]+? "|(?:지킴|어김|물음) ' + DATE + r'|넣을 곳 '
@@ -22,10 +23,12 @@ PART = re.compile(r'(?:(?P<date>' + DATE + r') (?P<project>[^"|]+?) "(?P<quote>.
 GAP = re.compile(r'[\s|/,]*')
 TEXT = {
     'ko': {'head': '제안 %s: %s', 'evidence': '근거: ', 'place': '넣을 곳: ', 'policy': '허브 정책 "배운 규칙"',
-           'ask': '넣을까요? (네 / 고쳐서 / 아니요)', 'out': '제안 %s(빼기): %s', 'broken': '적용 %s, 어김 %s',
+           'ask': '넣을까요? (네 / 고쳐서 / 아니요)', 'unknown': '정하지 않음(근거의 프로젝트를 알 수 없음)',
+           'which': '어느 프로젝트의 규칙인가요? (프로젝트 이름 / 아니요)', 'out': '제안 %s(빼기): %s', 'broken': '적용 %s, 어김 %s',
            'where': '있는 곳: ', 'drop': '뺄까요? (네 / 고쳐서 / 아니요)'},
     'en': {'head': 'Proposal %s: %s', 'evidence': 'Evidence: ', 'place': 'Where it goes: ', 'policy': '"Learned rules" in the hub policy',
-           'ask': 'Shall I add it? (yes / with changes / no)', 'out': 'Proposal %s (removal): %s', 'broken': 'applied %s, broken %s',
+           'ask': 'Shall I add it? (yes / with changes / no)', 'unknown': 'not decided (the project in the evidence is not known)',
+           'which': 'Which project is this rule for? (project name / no)', 'out': 'Proposal %s (removal): %s', 'broken': 'applied %s, broken %s',
            'where': 'Where it is: ', 'drop': 'Shall I remove it? (yes / with changes / no)'},
 }
 
@@ -49,8 +52,8 @@ class Lesson:
                 self.place = part['place'].strip()
             at = GAP.match(rest, part.end()).end()
         self.applied = valid_date(self.status.split()[1]) if self.status.startswith('적용') else None
-        self.times = len({(date, project) for date, project, _ in self.evidence})
-        self.projects = {project for _, project, _ in self.evidence}
+        self.times = len({(date, canonical(project)) for date, project, _ in self.evidence})
+        self.projects = {canonical(project) for _, project, _ in self.evidence}
         self.count_differs = int(count) != self.times
         self.asked = max(self.marks['물음'], default='')
         self.broken = [day for day in self.marks['어김'] if self.applied and day > self.applied]
@@ -85,24 +88,40 @@ class Lesson:
         """Asked and still open. Answering changes the status or the date after it."""
         return bool(self.asked) and (self.asked > self.applied if self.applied else self.status.startswith('후보'))
 
+    def place_for(self, projects):
+        """Where an approved rule would go: (project or None, is the hub policy). (None, False): nobody can tell.
+
+        The hub policy, which every project reads, takes a rule only on a positive sign: evidence that says `hub`,
+        or two registered projects. A name that is not registered says nothing about where the rule belongs."""
+        registered = {canonical(name): name for name in (self.projects - {HUB} if projects is None else projects)}
+        known = [registered[name] for name in self.projects if name in registered]
+        if len(known) >= 2:
+            return None, True
+        if any(name not in registered and name != HUB for name in self.projects):
+            return None, False
+        if HUB in self.projects and HUB not in registered:
+            return None, True
+        return known[0], False
+
+    def project_place(self, project):
+        """The place written on the line, when it is this project's decisions or one of its runbooks."""
+        written = re.fullmatch(r'(.+?) (%s|runbooks/[^/]+\.md)' % re.escape(DECISIONS), self.place or '')
+        return self.place if written and canonical(written[1]) == canonical(project) else project + ' ' + DECISIONS
+
     def proposal(self, lang, projects=None):
-        """The four lines. projects: the registered names; None takes every name in the evidence for one."""
+        """The four lines. projects: the registered names; None takes every name but `hub` in the evidence for one."""
         words = TEXT[lang]
-        # What one project met stays with that project (its runbook, else its decisions); the same thing in two
-        # projects belongs to the policy. A name that is no project, such as the hub's own work, does too.
-        one = next(iter(self.projects)) if len(self.projects) == 1 else None
         if self.applied and not (self.widens() and len(self.broken) < 2):
             return '\n'.join((words['out'] % (self.id, self.rule),
                               words['evidence'] + words['broken'] % (self.applied, ', '.join(self.broken)),
-                              words['where'] + (self.place if self.place and one else words['policy']), words['drop']))
-        place = words['policy']
-        if one and self.place:
-            place = self.place
-        elif one and (projects is None or one in projects):
-            place = one + ' ' + DECISIONS
+                              words['where'] + (self.place if self.place and len(self.projects) == 1 else words['policy']),
+                              words['drop']))
+        # What one project met stays with that project; the same thing in two projects belongs to the policy.
+        project, policy = self.place_for(projects)
+        place = words['policy'] if policy else self.project_place(project) if project else words['unknown']
         return '\n'.join((words['head'] % (self.id, self.rule),
                           words['evidence'] + ' / '.join('%s %s "%s"' % item for item in self.evidence),
-                          words['place'] + place, words['ask']))
+                          words['place'] + place, words['ask'] if policy or project else words['which']))
 
 
 def valid_date(text):

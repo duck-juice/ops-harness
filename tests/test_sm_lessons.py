@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import layout_fixture as lf
 from sm_support import hub, hub_doc, run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,9 +161,45 @@ class Tool(unittest.TestCase):
 
     def test_the_tool_sends_only_a_registered_projects_rule_to_its_decisions(self):
         self.ledger.write_text('- L-0001 | 후보* | 1회 | r | 2030-01-02 alpha "a"\n'
-                               '- L-0002 | 후보* | 1회 | r | 2030-01-02 nobody "a"\n', encoding='utf-8')
+                               '- L-0002 | 후보* | 1회 | r | 2030-01-02 hub "a"\n', encoding='utf-8')
         self.assertIn('\n넣을 곳: alpha DECISIONS.md\n', self.propose().stdout)
         self.assertIn('"배운 규칙"', self.propose().stdout)
+
+    def asked(self, line, lang='ko'):
+        """The last two lines the tool shows for this one line of the ledger: the place and the question."""
+        self.ledger.write_text(line + '\n', encoding='utf-8')
+        return self.propose(lang).stdout.splitlines()[2:]
+
+    def assert_asks_which_project(self, line):
+        self.assertEqual(self.asked(line), ['넣을 곳: 정하지 않음(근거의 프로젝트를 알 수 없음)',
+                                            '어느 프로젝트의 규칙인가요? (프로젝트 이름 / 아니요)'], line)
+        self.assertEqual(self.asked(line, 'en'), ['Where it goes: not decided (the project in the evidence is not known)',
+                                                  'Which project is this rule for? (project name / no)'], line)
+
+    def test_a_name_in_another_spelling_is_the_same_project(self):
+        line = '- L-0001 | 후보* | 1회 | r | 2030-01-02 Alpha "a"'
+        self.assertEqual(self.asked(line)[0], '넣을 곳: alpha DECISIONS.md')
+        twice = '- L-0001 | 후보 | 2회 | r | 2030-01-02 alpha "a" / 2030-01-03 Alpha "b"'
+        self.assertEqual(self.asked(twice)[0], '넣을 곳: alpha DECISIONS.md')
+
+    def test_a_folder_path_is_not_taken_for_the_hub(self):
+        self.assert_asks_which_project('- L-0001 | 후보* | 1회 | r | 2030-01-02 work/alpha "a"')
+
+    def test_a_renamed_project_is_not_taken_for_the_hub(self):
+        self.assert_asks_which_project('- L-0001 | 후보* | 1회 | r | 2030-01-02 former-name "a"')
+        self.assert_asks_which_project('- L-0001 | 후보 | 2회 | r | 2030-01-02 alpha "a" / 2030-01-03 former-name "b"')
+
+    def test_without_a_readable_registry_no_place_is_chosen(self):
+        lf.registry_path(self.root).write_text('{broken', encoding='utf-8')
+        self.assert_asks_which_project('- L-0001 | 후보* | 1회 | r | 2030-01-02 alpha "a"')
+        self.assertIn('"배운 규칙"', self.asked('- L-0001 | 후보* | 1회 | r | 2030-01-02 hub "a"')[0])
+
+    def test_one_projects_line_takes_only_its_runbook_or_decisions(self):
+        line = '- L-0001 | 후보* | 1회 | r | 2030-01-02 alpha "a" | 넣을 곳 '
+        for written in ('허브 정책', '허브 정책 "배운 규칙"', 'beta DECISIONS.md', 'alpha AGENTS.md', 'AGENTS.md'):
+            self.assertEqual(self.asked(line + written)[0], '넣을 곳: alpha DECISIONS.md', written)
+        for written in ('alpha runbooks/x.md', 'alpha DECISIONS.md'):
+            self.assertEqual(self.asked(line + written)[0], '넣을 곳: ' + written)
 
     def test_the_mark_is_today(self):
         self.ledger.write_text('- L-0001 | 후보* | 1회 | r | 2020-01-02 alpha "a"\n', encoding='utf-8')

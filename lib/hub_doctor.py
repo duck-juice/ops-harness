@@ -189,7 +189,7 @@ def _document_size(root, layout, registry):
     if not found:
         return 'pass', 'every handoff document looked at is within 80%% of the %d byte limit' % MAX_BODY_BYTES
     found.sort(key=lambda row: not row[0])
-    warning = ' 결정 문서는 가득 차면 이 프로젝트를 열 수 없게 됩니다(옮기는 도구가 없습니다).' if found[0][0] else ''
+    warning = ' 결정 문서는 가득 차면 결정을 더 적을 수 없게 됩니다(옮기는 도구가 없습니다).' if found[0][0] else ''
     shown = ', '.join(label for _, label in found[:MAX_NAMES])
     if len(found) > MAX_NAMES:
         shown += ' 외 %d개' % (len(found) - MAX_NAMES)

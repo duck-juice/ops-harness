@@ -47,7 +47,7 @@ If `executor`, `layout` or `core` is `fail`, fix that first. The other items can
 | `setup` | `warn` means the first setup is not finished: offer the setup skill. `fail` means the setup state file cannot be read. Ask the user whether setup was finished, and write it anew with `../../bin/ops setup --complete --confirmed "<one-line summary>"` if it was, or with `--later` if not. Do not edit the file by hand |
 | `projects` | The folder of a registered project is not at its place. Ask the user whether it was moved or deleted, or sits on a disk that is not connected. Do not make the folder instead. A person fixes the path in the registry |
 | `handoff` | A hub handoff document is missing. Running `../../bin/init` again makes only what is missing. If a symlink or a folder sits at that place, ask the user what it is |
-| `doc-size` | A handoff document is over 80% of the size that can be read and written. Tell the user the documents named in `reason`. Say the decisions document first: once it is full the project can no longer be opened, and no tool moves its records. Do not shorten or delete a document yourself. Report a full archive (`CONTEXT.archive.md`, `SESSION_LOG.archive.md`) the same way |
+| `doc-size` | A handoff document is over 80% of the size that can be read and written. Tell the user the documents named in `reason`. Say the decisions document first: once it is full no more decisions can be written, and no tool moves its records (a document written past the limit by hand cannot be opened). Do not shorten or delete a document yourself. Report a full archive (`CONTEXT.archive.md`, `SESSION_LOG.archive.md`) the same way |
 | `entry` | If the `ops` link at the hub root is missing, `../../bin/init` makes it. If something else is there, `init` does not replace it, so the user moves it and then runs it again. If `CLAUDE.md` does not lead to the policy file, say that Claude Code may not read the hub policy |
 | `skill-links` | The skill links differ from the ledger. Show what would change with `../../bin/gen-skill-links --dry-run`, and after confirmation run it without `--dry-run` |
 | `deny-journal` | A run that was writing the read-deny rules was interrupted. While its journal is there `../../bin/ops gen-deny` refuses to run, and no command repairs it by itself. Say that the user has to check that the settings files named in `gen-deny.pending.json` in the ledger folder are whole, and settle it. The agent neither opens nor deletes the journal |
@@ -72,4 +72,4 @@ The core does not update itself. If the user wants it, do the following in order
 - Do not make up a cause that is not in `reason`. If you do not know, say so.
 - Do not write that something was fixed when it was not fixed or not done.
 
-<!-- translated-from: SKILL.ko.md sha256:f8a04553bb015984 -->
+<!-- translated-from: SKILL.ko.md sha256:d870c897a5a3eb1f -->

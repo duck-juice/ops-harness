@@ -26,6 +26,7 @@ jobs:
         target:
           - {os: ubuntu-24.04, python: '3.9'}
           - {os: ubuntu-latest, python: '3.12'}
+          - {os: ubuntu-latest, python: '3.14'}
           - {os: macos-latest, python: '3.9'}
         layout: [default, legacy]
     steps:

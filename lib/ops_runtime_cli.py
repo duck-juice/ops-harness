@@ -12,16 +12,17 @@ try:
         RegistryInvalid, RoutingProjection, RuntimeFailure, SCHEMA_VERSION, StrictRegistryLoader,
         UsageError, hub_layout, validate_confirmation)
 except ImportError:
-    known = {'bootstrap','context','read','status','scan','gen-deny','self-check','verify','setup','add-unit','doctor'}
+    known = {'bootstrap','context','read','status','scan','gen-deny','self-check','verify','setup','add-unit','link-skills','doctor'}
     command = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in known else None
     sys.stdout.write(json.dumps({'schema_version':'2.0','command':command,'error':{'code':'E_INTERNAL','message':'runtime core or dependencies unavailable'}}, separators=(',',':'))+'\n')
     raise SystemExit(70)
 
-COMMANDS = {'bootstrap', 'context', 'read', 'status', 'scan', 'gen-deny', 'self-check', 'verify', 'setup', 'add-unit', 'doctor'}
+COMMANDS = {'bootstrap', 'context', 'read', 'status', 'scan', 'gen-deny', 'self-check', 'verify', 'setup', 'add-unit', 'link-skills', 'doctor'}
 # A blank --confirmed is judged by ASCII whitespace only, the same rule bin/ops applies before Python starts.
 ASCII_SPACE = ' \t\n\v\f\r'
 HANDLERS = {'status':'portfolio_status', 'scan':'scan_registry', 'gen-deny':'gen_deny', 'self-check':'harness_checks', 'verify':'harness_verify',
-            'setup':'setup_state', 'add-unit':'registry_add', 'doctor':'hub_doctor'}
+            'setup':'setup_state', 'add-unit':'registry_add', 'link-skills':'project_links',
+            'doctor':'hub_doctor'}
 
 
 def _error(command, code, message, revision=None, data=None):
@@ -51,7 +52,7 @@ def parse_args(argv):
     command, args = argv[0], list(argv[1:])
     result = {'json':False}
     positional = {'bootstrap':0, 'context':1, 'read':2, 'status':0, 'scan':0, 'gen-deny':0, 'self-check':0, 'verify':0,
-                  'setup':0, 'add-unit':0, 'doctor':0}[command]
+                  'setup':0, 'add-unit':0, 'link-skills':0, 'doctor':0}[command]
     if command == 'status':
         result['view'] = 'list'
         if args and args[0] == 'show':
@@ -75,10 +76,11 @@ def parse_args(argv):
         'bootstrap':{}, 'context':{'--confirm-high':1},
         'read':{'--confirm-high':1, '--section':1},
         'status':{'--confirm-high':1, '--summary':0} if result.get('view') == 'show' else {'--all':0},
-        'scan':{'--log':0}, 'gen-deny':{}, 'self-check':{'--record-policy-snapshot':1},
+        'scan':{'--log':0}, 'gen-deny':{'--dry-run':0, '--remove':0, '--user-settings':0, '--confirmed':1}, 'self-check':{'--record-policy-snapshot':1},
         'verify':{'--core':0, '--all':0, '--env-contract':0, '--policy-file':1, '--project':1, '--scan':0, '--confirmed':1},
         'setup':{'--complete':0, '--later':0, '--confirmed':1},
         'add-unit':{'--confirmed':1, '--dry-run':0, '--scaffold':0},
+        'link-skills':{'--project':1, '--all':0, '--remove':0, '--dry-run':0, '--confirmed':1},
         'doctor':{},
     }[command]
     seen = set()
@@ -118,9 +120,23 @@ def parse_args(argv):
         result['mode'] = mode
     if command == 'add-unit' and not result.get('dry_run') and _confirmed_blank(result):
         raise UsageError('add-unit requires --confirmed')
+    if command == 'link-skills':
+        if result.get('all') and (result.get('project') or not result.get('remove')):
+            raise UsageError('--all goes with --remove and no --project')
+        if not result.get('dry_run'):
+            if _confirmed_blank(result):
+                raise UsageError('link-skills requires --confirmed')
+            if not (result.get('project') or result.get('all')):
+                raise UsageError('link-skills requires --project (or --remove --all)')
+    if command == 'gen-deny':
+        if result.get('remove') and result.get('user_settings'):
+            raise UsageError('--remove and --user-settings are mutually exclusive')
+        outside = result.get('remove') or result.get('user_settings')
+        if outside and not result.get('dry_run') and _confirmed_blank(result):
+            raise UsageError('this gen-deny mode requires --confirmed')
     # The whole --confirmed rule (setup_state.check_confirmed) runs here, before the hub or registry is read,
     # so a bad value is a usage error (2) whatever else is wrong. bin/ops filters only part of it first.
-    if command in ('setup', 'add-unit') and 'confirmed' in result:
+    if command in ('setup', 'add-unit', 'link-skills', 'gen-deny') and 'confirmed' in result:
         from setup_state import check_confirmed  # only these two commands load the setup modules
         result['confirmed'] = check_confirmed(result['confirmed'])
     return command, result

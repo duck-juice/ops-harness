@@ -25,7 +25,9 @@ HUB_HANDOFF_DOCS = ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
 # when needed, so a missing one is not a fault.
 ARCHIVE_DOCS = ('CONTEXT.archive.md', 'SESSION_LOG.archive.md')
 ROOT_FILES = ('AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
-HUB_HANDOFF_NAMES = r'(?:CONTEXT|DECISIONS|SESSION_LOG)(?:\.archive|-archive(?:-[A-Za-z0-9_-]+)?)?\.md'
+# A full archive is put aside under a number, 001 to 999, and its name goes on with the newest text.
+NUMBERED_ARCHIVE = r'(?:CONTEXT|SESSION_LOG)\.archive\.(?!000)[0-9]{3}\.md'
+HUB_HANDOFF_NAMES = r'(?:(?:CONTEXT|DECISIONS|SESSION_LOG)(?:\.archive|-archive(?:-[A-Za-z0-9_-]+)?)?\.md|' + NUMBERED_ARCHIVE + ')'
 MAX_LAYOUT_BYTES = 8192
 STATE_REFERENCE = '{state_dir}'
 
@@ -51,6 +53,8 @@ OUTPUTS = {
     'deny_pending': ('ledger_dir', 'gen-deny.pending.json'),
     'deny_lock': ('ledger_dir', 'gen-deny.lock'),
     'skill_links': ('ledger_dir', 'skill-links.json'),
+    'project_links': ('ledger_dir', 'project-links.json'),
+    'project_links_lock': ('ledger_dir', 'project-links.lock'),
     'setup_state': ('ledger_dir', 'setup.json'),
     'setup_lock': ('ledger_dir', 'setup.lock'),
     'registry_lock': ('ledger_dir', 'registry.lock'),

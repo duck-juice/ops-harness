@@ -12,6 +12,7 @@ from harness_paths import resolved
 
 NAME = 'LESSONS.md'
 MAX_BYTES = 1024 * 1024
+DECISIONS = 'DECISIONS.md'
 DATE = r'\d{4}-\d{2}-\d{2}'
 LINE = re.compile(r'- (L-\d+) \| (후보\*?|적용 ' + DATE + r'|거절(?: ' + DATE + r')?) \| (\d+)회 \| (.+?) \| (?=' + DATE + r' [^"|]+ ")(.+)\Z')
 START = DATE + r' [^"|]+? "|(?:지킴|어김|물음) ' + DATE + r'|넣을 곳 '
@@ -49,6 +50,7 @@ class Lesson:
             at = GAP.match(rest, part.end()).end()
         self.applied = valid_date(self.status.split()[1]) if self.status.startswith('적용') else None
         self.times = len({(date, project) for date, project, _ in self.evidence})
+        self.projects = {project for _, project, _ in self.evidence}
         self.count_differs = int(count) != self.times
         self.asked = max(self.marks['물음'], default='')
         self.broken = [day for day in self.marks['어김'] if self.applied and day > self.applied]
@@ -58,15 +60,22 @@ class Lesson:
         return int(self.id[2:])
 
     def rank(self):
-        """Which kind of proposal this line could be: 0 broken rule, 1 told to keep, 2 seen again, None nothing."""
+        """Which kind of proposal this line could be: 0 broken rule, 1 told to keep, 2 seen again or met by a second
+        project, None nothing."""
         if self.applied:
-            return 0 if len(self.broken) >= 2 else None
+            return 0 if len(self.broken) >= 2 else 2 if self.widens() else None
         if self.status == '후보*':
             return 1
         return 2 if self.status == '후보' and self.times >= 2 else None
 
+    def widens(self):
+        """A rule kept in one project's decisions that a second project has met: the hub is asked about anew."""
+        return bool(self.applied) and len(self.projects) >= 2 and (self.place or '').endswith(DECISIONS)
+
     def last(self):
-        return max(self.broken if self.applied else [date for date, _, _ in self.evidence])
+        if self.applied and len(self.broken) >= 2 or self.applied and not self.widens():
+            return max(self.broken, default='')
+        return max(date for date, _, _ in self.evidence)
 
     def due(self):
         """Never asked, or it happened again on a later day than the last time it was asked."""
@@ -76,17 +85,24 @@ class Lesson:
         """Asked and still open. Answering changes the status or the date after it."""
         return bool(self.asked) and (self.asked > self.applied if self.applied else self.status.startswith('후보'))
 
-    def proposal(self, lang):
+    def proposal(self, lang, projects=None):
+        """The four lines. projects: the registered names; None takes every name in the evidence for one."""
         words = TEXT[lang]
-        if self.applied:
+        # What one project met stays with that project (its runbook, else its decisions); the same thing in two
+        # projects belongs to the policy. A name that is no project, such as the hub's own work, does too.
+        one = next(iter(self.projects)) if len(self.projects) == 1 else None
+        if self.applied and not (self.widens() and len(self.broken) < 2):
             return '\n'.join((words['out'] % (self.id, self.rule),
                               words['evidence'] + words['broken'] % (self.applied, ', '.join(self.broken)),
-                              words['where'] + words['policy'], words['drop']))
-        # A runbook holds what one project met; the same thing in two projects belongs to the policy.
-        one = len({project for _, project, _ in self.evidence}) == 1
+                              words['where'] + (self.place if self.place and one else words['policy']), words['drop']))
+        place = words['policy']
+        if one and self.place:
+            place = self.place
+        elif one and (projects is None or one in projects):
+            place = one + ' ' + DECISIONS
         return '\n'.join((words['head'] % (self.id, self.rule),
                           words['evidence'] + ' / '.join('%s %s "%s"' % item for item in self.evidence),
-                          words['place'] + (self.place if self.place and one else words['policy']), words['ask']))
+                          words['place'] + place, words['ask']))
 
 
 def valid_date(text):

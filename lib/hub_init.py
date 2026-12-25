@@ -62,6 +62,7 @@ CLOSING_SAID = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     r'(?:묻지|물어\s*보?지|확인(?:을)?\s*받지)\s*(?:않|말)|without asking|(?:do not|don\'t) ask'))
 # A line that turns the rule around. Only recording is looked at: the shipped line says itself not to write names.
 CLOSING_DENIED = re.compile(r'(?:기록(?:을|를)?\s*(?:하지|남기지)|남기지)\s*(?:않|말)|'
+                            r'(?:기록하면|남기면|기록해서는?|남겨서는?)\s*안|'
                             r'(?:never|do not|don\'t)\s+(?:record|write)\b[^.]*without asking', re.IGNORECASE)
 CLOSING_MISSING = ('%s 에 마치자는 말에 묻지 않고 기록하는 줄이 없습니다. 정책은 바꾸지 않았습니다. 사용자에게 이 줄을 보여 주고 '
                    '승인받으면 「## 인계 문서」 절에 한 문장도 빼지 말고 그대로 더하십시오: %s')
@@ -371,8 +372,72 @@ def closing_line(template_text):
 
 
 def has_closing_line(policy_text):
-    return any(all(part.search(line) for part in CLOSING_SAID) and not CLOSING_DENIED.search(line)
+    # The shipped sentences word for word are there whatever is written before or after them.
+    template = harness_layout.core_dir() / 'templates' / 'hub' / harness_layout.POLICY_FILE
+    try:
+        shipped = closing_line(template.read_text(encoding='utf-8')).lstrip('- ')
+    except (OSError, UnicodeDecodeError, StopIteration):
+        shipped = None
+    if shipped is not None and shipped in policy_text:
+        return True
+    return any(all(part.search(line) for part in CLOSING_SAID)
+               # Only the sentence that says "without asking" can turn it around.
+               and not any(CLOSING_DENIED.search(sentence) for sentence in re.split(r'(?<=[.!?])\s+', line)
+                           if CLOSING_SAID[2].search(sentence))
                for line in policy_text.splitlines())
+
+
+def _policy_lines(text):
+    """(section heading, [sentences]) for each line of the rules, that is from the first "## " heading on; a list
+    number or bullet is not part of a sentence, so a renumbered policy reads the same."""
+    section = None
+    for line in text.splitlines():
+        line = ' '.join(line.split())
+        if line.startswith('## '):
+            section = line[3:]
+        elif section is not None and line and not line.startswith('#'):
+            yield section, re.split(r'(?<=[.!?]) ', re.sub(r'^(?:\d+\.|[-*]) ', '', line))
+
+
+def policy_additions(policy_text, template_text):
+    """The sentences of the shipped template that the policy does not have word for word, each with its place:
+    [{section, where, anchor, text}]. where is after_sentence or before_sentence (in the line that has the anchor),
+    new_line (after that line) or section_end (no anchor). The closing line is judged by has_closing_line: a hub
+    that says it in its own words is not told about it here, and one that does not say it is told elsewhere."""
+    have = ' '.join(policy_text.split())
+    try:
+        closing = next(iter(_policy_lines('## x\n' + closing_line(template_text))))[1]
+    except StopIteration:  # a template without that line
+        closing = None
+    rows, section, last = [], None, None
+    for name, sentences in _policy_lines(template_text):
+        if name != section:
+            section, last = name, None
+        if closing and sentences == closing and (closing[0] not in have or not has_closing_line(policy_text)):
+            continue
+        there = [sentence in have for sentence in sentences]
+        if not any(there):
+            rows.append(dict(section=name, where='new_line' if last else 'section_end', anchor=last,
+                             text=' '.join(sentences)))
+            continue
+        index = 0
+        while index < len(sentences):
+            end = index
+            while end < len(sentences) and not there[end]:
+                end += 1
+            if end > index:
+                where, anchor = (('after_sentence', sentences[index - 1]) if index
+                                 else ('before_sentence', sentences[end]))
+                rows.append(dict(section=name, where=where, anchor=anchor, text=' '.join(sentences[index:end])))
+            index = end + 1
+        last = [sentence for sentence, found in zip(sentences, there) if found][-1]
+    return rows
+
+
+ADDITION_PLACE = {'after_sentence': '「%s」 문장 바로 뒤에', 'before_sentence': '「%s」 문장 바로 앞에',
+                  'new_line': '「%s」 문장이 있는 줄 다음에 새 줄로', 'section_end': '절 끝에 새 줄로'}
+ADDITION_NOTICE = ('안내: %s 에 정책 양식의 권장 문장이 없습니다. 정책은 바꾸지 않았고, 같은 뜻을 이미 적어 두었으면 '
+                   '그대로 두어도 됩니다. 넣으려면 사용자에게 보여 주고 승인받아 글자 그대로 더하십시오. ')
 
 
 def render_policy(template_text, layout):
@@ -1082,6 +1147,10 @@ class Installer:
             return
         if not has_closing_line(text):
             self.warnings.append(CLOSING_MISSING % (POLICY_FILE, closing_line(template_text)))
+        for row in policy_additions(text, render_policy(template_text, self.layout)):
+            place = ADDITION_PLACE[row['where']]
+            self.warnings.append(ADDITION_NOTICE % POLICY_FILE + '「## %s」 절, %s: %s' % (
+                row['section'], place % row['anchor'] if row['anchor'] else place, row['text']))
 
     def step_policy(self):
         template = self._template('hub', POLICY_FILE)

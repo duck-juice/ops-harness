@@ -1,21 +1,19 @@
 """Transactions for declared handoff files, using the core's write boundary."""
 import hashlib
 import os
-import shlex
+import re
+import stat
 from pathlib import Path, PurePosixPath
 from harness_layout import POLICY_FILE, under_root
 from harness_bridge import hub_root, core_modules, HandoffSource, ConsumerFailure, error_text
 from handoff_io import file_locks, atomic_write, LockTimeout
-from handoff_transform import archive_append, end_in_text, rollover_log
-from harness_paths import canonical
+from handoff_transform import archive_append, end_in_text, first_part, parts, rollover_log
 
 # Every writer takes the document's lock before the archive's, so while we hold the document an archive lock is
 # almost always one left behind. Waiting long for it would only make the sessions behind us time out.
 ARCHIVE_WAIT_SECONDS = 1
-
-
-class NotRegistered(ConsumerFailure):
-    pass
+# Room for the title, the line that names the archive before and the mark of a move.
+HEAD_BYTES = 1000
 
 
 class ManagedTarget:
@@ -41,14 +39,19 @@ class ManagedTarget:
         relative = target.lexical_path.relative_to(self.root)
         if Path(path).is_symlink() or self.root.resolve() / relative != target.resolved_path:
             raise ConsumerFailure('symlink writer refused')
-        if not target.hub and target.relative_path not in target.unit.handoff_docs:
-            raise NotRegistered('undeclared write/archival handoff; registration is owner-managed')
+        if not target.hub and not self.core.is_handoff(target.unit, target.relative_path):
+            raise ConsumerFailure('undeclared write/archival handoff; registration is owner-managed')
         return target
 
     def read(self, path):
         target = self.validate(path)
         if not target.exists:
             return None
+        if self.core.is_decisions(target.relative_path) or self.core.archive_of(target.relative_path):
+            guard = self.core.PolicyGuard(self.root, self.registry)  # these may be longer than ops read hands out
+            if target.hub:
+                return guard.read_hub_for_tool(target.relative_path)
+            return guard.read_for_tool(target.unit.name, target.relative_path)
         source = HandoffSource(None if target.hub else target.unit.name, hub=target.hub)
         if source.client.revision != self.registry.revision:
             raise ConsumerFailure('registry changed before reread')
@@ -58,13 +61,13 @@ class ManagedTarget:
         timeout = self.config['handoff']['lock_timeout_seconds']
         return file_locks(paths or [self.path], timeout if wait is None else min(wait, timeout), self.validate)
 
-    def write(self, path, content):
+    def write(self, path, content, **new):
         if path == self.path:
             self.must_fit(content)
-        atomic_write(path, end_in_text(content), lambda: self.validate(path))
+        atomic_write(path, end_in_text(content), lambda: self.validate(path), **new)
 
     def too_long(self, content):
-        return len(end_in_text(content).encode('utf-8')) > self.core.MAX_BODY_BYTES
+        return len(end_in_text(content).encode('utf-8')) > self.core.document_limit(self.path)
 
     def must_fit(self, content):
         """Refuse a document no tool could read again, this one included. Callers that archive ask before the
@@ -74,7 +77,7 @@ class ManagedTarget:
 
     def _not_saved(self, advice):
         return 'E_BOUNDS_EXCEEDED: nothing was saved, %s would be too long to read again (at most %d bytes). %s' % (
-            self.path.name, self.core.MAX_BODY_BYTES, advice)
+            self.path.name, self.core.document_limit(self.path), advice)
 
     def basis(self):
         policy = self.core.read_hub_bytes(self.root, self.registry, POLICY_FILE, policy=True)
@@ -87,16 +90,90 @@ class ManagedTarget:
 
     def archive(self, content, original, moved, title, wait=None):
         """Add moved to the archive. Caller holds the document's lock and writes content, the document without
-        moved, only after this returned: archive first, so interruptions never lose text."""
+        moved, only after this returned: archive first, so interruptions never lose text.
+
+        A full archive is put aside under the next number and its name goes on with the new text. So this name and
+        what the registry says of it stay right for good, earlier versions included.
+        """
         archive = self.archive_path()
         with self.lock([archive], wait):
-            old = self.read(archive)
+            old = self._finish_putting_aside(archive, self.read(archive), title)
             token = hashlib.sha256((str(self.path) + '\n' + (original or '') + '\0' + moved + '\0' + content).encode()).hexdigest()
-            updated = archive_append(old, moved, title, token)
-            if updated != old:
-                if self.too_long(updated):  # it could never be read or added to again
-                    raise self.core.BoundsExceeded('archive has no room')
+            pieces = parts(moved, self.core.MAX_BODY_BYTES - HEAD_BYTES)
+            for number, piece in enumerate(pieces, 1):
+                mark = token if len(pieces) == 1 else '%s part %d' % (token, number)
+                updated = archive_append(old, piece, title, mark)
+                if updated == old:
+                    continue
+                while len(updated.encode('utf-8')) > self.core.MAX_BODY_BYTES:
+                    old = self._put_aside(archive, old, title)
+                    updated = archive_append(old, piece, title, mark)
                 self.write(archive, updated)
+                old = end_in_text(updated)
+
+    def _aside(self, archive, number):
+        return archive.with_name('%s.%03d.md' % (archive.stem, number))
+
+    def _closed(self, path):
+        """Whether the registry keeps this name from the unit. Asked before the disk, so that a number that was passed
+        over does not tell whether a denied file is there."""
+        try:
+            self.core.resolve_handoff_target(self.root, self.registry, path,
+                                             expected_unit=None if self.target.hub else self.target.unit.name)
+        except self.core.RuntimeFailure:
+            return True
+        return False
+
+    def _last_aside(self, archive):
+        """The highest number in use, 0 for none."""
+        name = re.compile(re.escape(archive.stem) + r'\.([0-9]{3})\.md', re.IGNORECASE)
+        found = {int(match.group(1)) for match in map(name.fullmatch, os.listdir(str(archive.parent))) if match}
+        return next((n for n in sorted(found - {0}, reverse=True) if not self._closed(self._aside(archive, n))), 0)
+
+    def _put_aside(self, archive, text, title):
+        """Copy the archive to the next number and shorten it to what the copy does not have; returns what it is now.
+
+        The copy is read back before the archive gives anything up. A text longer than one file may be, which earlier
+        versions could write, loses its first part to the number, cut between two records.
+        """
+        for number in range(self._last_aside(archive) + 1, 1000):
+            aside = self._aside(archive, number)
+            if not self._closed(aside) and not os.path.lexists(str(aside)):
+                break
+        else:
+            raise ConsumerFailure('no number up to 999 is free for a full archive')
+        copy = end_in_text(first_part(text, self.core.MAX_BODY_BYTES))
+        self.write(aside, copy, mode=stat.S_IMODE(archive.stat().st_mode))
+        if self.read(aside) != copy:
+            raise ConsumerFailure('the copy of the full archive reads differently')
+        return self._go_on_after(archive, aside, text, copy, title)
+
+    def _go_on_after(self, archive, aside, text, copy, title):
+        text = self._head(aside, text, title) + text[len(copy):]
+        self.write(archive, text)
+        return end_in_text(text)
+
+    @staticmethod
+    def _head(aside, text, title):
+        first = text.split('\n', 1)[0]
+        if not first.startswith('# ') or len(first.encode('utf-8')) > HEAD_BYTES // 2:
+            first = '# ' + title
+        return '%s\n\n> 앞선 보관: %s\n' % (first, aside.name)
+
+    def _finish_putting_aside(self, archive, text, title):
+        """A session killed after it wrote the copy and before it shortened the archive left the same text in both.
+        The next one finds the archive beginning with the newest copy and goes on from there."""
+        number = 0 if text is None else self._last_aside(archive)
+        if not number:
+            return text
+        aside = self._aside(archive, number)
+        try:
+            copy = self.read(aside) if aside.stat().st_size <= len(text.encode('utf-8')) else None
+        except (OSError, ConsumerFailure, self.core.RuntimeFailure):
+            return text  # not one of ours, and nothing is lost by leaving both
+        if not copy or not text.startswith(copy) or text.startswith(self._head(aside, text, title)):
+            return text
+        return self._go_on_after(archive, aside, text, copy, title)
 
     def save(self, content, whole, original, moved, title):
         """Write the document under the lock the caller holds; returns warnings.
@@ -122,12 +199,8 @@ class ManagedTarget:
     def _stays(self, exc):
         """One line: what was not moved, why, and what to do about it."""
         archive, reason = self.archive_path().name, error_text(exc)
-        if isinstance(exc, NotRegistered):
-            why = '%s is not registered. To move it, %s' % (archive, self._register(archive))
-        elif isinstance(exc, LockTimeout):
-            why = '.%s.lock is there. If no session on any computer is writing, delete that lock file' % archive
-        elif 'E_BOUNDS_EXCEEDED' in reason:
-            why = '%s has no room for it (at most %d bytes). %s' % (archive, self.core.MAX_BODY_BYTES, self._start_a_new_one())
+        if isinstance(exc, LockTimeout):
+            why = str(exc)
         elif 'E_POLICY_BLOCKED' in reason:
             why = ('%s must not be read or is not a plain file (E_POLICY_BLOCKED). Do not open, rename or move it; '
                    'ask the user what to do' % archive)
@@ -135,43 +208,10 @@ class ManagedTarget:
             why = '%s cannot be used (%s). Nothing in it was changed; ask the user what to do with it' % (archive, reason)
         return 'old text stays in %s: %s' % (self.path.name, why)
 
-    def _registered_as(self, name):
-        """What handoff_docs calls a document beside this one."""
-        return str(PurePosixPath(self.target.relative_path).with_name(name))
-
     def _register(self, name):
         return 'add "%s" to handoff_docs of unit "%s" in %s' % (
-            self._registered_as(name), self.target.unit.name, self.core.hub_layout(self.root).rel('registry'))
-
-    def _start_a_new_one(self):
-        """How to put a full archive aside. mv -n: the same line may be followed twice, or by two sessions."""
-        archive, new = self.archive_path(), self._free_name()
-        try:
-            size = archive.stat().st_size
-        except OSError:  # there is none to put aside
-            return 'What has to move is more than one archive can hold; ask the user to move part of it by hand'
-        if new is None:
-            return 'No free name to put it aside was found; ask the user what to do'
-        advice = 'To start a new one, run `mv -n %s %s`' % (shlex.quote(str(archive)), shlex.quote(str(new)))
-        if size > self.core.MAX_BODY_BYTES:
-            return advice + '. The old one is already too long for ops read, under any name'
-        return advice if self.target.hub else '%s, then %s so that it can still be read' % (advice, self._register(new.name))
-
-    def _free_name(self):
-        """The first archive name that is not on disk, not registered and not closed to this tool. A closed name is
-        passed over whether it is there or not."""
-        registered = [] if self.target.hub else [canonical(name) for name in self.target.unit.handoff_docs]
-        for number in range(1, 100):
-            path = self.path.with_name('%s-archive-%d.md' % (self.path.stem, number))
-            if os.path.lexists(path) or canonical(self._registered_as(path.name)) in registered:
-                continue
-            try:
-                self.core.resolve_handoff_target(self.root, self.registry, path,
-                                                 expected_unit=None if self.target.hub else self.target.unit.name)
-            except self.core.RuntimeFailure:
-                continue
-            return path
-        return None
+            PurePosixPath(self.target.relative_path).with_name(name), self.target.unit.name,
+            self.core.hub_layout(self.root).rel('registry'))
 
     def _shorten(self, content):
         """How to make room in a document that nothing more can be moved out of."""

@@ -182,6 +182,13 @@ If an error comes, do not work around it; explain what it means.
 
 If it failed because the registry changed in the meantime, get the current list again with `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops bootstrap --json` and start over from `--dry-run`. For a lock error, try again after a moment. If it repeats, another run that holds the lock is still alive, so do not delete the lock file (`registry.lock` in the ledger of the state folder); tell the user. The same goes when marking done (`/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops setup --complete`) or later (`--later`) in step 6 fails with `setup state is being written by another run`.
 
+What the registration response lists under `data.ask` writes outside the hub, so the user decides. For an item without `show_with`, only tell its `why`. For each of the others run its `show_with` command first (prefix `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" `, `--json` before the other options) and tell the user what would be written where; on a yes run it again with `--confirmed "<the user's words>"` in place of `--dry-run`. If the user declines, do not ask again.
+
+- `project-links`: links the opening and closing skills into the project's `.agents/skills` and adds one line to that repository's `.git/info/exclude`. Without these links a wrap-up by an agent opened in that folder (Codex) may leave no record. They are not made for a `high` project.
+- `deny-rules`: writes read-deny rules into the agent's user settings. They stop the read tool, the built-in search tool and `cat`, not `grep -r`, `rg` or a script run in the shell. Say too that `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" ops gen-deny --json --remove --confirmed "<the user's words>"` takes them out. A `gen-deny` without approval does not write to the user settings, so after adding a project or a path that must not be read, show it the same way and ask again.
+
+Use the same `deny-rules` steps when the user only said what must not be read and the path is settled after `add-unit` has run.
+
 ### 5. The first record
 
 Leave the result of setup in the hub handoff documents with the same tools as the closer. The place is the path for each file that `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" sm-handoff-target <hub root> --hub` prints.

@@ -5,7 +5,7 @@ import json
 import os
 import unittest
 from record_support import ARCHIVES, Base, DEFAULT_DOCS, LIMIT, RECORD, tag
-from sm_support import days_ago, hub_doc, LOG, ops, registry, registry_path, run, run_many, unit, write_config
+from sm_support import days_ago, LOG, registry, run, run_many, unit, write_config
 
 
 class ArchiveUnavailable(Base):
@@ -22,9 +22,9 @@ class ArchiveUnavailable(Base):
                                                      json.dumps({'append': {'next': ['- [ ] ' + mark]}}))),
         ]
 
-    def each(self, prepare, expect, declared=True):
+    def each(self, prepare, expect):
         """prepare(archive) breaks it; two records in a row are saved, old text stays, the archive is as it was."""
-        self.declare(*(ARCHIVES if declared else []))
+        self.declare()
         for path, old, write in self.writers:
             with self.subTest(document=path.name):
                 archive = path.with_name(path.stem + '.archive.md')
@@ -45,33 +45,6 @@ class ArchiveUnavailable(Base):
             return (os.readlink(path) if path.is_symlink() else None, path.read_bytes()) if os.path.lexists(path) else None
         state.before = state()
         return state
-
-    def test_not_registered(self):
-        name = registry_path(self.root).relative_to(self.root).as_posix()
-        self.each(self.watch, ['not registered', 'add "', '" to handoff_docs of unit "alpha" in ' + name], declared=False)
-
-    def test_not_registered_but_there(self):
-        def prepare(archive):
-            archive.write_text('KEPT BY HAND\n')
-            return self.watch(archive)
-        self.each(prepare, ['not registered'], declared=False)
-
-    def test_full(self):
-        def prepare(archive):
-            archive.write_text('x' * (LIMIT + 1))
-            return self.watch(archive)
-        self.each(prepare, ['no room', 'mv -n ', 'too long for ops read'])
-        # Nothing makes such an archive readable again, so registering its new name is not offered as if it did.
-        result = self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1))
-        self.assertNotIn('handoff_docs', self.warning(result))
-
-    def test_would_become_too_long_to_read(self):
-        def prepare(archive):
-            archive.write_text('x' * (LIMIT - 20) + '\n')
-            return self.watch(archive)
-        self.each(prepare, ['no room', 'mv -n ', 'to handoff_docs of unit "alpha"'])
-        for name in ARCHIVES:
-            self.assertEqual(ops(self.root, 'read', 'alpha', name, '--json').returncode, 0)
 
     def test_lock_left_by_another_computer(self):
         def prepare(archive):
@@ -105,19 +78,9 @@ class ArchiveUnavailable(Base):
             return self.watch(archive)
         self.each(prepare, ['must not be read', 'E_POLICY_BLOCKED', 'Do not open, rename or move it', 'ask the user'])
         line = self.warning(self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1)))
-        for told in ('Repair', 'move it away', 'mv ', 'handoff_docs'):
+        for told in ('Repair', 'move it away', 'handoff_docs'):
             self.assertNotIn(told, line)
         self.assertNotIn('DENIED-CANARY', self.log.read_text() + self.context.read_text())
-
-    def test_hub_archive_full(self):
-        log = hub_doc(self.root, 'SESSION_LOG.md')
-        log.write_text(self.log.read_text())
-        archive = log.with_name('SESSION_LOG.archive.md')
-        archive.write_text('x' * (LIMIT + 1))
-        result = self.ok(run(self.root, 'sm-logblock', log, '--agent', 'claude', stdin=RECORD % 1))
-        self.assertIn('no room', self.warning(result))
-        self.assertIn(tag(1), log.read_text())
-        self.assertIn('OLD-2', log.read_text())
 
     def test_left_archive_lock_does_not_use_up_the_time_of_other_sessions(self):
         # The default wait for a lock is 10 seconds: whoever holds the document must not spend it on the archive.
@@ -162,11 +125,12 @@ class NotSaved(Base):
         self.log.write_text('# SESSION LOG\n' + 'x' * (LIMIT - 300 - len(old.encode())) + '\n\n' + old[:-1])
         write_config(self.root, 'handoff:\n  session_log_max_lines: 100\n')
         self.assertTrue(LIMIT - 700 < self.log.stat().st_size <= LIMIT, self.log.stat().st_size)
+        registry(self.root, [unit('alpha', handoff_docs=DEFAULT_DOCS, do_not_read=['alpha/*.archive.md'])])
         result = self.refuse()
         self.assertIn('E_BOUNDS_EXCEEDED', result.stderr)
-        self.assertIn('add "SESSION_LOG.archive.md" to handoff_docs', result.stderr)
-        # The advice works: once the archive is registered the same record is saved and the log is short again.
-        self.declare('SESSION_LOG.archive.md')
+        self.assertIn('SESSION_LOG.archive.md must not be read', result.stderr)
+        # Once the archive may be used the same record is saved and the log is short again.
+        self.declare()
         self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1))
         text, archived = self.log.read_text(), self.log.with_name('SESSION_LOG.archive.md').read_text()
         self.assertIn(tag(1), text)

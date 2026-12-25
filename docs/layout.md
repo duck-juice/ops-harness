@@ -57,6 +57,8 @@ Each kind of file the core writes into the state folder has a fixed location (`O
 
 The two locks (`setup_lock`, `registry_lock`) are kernel locks (`flock`). A lock file is made if missing, is never deleted, and its contents mean nothing. A lock is released when the process holding it ends (a forced kill included), so a leftover lock file does not block the next run, and another run fails with `E_INTERNAL` (exit code 70) only while a live writer holds it. If a lock file is something other than a regular file, such as a symlink, a hard link or a directory, nothing is written and the run fails.
 
+`deny_lock` and the lock files beside the documents the write tools change (`.SESSION_LOG.md.lock` and so on) are held while the file is there and removed at the end. The program that made one also holds a kernel lock on it, so the next program can tell that a killed one left it and takes it over. A lock file is left alone, and named in the error, when it was made on another computer or in another container, when its content cannot be read, or on a disk without kernel locks.
+
 The registry itself (the `registry` key) is outside the state folder, and `ops add-unit` is the only thing in the core that writes it. The setup state file is also written by `init`; since `init` has to run without PyYAML, it writes the same format directly.
 
 ## File syntax
@@ -104,7 +106,9 @@ The protection has three layers.
 
 1. **At registration.** The `reserved` of `StrictRegistryLoader(path, *, reserved)` and `validate_registry(source, *, reserved)` is a required keyword argument with no default. Leaving it out, or giving `None` or a string, fails closed with `TypeError`. If a unit's `primary_path` equals a reserved path or is its ancestor or descendant (compared after NFC and case folding), the result is `E_REGISTRY_INVALID` (4) with "harness cannot be a unit". A path that resolves to the hub root itself (`.`) is refused too. The standard entry is `load_hub_registry(hub_root)`.
 2. **At read and write.** `PolicyGuard.validate_path` checks whether the resolved unit root equals a reserved path, is inside one or is above one, and checks the target only for equalling a reserved path or being inside one. It also blocks a path that equals, is inside or is above the resolved real path of a reserved path. A hit is `PolicyBlocked` ("handoff path is reserved"). This closes the way around through a unit folder symlinked to `state` or to the core.
-3. **Hub handoff documents.** They are read only through a separate branch outside the checks above. The relative path must match the name pattern of `hub_handoff_dir/` followed by `CONTEXT`, `DECISIONS` or `SESSION_LOG` (and the `.archive` and `-archive-…` variants) and `.md`, and the real path must be inside `<hub root>/<hub_handoff_dir>`.
+3. **Hub handoff documents.** They are read only through a separate branch outside the checks above. The relative path must match the name pattern of `hub_handoff_dir/` followed by `CONTEXT`, `DECISIONS` or `SESSION_LOG` (and the `.archive` and `-archive-…` variants) and `.md`, and the real path must be inside `<hub root>/<hub_handoff_dir>`. A numbered archive (`SESSION_LOG.archive.001.md`) is read only when it is a file of its own (not a symlink or a hard link).
+4. **Archives of registered documents.** When `CONTEXT.md` or `SESSION_LOG.md` is in `handoff_docs`, the `.archive.md` and the `.archive.001.md` to `.archive.999.md` in the same folder are read and written without being registered themselves. One is blocked when the document, its newest archive or the file itself is blocked, and symlinks and hard links are refused. The document list of `ops context` shows the ones that exist. Any other name (`DECISIONS.archive.md` and so on) has to be registered to be read.
+5. **Size.** One read hands out at most 200,000 bytes. A `DECISIONS.md` that is a file of its own is read up to 4 MiB to hand out one decision (`--section D-0001`), and a read that asks for all of it is refused. The write tools stop before a document passes its limit.
 
 The other protections are unchanged.
 
@@ -170,4 +174,4 @@ This gives `run/executor`, `run/ledger`, `run/REGISTRY.md` and so on.
 
 Tests pick a layout with `OPS_TEST_LAYOUT=default|legacy`. `default` is the default layout above, and `legacy` is an `.ops-layout` with the same keys as the hub-style example above (the schedule label is a synthetic name). `tests/run.sh` runs both layouts. Test code gets paths from the helpers in `tests/layout_fixture.py` and does not spell directory names itself.
 
-<!-- translated-from: layout.ko.md sha256:b6fe64318c2739ac -->
+<!-- translated-from: layout.ko.md sha256:b2e47d0c853b1fdb -->

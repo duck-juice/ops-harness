@@ -402,6 +402,17 @@ class ClosingLineNoticeTests(InitCase):
         self.assertIn('한 문장도 빼지 말고 그대로', shown[0])
         self.assertIn('사용자', shown[0])
 
+    def test_other_sentences_of_the_template_that_are_not_there_are_named(self):
+        policy = self.hub_with_policy(lambda text: ''.join(
+            line for line in text.splitlines(True) if 'data.recent' not in line))
+        before = policy.read_bytes()
+        value = self.init_json()
+        self.assertEqual(policy.read_bytes(), before)
+        shown = [w for w in value['warnings'] if 'data.recent' in w]
+        self.assertEqual(len(shown), 1, value['warnings'])
+        self.assertIn('시작 절차', shown[0])
+        self.assertIn('글자 그대로', shown[0])
+
     def test_other_wordings_count_and_the_opposite_does_not(self):
         said = ('- 세션을 마칠 때 기록은 묻지 않고 남긴다.', '- 작업을 끝낼 때는 물어보지 말고 바로 기록한다.',
                 '- 마치자고 하면 확인받지 않고 바로 기록한다.')

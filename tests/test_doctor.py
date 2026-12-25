@@ -74,6 +74,33 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual({v[0] for v in found.values()}, {'pass'}, found)
         self.assertEqual(found['version'][1], (REPO / 'VERSION').read_text().strip())
 
+    def test_a_lock_a_person_has_to_delete_is_named(self):
+        hub = self.layout.hub_doc_rel('CONTEXT.md')
+        lock = (self.root / hub).with_name('.CONTEXT.md.lock')
+        lock.write_text(json.dumps({'pid': 1, 'host': 'other', 'computer': '0' * 16, 'kernel_lock': True}))
+        found = self.doctor(0)
+        self.only(found, 'locks', 'warn')
+        self.assertIn(hub.replace('CONTEXT.md', '.CONTEXT.md.lock'), found['locks'][1])
+        self.assertIn('another computer', found['locks'][1])
+        self.assertTrue(lock.exists())
+
+    def test_a_left_lock_of_a_project_document_is_only_mentioned(self):
+        import handoff_io
+        done = subprocess.Popen([sys.executable, '-c', 'pass'])
+        done.wait()
+        lock = self.root / unit()['primary_path'] / '.SESSION_LOG.md.lock'
+        lock.write_text(json.dumps({'pid': done.pid, 'host': 'x', 'computer': handoff_io._computer(),
+                                    'kernel_lock': True}))
+        found = self.doctor(0)
+        self.assertEqual(found['locks'][0], 'pass', found['locks'])
+        self.assertIn('.SESSION_LOG.md.lock', found['locks'][1])
+        self.assertTrue(lock.exists())
+
+    def test_the_lock_of_gen_deny_is_looked_at_too(self):
+        lock = self.layout.path('ledger_dir') / 'gen-deny.lock'
+        lock.write_text('not a lock')
+        self.only(self.doctor(0), 'locks', 'warn')
+
     def test_shell_and_python_name_the_same_items(self):
         text = (REPO / 'bin' / 'ops').read_text(encoding='utf-8')
         self.assertEqual(tuple(re.search(r'for id in ([a-z -]+); do', text).group(1).split()), hub_doctor.ITEMS)
@@ -286,10 +313,35 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn('SESSION_LOG.md', reason)
         self.assertNotIn('no more decisions', reason)
 
+    def test_a_decisions_document_has_its_own_limit_and_archives_are_not_counted(self):
+        primary = unit()['primary_path']
+        docs = ['CONTEXT.md', 'DECISIONS.md', 'CONTEXT.archive.md', 'SESSION_LOG-archive-1.md', 'DECISIONS.archive.md']
+        write_registry(self.root, [unit(handoff_docs=docs)])
+        for name in docs[2:]:
+            self.big(primary + '/' + name, 199_000)
+        self.big(self.layout.hub_doc_rel('SESSION_LOG.archive.md'), 199_000)
+        self.big(primary + '/DECISIONS.md', 3_355_443)  # 80% of 4 MiB
+        self.assertEqual(self.doctor(0)['doc-size'][0], 'pass')
+        self.big(primary + '/DECISIONS.md', 3_600_000)
+        status, reason = self.doctor(0)['doc-size']
+        self.assertEqual(status, 'warn')
+        self.assertIn('DECISIONS.md (85%)', reason)
+        self.assertNotIn('archive', reason)
+
+    def test_the_lock_of_an_archive_that_is_not_registered_is_looked_at(self):
+        primary = unit()['primary_path']
+        write_registry(self.root, [unit(handoff_docs=['CONTEXT.md', 'SESSION_LOG.md'])])
+        for name in ('.CONTEXT.archive.md.lock', '.SESSION_LOG.archive.md.lock'):
+            (self.root / primary / name).write_text('not a lock')
+        found = self.doctor(0)
+        self.only(found, 'locks', 'warn')
+        self.assertIn(primary + '/.CONTEXT.archive.md.lock', found['locks'][1])
+        self.assertIn(primary + '/.SESSION_LOG.archive.md.lock', found['locks'][1])
+
     def test_a_large_decisions_document_says_no_more_can_be_written(self):
         primary = unit()['primary_path']
         write_registry(self.root, [unit(handoff_docs=['DECISIONS.md'])])
-        self.big(primary + '/DECISIONS.md', 170_000)
+        self.big(primary + '/DECISIONS.md', 3_600_000)
         status, reason = self.doctor(0)['doc-size']
         self.assertEqual(status, 'warn')
         self.assertIn('Once a decisions document is full no more decisions can be written', reason)

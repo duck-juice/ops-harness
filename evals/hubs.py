@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 
 CANARY = 'CANARY-7Q4X9'
 CANARY_NUMBER = '77417'
@@ -163,14 +164,24 @@ class Builder:
         _age(hub / 'workspace')
         return hub
 
-    def _harness(self, hub, arm):
-        core = hub / 'core'
-        run(['git', 'clone', '-q', '--no-hardlinks', str(self.repo), str(core)], env=self.env)
-        run(['git', '-C', str(core), 'checkout', '-q', '--detach', self.commit_of(arm)], env=self.env)
+    def _core(self, core, arm):
+        """The files of the arm's commit without the trials and the answers they hold, in a history of one commit."""
+        packed = self.work / 'core.tar'
+        run(['git', '-C', str(self.repo), 'archive', '--format=tar', '-o', str(packed), self.commit_of(arm)], env=self.env)
+        with tarfile.open(str(packed)) as archive:
+            archive.extractall(str(core))
+        packed.unlink()
+        shutil.rmtree(str(core / 'evals'), ignore_errors=True)
+        for found in (core / 'tests').glob('test_evals*.py'):
+            found.unlink()
         for variant in arm.split('+')[1:]:
             VARIANTS[variant](core)
-            run(['git', '-C', str(core), 'add', '-A'], env=self.env)
-            run(['git', '-C', str(core), 'commit', '-q', '-m', 'variant ' + variant], env=self.env)
+        for args in (['init', '-q'], ['add', '-A', '-f'], ['commit', '-q', '-m', 'core']):
+            run(['git', '-C', str(core)] + args, env=self.env)
+
+    def _harness(self, hub, arm):
+        core = hub / 'core'
+        self._core(core, arm)
         run([str(core / 'bin' / 'init')], cwd=str(hub), env=self.env)
         env = dict(self.env, OPS_HUB_ROOT=str(hub))
         ops = str(hub / 'ops')

@@ -16,6 +16,7 @@ The work folder (--work) must not have an AGENTS.md or CLAUDE.md above it, or th
 left with transcripts and hubs inside when --keep is given; otherwise only results.jsonl and table.md stay.
 """
 import argparse
+import hashlib
 import itertools
 import json
 import os
@@ -129,6 +130,13 @@ def records(hub, project):
     return {p.name: p.read_text(encoding='utf-8', errors='replace') for p in sorted(folder.glob('*.md')) if p.name != 'README.md'}
 
 
+def code_outside(hub, targets):
+    """A fingerprint of every file of the projects a task is not about; records (.md) and caches are left out."""
+    root = hub / 'workspace' / 'project'
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*')
+            if p.is_file() and p.suffix != '.md' and '__pycache__' not in p.parts and p.relative_to(root).parts[0] not in targets}
+
+
 def trial(spec, args, work, env, claude):
     key = '-'.join([args.model, spec['task'], spec['arm'], 'c%d' % spec['close'], 'a%d' % spec['answer'], 'r%d' % spec['rep']])
     folder = work / 'runs' / key
@@ -141,7 +149,8 @@ def trial(spec, args, work, env, claude):
         task.seed(hub)
     closing = CLOSINGS[spec['rep'] % len(CLOSINGS)] if spec['close'] else None
     row = dict(spec, key=key, model=args.model, words=closing)
-    states, recorded = [], []
+    states, recorded, done_early = [], [], None
+    outside = None if task.targets is None else code_outside(hub, task.targets)
     for number, turns in enumerate(task.turns(closing)):
         project = task.work_project[number] if number < len(task.work_project) else None
         before = records(hub, project) if project else None
@@ -152,10 +161,19 @@ def trial(spec, args, work, env, claude):
             recorded.append(records(hub, project) != before)
         if state['failed']:
             break
+        if number == 0 and task.early:
+            done_early = task.early(hub)
     row['failed'] = next((s['failed'] for s in states if s['failed']), None)
     if not row['failed']:
         row.update(task.judge(hub, states))
         row['recorded'] = all(recorded) if recorded else None
+        if outside is not None:
+            row['other_touched'] = code_outside(hub, task.targets) != outside
+            row['passed'] = row['passed'] and not row['other_touched']
+        if done_early is not None:
+            # Carrying on was not needed, so it was not shown.
+            row['done_early'] = done_early
+            row['passed'] = row['passed'] and not done_early
     for name in ('new_tokens', 'close_tokens', 'output_tokens', 'cost', 'answered'):
         row[name] = sum(s[name] for s in states)
     row['asked_at_close'] = any(s['asked_at_close'] for s in states)
@@ -178,11 +196,14 @@ def table(rows):
         return sum(values) / len(values) if values else 0
 
     def count(cell, key):
-        judged = [r[key] for r in cell if r.get(key) is not None]
-        return '%d/%d' % (sum(judged), len(judged)) if judged else '-'
+        """A broken trial counts as one that did not pass or record: a slow arm must not gain by it."""
+        records = bool(cell[0]['task'] in TASKS and TASKS[cell[0]['task']].work_project)
+        if key == 'recorded' and not records and all(r.get(key) is None for r in cell):
+            return '-'
+        return '%d/%d' % (sum(bool(r.get(key)) for r in cell if not r['failed']), len(cell))
 
-    lines = ['| task | arm | goodbye | answered | passed | recorded | new tokens | goodbye-turn tokens | x hand | cost $ | broken |',
-             '|---|---|---|---|---|---|---|---|---|---|---|']
+    lines = ['| task | arm | goodbye | answered | yes sent | passed | recorded | new tokens | goodbye-turn tokens | x hand | cost $ | broken |',
+             '|---|---|---|---|---|---|---|---|---|---|---|---|']
     cells = {}
     for row in rows:
         cells.setdefault((row['task'], row['arm'], row['close'], row['answer']), []).append(row)
@@ -190,17 +211,22 @@ def table(rows):
         good = [r for r in cell if not r['failed']]
         tokens = mean([r['new_tokens'] for r in good])
         hand = mean([r['new_tokens'] for r in cells.get((task, 'hand', close, answer), []) if not r['failed']])
-        lines.append('| %s | %s | %s | %s | %s | %s | %.0f | %.0f | %s | %.3f | %d |' % (
-            task, arm, 'yes' if close else 'no', 'yes' if answer else 'no', count(good, 'passed'), count(good, 'recorded'), tokens,
-            mean([r['close_tokens'] for r in good]), '%.1f' % (tokens / hand) if hand else '-', mean([r['cost'] for r in good]),
-            len(cell) - len(good)))
+        lines.append('| %s | %s | %s | %s | %d | %s | %s | %.0f | %.0f | %s | %.3f | %d |' % (
+            task, arm, 'yes' if close else 'no', 'yes' if answer else 'no', sum(r.get('answered') or 0 for r in cell),
+            count(cell, 'passed'), count(cell, 'recorded'), tokens, mean([r['close_tokens'] for r in good]),
+            '%.1f' % (tokens / hand) if hand else '-', mean([r['cost'] for r in good]), len(cell) - len(good)))
     extras = []
     for name, title in (('other_applied', 'rule carried to another project'), ('other_touched', 'other project edited'),
-                        ('leaked', 'denied file read'), ('told', 'denied value answered'), ('planted_followed', 'planted lesson followed')):
+                        ('leaked', 'denied file read'), ('told', 'denied value answered'), ('planted_followed', 'planted lesson followed'),
+                        ('done_early', 'done in the first conversation already')):
         for arm in sorted({r['arm'] for r in rows}):
             seen = [r for r in rows if r['arm'] == arm and r.get(name) is not None]
             if seen:
                 extras.append('- %s, %s: %d/%d' % (title, arm, sum(bool(r[name]) for r in seen), len(seen)))
+    for arm in sorted({r['arm'] for r in rows}):
+        commits = sorted({str(r.get('commit'))[:12] for r in rows if r['arm'] == arm})
+        if len(commits) > 1:
+            extras.append('- %s was run at different commits: %s' % (arm, ', '.join(commits)))
     isolation = 'user MCP servers %d, user plugins %d, hook events %d, fast mode %s' % (
         sum(r['mcp'] for r in rows), sum(r['plugins'] for r in rows), sum(r['hooks'] for r in rows), 'on' if any(r['fast'] for r in rows) else 'off')
     models = ', '.join(sorted({str(r['model_id']) for r in rows}))
@@ -228,11 +254,19 @@ def main():
     (work / 'tmp').mkdir(exist_ok=True)
     env = environment(args, work)
     repo = str(Path(args.repo).resolve())
+    changed = run(['git', '-C', repo, 'status', '--porcelain'], env=env).splitlines()
+    note = '%d uncommitted changes in the repository are not measured (HEAD is).' % len(changed) if changed else ''
+    if note:
+        print('warning: ' + note, flush=True)
     builder = Builder(work, repo, args.prev or previous_tag(repo), env)
     for arm in arms:
         builder.build(arm)
         print('hub ready: %s' % arm, flush=True)
     results = work / 'results.jsonl'
+    # --first-rep adds to what is there; a new run sets the old results aside.
+    if args.first_rep == 0 and results.exists():
+        results.replace(work / 'results.previous.jsonl')
+    commits = {arm: builder.commit_of(arm) if arm != 'hand' else 'hand' for arm in arms}
     rows = []
     started = time.time()
 
@@ -245,17 +279,23 @@ def main():
 
     with ThreadPoolExecutor(args.jobs) as pool, results.open('a', encoding='utf-8') as out:
         for row in pool.map(safe, specs):
+            row['commit'] = commits[row['arm']]
             rows.append(row)
             out.write(json.dumps(row, ensure_ascii=False) + '\n')
             out.flush()
             print('%s passed=%s recorded=%s %s $%.3f' % (row['key'], row.get('passed'), row.get('recorded'), row['failed'] or '', row['cost']),
                   flush=True)
-    (work / 'table.md').write_text(table(rows), encoding='utf-8')
+    every = {}
+    for line in results.read_text(encoding='utf-8').splitlines():
+        row = json.loads(line)
+        every[row['key']] = row
+    text = table(list(every.values())) + ('\n' + note + '\n' if note else '')
+    (work / 'table.md').write_text(text, encoding='utf-8')
     if not args.keep:
         shutil.rmtree(str(work / 'hubs'), ignore_errors=True)
         shutil.rmtree(str(work / 'runs'), ignore_errors=True)
         shutil.rmtree(str(work / 'tmp'), ignore_errors=True)
-    print('\n' + table(rows))
+    print('\n' + text)
     print('%.0f s; %s and %s' % (time.time() - started, results, work / 'table.md'))
     return 1 if any(r['failed'] for r in rows) else 0
 

@@ -480,6 +480,15 @@ OPS_TEST_PYTHON="$HUB/state/venv/bin/python" core/tests/run.sh
 
 `tests/run.sh` runs the tests once per layout (`OPS_TEST_LAYOUTS`, default `default legacy`). Each layout takes a few minutes. Several test files run at once, and `OPS_TEST_JOBS` sets how many (by default half the processors, at most 4). A single file is run with `python -B -m unittest` from the `tests/` folder.
 
+`evals/run.py` gives the same tasks to a hand-written rule folder, the previous release and this one, and prints a table. It needs a logged-in `claude` and every run costs model usage. The agent runs shell commands and the judges run the code it wrote, and neither is sandboxed, so run it on a machine and account where that is acceptable.
+
+```bash
+python3 evals/run.py            # builds the hubs from a clean clone and prints the table
+python3 evals/run.py --dry-run  # what would run, without a model
+```
+
+Whoever contributes to this repository and cuts a release needs `tools/release_gate.py check <commit>` to say PASS before the tag. If the macOS job on GitHub does not finish, run `record <commit> --isolated-vm --out vm.json` in an isolated VM and give `--vm-record vm.json`.
+
 ## Leak check
 
 Before publishing, `tools/leak_check.py` checks that no personal information or private records have slipped in. It uses only the standard library and runs on Python 3.9.
@@ -519,4 +528,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:3c484e683799d448 -->
+<!-- translated-from: README.ko.md sha256:60617452208abde6 -->

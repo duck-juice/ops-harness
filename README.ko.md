@@ -480,6 +480,15 @@ OPS_TEST_PYTHON="$HUB/state/venv/bin/python" core/tests/run.sh
 
 `tests/run.sh`는 배치마다 한 번씩(`OPS_TEST_LAYOUTS`, 기본 `default legacy`) 시험을 돌립니다. 배치마다 몇 분 걸립니다. 시험 파일 여러 개를 동시에 돌리며, 개수는 `OPS_TEST_JOBS`로 정합니다(기본은 프로세서 수의 절반, 최대 4). 단일 파일은 `python -B -m unittest` 로 `tests/` 폴더에서 돌립니다.
 
+`evals/run.py`는 손 규칙 폴더, 직전 판, 새 판에 같은 과제를 시켜 표를 냅니다. 로그인한 `claude`가 필요하고 모델 비용이 듭니다. 에이전트가 셸 명령을 실행하고 판정기가 에이전트가 쓴 코드를 돌리며 샌드박스가 아니므로, 그래도 되는 기기와 계정에서 돌리십시오.
+
+```bash
+python3 evals/run.py            # 깨끗한 clone에서 허브를 만들고 표를 냄
+python3 evals/run.py --dry-run  # 모델 없이 무엇을 돌릴지 봄
+```
+
+이 저장소에 기여해 릴리스를 만드는 사람은, 태그 전에 `tools/release_gate.py check <커밋>`이 PASS여야 합니다. GitHub 맥이 끝나지 않으면 격리 VM에서 `record <커밋> --isolated-vm --out vm.json`을 돌리고 `--vm-record vm.json`을 줍니다.
+
 ## 유출 검사
 
 공개하기 전에 `tools/leak_check.py`로 개인 정보와 비공개 기록이 섞이지 않았는지 검사합니다. 표준 라이브러리만 쓰고 Python 3.9에서 돕니다.

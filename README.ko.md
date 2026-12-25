@@ -182,7 +182,7 @@ core/bin/init
 ./ops doctor
 ```
 
-첫 명령이 무엇이든 출력하면 멈추고, 코어 폴더에 직접 고친 것이 있는지 먼저 보십시오. `init`은 있는 것을 건너뛰고 빠진 스킬 링크를 더합니다(v0.1.0에서 올리면 `doctor`). 이미 있는 `AGENTS.md`는 바꾸지 않습니다. v0.3.1부터 마치자고 하면 에이전트가 묻지 않고 기록합니다. 정책에 아직 없는 한 줄은 `init`과 `doctor`가 보여 주며, 더하는 것은 직접 합니다. 플러그인도 쓰려면 그다음에 위의 설치 두 줄을 실행하십시오. 이미 플러그인을 쓰면 플러그인도 올리십시오. `claude plugin marketplace update ops-harness-hub`를 실행한 다음 `claude plugin update ops-harness-hub@ops-harness-hub`를 실행하고 Claude Code를 다시 시작합니다. 두 명령이 모두 필요합니다. `plugin update`만 실행하면 옛 버전이 최신이라고 나올 수 있습니다. 나중에 코어를 이전 버전으로 되돌릴 때는 플러그인도 `claude plugin uninstall ops-harness-hub@ops-harness-hub`로 지우십시오. 플러그인은 스킬 사본을 따로 갖고 있습니다.
+첫 명령이 무엇이든 출력하면 멈추고, 코어 폴더에 직접 고친 것이 있는지 먼저 보십시오. `init`은 있는 것을 건너뛰고 빠진 스킬 링크를 더합니다(v0.1.0에서 올리면 `doctor`). 이미 있는 `AGENTS.md`는 바꾸지 않습니다. v0.3.1부터 마치자고 하면 에이전트가 묻지 않고 기록합니다. 정책에 아직 없는 문장은 `init`과 `doctor`가 보여 주며, 더하는 것은 직접 합니다. 플러그인도 쓰려면 그다음에 위의 설치 두 줄을 실행하십시오. 이미 플러그인을 쓰면 플러그인도 올리십시오. `claude plugin marketplace update ops-harness-hub`를 실행한 다음 `claude plugin update ops-harness-hub@ops-harness-hub`를 실행하고 Claude Code를 다시 시작합니다. 두 명령이 모두 필요합니다. `plugin update`만 실행하면 옛 버전이 최신이라고 나올 수 있습니다. 나중에 코어를 이전 버전으로 되돌릴 때는 플러그인도 `claude plugin uninstall ops-harness-hub@ops-harness-hub`로 지우십시오. 플러그인은 스킬 사본을 따로 갖고 있습니다.
 
 v0.4.0부터 `ops add-unit`은 응답에서 허브 밖에 쓸 수 있는 것(프로젝트 폴더의 스킬 연결, 사용자 설정의 거부 규칙)을 물으라고 알립니다. 이미 등록한 프로젝트에는 아무것도 만들지 않습니다. 만들려면 `./ops link-skills --json --project <이름> --dry-run`으로 먼저 보십시오.
 
@@ -289,9 +289,9 @@ done
 
 | 명령 | 하는 일 |
 |---|---|
-| `ops bootstrap --json` | 앞부분에 허브 전체의 거부 영역(`data.default_deny`), 프로젝트가 따로 막은 경로(`data.do_not_read`), 프로젝트 수(`data.unit_count`), 최근에 일한 프로젝트 3건의 이름과 날짜(`data.recent`). 그 뒤에 등록된 unit의 이름, 목적, 종류, 수명주기, 민감도(`data.units`) |
+| `ops bootstrap --json` | 맨 앞에 프로젝트 수(`data.unit_count`)와 허브 전체의 거부 영역(`data.default_deny`), 이어서 프로젝트가 따로 막은 경로(`data.do_not_read`), 최근에 일한 프로젝트 3건의 이름과 날짜(`data.recent`). 그 뒤에 등록된 unit의 이름, 목적, 종류, 수명주기, 민감도(`data.units`) |
 | `ops context <unit> --json` | unit 하나의 맥락: 선언된 인계 문서 목록과 크기, unit 루트, 제약, 읽으면 안 되는 경로(`data.do_not_read`) |
-| `ops read <unit> <상대경로> --json [--section 이름]` | 선언된 인계 문서 본문(크기 상한, 경계 검사) |
+| `ops read <unit> <상대경로> --json [--section 이름]` | 선언된 인계 문서 본문(크기 상한, 경계 검사). `--section`에 결정 번호를 주면 그 번호의 결정만 줍니다 |
 | `ops status [show <unit> [--summary]] [--all]` | unit별 신호(drift, 신선도 등) |
 | `ops scan [--log]` | 등록부 보고서(`state/REGISTRY.md`) 갱신(그 자리에 스캔이 만든 보고서가 아닌 파일이 있으면 바꾸지 않고 `E_INTERNAL`로 실패)과 등록 누락 후보, 인계 문서 drift 관측 |
 | `ops gen-deny [--user-settings] [--dry-run] [--remove]` | 등록부의 거부 규칙을 에이전트 설정 파일에 생성(소유 원장과 복구 저널 포함). `--user-settings`는 사용자 설정에 쓰고, `--remove`는 만든 규칙을 걷어냄. 둘은 `--confirmed`가 필요하고 `--dry-run`은 쓰지 않고 보여 줌 |
@@ -344,7 +344,7 @@ printf '%s\n' "$unit" | ./ops add-unit --json --scaffold --confirmed "alpha 등�
 - **쓰기.** 등록부 잠금(`state/ledger/registry.lock`, 커널 잠금)을 잡고, 등록부가 그사이 바뀌지 않았는지 확인하고, `--scaffold`이면 폴더와 문서를 만든 뒤, 이전 등록부를 `state/backups/registry.prev.yaml`에 남기고, 같은 폴더의 임시 파일에 써서 원자 교체합니다(권한 유지). 교체한 등록부를 다시 읽어 확인하고 변경 원장(`state/ledger/registry-changes.log`)에 한 줄(`ts`, `action`, `name`, `primary_path`, `confirmed`, 앞뒤 sha256)을 더합니다. 잠금은 잡은 프로세스가 끝나면(강제 종료 포함) 풀립니다. 그래서 남은 잠금 파일은 다음 등록을 막지 않고, 다른 등록이 잠금을 잡고 있을 때만 `registry lock is held by another writer`(`E_INTERNAL`, 종료 코드 70)로 실패합니다. 잠금 파일은 지우지 않습니다.
 - **실패했을 때.** 교체 전에 실패하면 등록부는 바뀌지 않습니다. 교체 뒤에 실패하거나 중단되면(다시 읽기, 원장 쓰기, Ctrl+C 등) 이전 등록부로 되돌립니다. 되돌리는 동안 들어온 Ctrl+C는 되돌리기를 마친 뒤에 처리합니다. 되돌리지 못하면 오류 메시지가 그 사실을 알립니다. 이때 이전 등록부는 백업 파일에 있으니 등록부를 손으로 고치기 전에 사람이 확인하십시오. 등록부가 이전 상태로 돌아가면 이번 실행이 `--scaffold`로 만든 폴더와 문서도 거둡니다. 다만 만든 뒤 내용이 바뀐 문서와 그 때문에 비어 있지 않은 폴더는 남기고 오류 메시지(`kept what changed since this run made it: …`)에 적습니다. 등록부를 되돌리지 못했으면 만든 것은 모두 남습니다. 강제 종료(`kill -9`, 전원 차단)는 되돌리지 못합니다(`docs/next-steps.ko.md`의 알려진 한계). 새 unit 때문에 bootstrap 응답이 크기 상한을 넘게 되면 쓰지 않고 `E_BOUNDS_EXCEEDED`(5)입니다.
 - **등록부 텍스트.** 다시 직렬화하지 않고 텍스트로 끼우므로 주석과 기존 줄이 남습니다. 문자열 값은 항상 따옴표로 감쌉니다. `meta.updated`가 있으면 오늘 날짜로 바꿉니다. 텍스트로 끼울 수 있는 등록부 모양은 LF 줄 끝, 최상위 블록 매핑(최상위 키가 0열에서 시작), `units`는 블록 목록이거나 빈 `[]`입니다. 읽기는 되지만 이 모양이 아닌 등록부(CRLF 줄 끝, 항목이 있는 흐름 목록 `units: [...]` 등)는 쓰기 전에 `E_REGISTRY_INVALID`로 거절되고 메시지가 `registry text shape is not editable`로 시작합니다. 이 오류는 unit 값과 무관하므로 값을 바꿔 다시 시도하지 말고 사용자에게 알리십시오. 등록부 모양을 위와 같이 바꾸는 것은 사람이 합니다.
-- **옮길 파일.** `handoff_docs`에 `CONTEXT.md`나 `SESSION_LOG.md`가 있으면 `add-unit`은 그 옆의 `CONTEXT.archive.md`나 `SESSION_LOG.archive.md`도 선언합니다. 문서가 길어지면 닫기 도구가 옛 기록을 그리로 옮깁니다. 파일은 그때 만들어지며, 그전에는 `scan`과 `doctor`가 빠졌다고 알리지 않습니다. 거부 규칙이나 링크에 걸리는 것은 빼고 `W_ARCHIVE_NOT_DECLARED` 경고를 냅니다.
+- **옮길 파일.** `handoff_docs`에 `CONTEXT.md`나 `SESSION_LOG.md`가 있으면 `add-unit`은 그 옆의 `CONTEXT.archive.md`나 `SESSION_LOG.archive.md`도 선언합니다. 문서가 길어지면 닫기 도구가 옛 기록을 그리로 옮깁니다. 파일은 그때 만들어지며, 그전에는 `scan`과 `doctor`가 빠졌다고 알리지 않습니다. 거부 규칙이나 링크에 걸리는 것은 빼고 `W_ARCHIVE_NOT_DECLARED` 경고를 냅니다. 선언하지 않아도 닫기 도구는 이 파일을 읽고 쓰며, 가득 차면(200,000바이트) `SESSION_LOG.archive.001.md`처럼 번호를 붙여 두고 이어 갑니다. 직접 만든 같은 이름의 파일도 읽히고 이어 쓰입니다. 읽히지 않게 하려면 `do_not_read`에 적습니다.
 - **`--scaffold`.** `primary_path` 폴더가 없으면 만들고, 선언한 `handoff_docs` 가운데 `templates/project-handoff/`에 같은 이름의 템플릿이 있는 것만 없을 때 복사합니다. 있는 파일은 덮어쓰지 않습니다. 설정에서 `handoff.labels`를 바꾼 허브에서는 만드는 문서의 제목도 그 라벨로 씁니다. 심링크는 따라가지 않습니다. unit 폴더의 경로나 만들 문서 자리에 심링크가 있으면(허브 안을 가리키든 끊어졌든) 아무것도 만들지 않고 `E_POLICY_BLOCKED`(`scaffold path is a symlink`)입니다. 검사한 뒤 쓰기 전에 문서 자리가 심링크로 바뀌어도 링크를 거쳐 쓰지 않습니다(`scaffold path changed while it was made`이거나 건너뜀). `sm-*` 쓰기 도구가 심링크를 거친 문서에 쓰지 않기 때문입니다. `--scaffold` 없이 등록한 심링크 폴더는 읽기 명령이 링크를 따라 읽지만 `sm-*` 쓰기 도구로는 쓸 수 없습니다. 민감도 high인 unit은 폴더만 만듭니다(이 코어는 high 인계 문서 쓰기를 막습니다).
 - 경고 `W_MISSING_ROOT`는 폴더가 없고 `--scaffold`도 없을 때만 냅니다. 이때 등록은 합니다.
 

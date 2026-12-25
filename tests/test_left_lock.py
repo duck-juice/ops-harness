@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -54,10 +55,9 @@ class Base(unittest.TestCase):
         value.update(fields)
         return json.dumps(value) + '\n'
 
-    def leave(self, text, age=None):
+    def leave(self, text, age=90):
         self.lock.write_bytes(text if isinstance(text, bytes) else text.encode())
-        if age:
-            os.utime(self.lock, (time.time() - age,) * 2)
+        os.utime(self.lock, (time.time() - age,) * 2)
 
     def assert_taken_over(self):
         with file_lock(self.path, 2):
@@ -83,6 +83,10 @@ class TakenOver(Base):
             with self.subTest(written_by=name):
                 self.leave(text)
                 self.assert_taken_over()
+
+    def test_this_version_just_now(self):
+        self.leave(self.this_version(pid=ended_pid()), age=0)
+        self.assert_taken_over()
 
     def test_killed_between_making_and_filling_the_file(self):
         for name, text in (('empty', b''), ('zeros after a power cut', b'\0' * 90)):
@@ -133,8 +137,38 @@ class LeftAlone(Base):
                 self.assertIn('delete', self.assert_left_alone())
 
     def test_just_made(self):
-        self.leave(b'')
-        self.assert_left_alone()
+        # v0.3 wrote no more than its number and the name of the computer. In a sandbox with program numbers of its own
+        # a running program looks from outside like one that has ended, and the other way round.
+        for name, text, ages in (('empty', b'', (0, 3)), ('v0.3', self.owner(), (0, 1, 50))):
+            for age in ages:
+                with self.subTest(name, age=age):
+                    self.leave(text, age)
+                    self.assertIn('try again in a moment', self.assert_left_alone())
+
+    def test_date_in_the_future(self):
+        """The clock was set back since. By its date such a file stays new for hours or years, and nobody takes it over:
+        a person is told to look, not to wait."""
+        for name, text in (('empty', b''), ('v0.3', self.owner())):
+            with self.subTest(name):
+                self.leave(text, age=-3)  # the clocks of a network disk and of this computer
+                self.assertIn('try again in a moment', self.assert_left_alone())
+                self.leave(text, age=-3600)
+                self.assertIn('delete that file', self.assert_left_alone())
+
+    def test_old_by_its_date_but_the_owner_is_at_work(self):
+        """The clock jumped or the computer slept while a v0.3 program that cannot be seen from here had the lock."""
+        self.leave(self.owner(), age=3600)
+        def finish():
+            time.sleep(0.2)
+            self.path.write_text('WRITTEN BY v0.3\n')
+            self.lock.unlink()
+        owner = threading.Thread(target=finish)
+        owner.start()
+        try:
+            with file_lock(self.path, 5):
+                self.assertTrue(self.path.exists())
+        finally:
+            owner.join()
 
     def test_not_a_lock_of_these_tools(self):
         pid = ended_pid()
@@ -238,7 +272,7 @@ class NothingLeftBehind(Base):
                  'flushing its name': mock.patch('os.fsync', side_effect=full),
                  'stopped while locking': mock.patch.object(fcntl, 'flock', side_effect=KeyboardInterrupt)}
         for name, broken in steps.items():
-            for left in (None, self.owner()):
+            for left in (None, self.this_version(pid=ended_pid())):
                 if left and name == 'stopped while locking':
                     continue
                 with self.subTest(name, took_over=bool(left)):
@@ -252,7 +286,7 @@ class NothingLeftBehind(Base):
                         pass
 
     def test_refused_after_the_wait(self):
-        for left in (None, self.owner()):
+        for left in (None, self.this_version(pid=ended_pid())):
             with self.subTest(took_over=bool(left)):
                 if left:
                     self.leave(left)
@@ -288,7 +322,8 @@ class State(Base):
 
     def test_every_state(self):
         ended = self.this_version(pid=ended_pid())
-        for expected, text, age in (('left', self.owner(), 0), ('left', ended, 0), ('left', b'', 60), ('held', b'', 0),
+        for expected, text, age in (('left', self.owner(), 90), ('held', self.owner(), 1), ('unclear', self.owner(), -3600),
+                                    ('left', ended, 0), ('left', b'', 60), ('held', b'', 0), ('unclear', b'', -3600),
                                     ('held', self.owner(pid=os.getpid()), 0), ('unclear', self.owner(pid=os.getpid()), 3600),
                                     ('elsewhere', self.owner(host='elsewhere'), 0), ('unclear', 'FOREIGN', 0)):
             with self.subTest(expected, text=text):
@@ -363,6 +398,7 @@ class Closing(Records):
         archive = self.log.with_name('SESSION_LOG.archive.md')
         for path in (self.log, archive):
             lock_path(path).write_text(json.dumps(dict(pid=ended_pid(), host=HOST, ts='2031-03-30T00:00:00+00:00')))
+            os.utime(lock_path(path), (time.time() - 90,) * 2)
         started = time.monotonic()
         result = self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1))
         self.assertLess(time.monotonic() - started, 40)  # not after a wait

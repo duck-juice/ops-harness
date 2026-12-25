@@ -8,6 +8,7 @@ import sys
 sys.dont_write_bytecode = True
 import json  # noqa: E402
 import os  # noqa: E402
+import re  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 
@@ -24,7 +25,7 @@ from harness_config import config_missing, load_config  # noqa: E402
 from harness_verify import policy_content_results  # noqa: E402
 from hub_init import (IMPORT_PROBE, PROBE_ANSWER, closing_line, has_closing_line, policy_additions,  # noqa: E402
                       render_policy)
-from ops_runtime_core import (MAX_BODY_BYTES, PolicyGuard, RuntimeFailure, hub_layout, requires_confirmation, load_hub_registry, read_canonical_root_policy,  # noqa: E402
+from ops_runtime_core import (PolicyGuard, RuntimeFailure, document_limit, hub_layout, is_decisions, requires_confirmation, load_hub_registry, read_canonical_root_policy,  # noqa: E402
                               read_harness_input_bytes)
 
 ITEMS = ('executor', 'layout', 'core', 'registry', 'config', 'policy', 'state', 'setup', 'projects', 'handoff', 'doc-size',
@@ -181,19 +182,22 @@ def _handoff(root, layout):
 
 
 def _document_size(root, layout, registry):
-    """Handoff documents over 80% of the size the read and write tools accept. Sizes only: no body is opened."""
+    """Handoff documents over 80% of the size the tools accept for each. Sizes only: no body is opened. Archives are
+    left out: a full one is put aside under a number and the tools go on."""
     found = []  # (is a decisions document, label)
 
     def look(path, label):
+        if re.search(r'[.-]archive[.-]', os.path.basename(label)):
+            return
         try:
             info = os.stat(path)
         except OSError:
             return
-        if stat.S_ISREG(info.st_mode) and info.st_size * 5 > MAX_BODY_BYTES * 4:
-            found.append((os.path.basename(label).startswith('DECISIONS'),
-                          '%s (%d%%)' % (label, info.st_size * 100 // MAX_BODY_BYTES)))
+        limit = document_limit(label)
+        if stat.S_ISREG(info.st_mode) and info.st_size * 5 > limit * 4:
+            found.append((is_decisions(label), '%s (%d%%)' % (label, info.st_size * 100 // limit)))
 
-    for name in harness_layout.HUB_HANDOFF_DOCS + harness_layout.ARCHIVE_DOCS:
+    for name in harness_layout.HUB_HANDOFF_DOCS:
         relative = layout.hub_doc_rel(name)
         look(str(root / relative), relative)
     if registry is not None:
@@ -208,13 +212,13 @@ def _document_size(root, layout, registry):
                     continue
                 look(str(path), unit.primary_path + '/' + document)
     if not found:
-        return 'pass', 'every handoff document looked at is within 80%% of the %d byte limit' % MAX_BODY_BYTES
+        return 'pass', 'every handoff document looked at is within 80% of its size limit'
     found.sort(key=lambda row: not row[0])
     shown = ', '.join(label for _, label in found[:MAX_NAMES])
     if len(found) > MAX_NAMES:
         shown += ' and %d more' % (len(found) - MAX_NAMES)
     full = '. Once a decisions document is full no more decisions can be written (no tool moves them out)' if found[0][0] else ''
-    return 'warn', 'documents over 80%% of the %d byte limit: %s%s' % (MAX_BODY_BYTES, shown, full)
+    return 'warn', 'documents over 80%% of their size limit: %s%s' % (shown, full)
 
 
 def _locks(root, layout, registry):
@@ -243,6 +247,17 @@ def _locks(root, layout, registry):
                 except RuntimeFailure:
                     continue
                 look(path, unit.primary_path + '/' + document)
+                # The tools also lock the archive beside a record, registered or not.
+                head, slash, last = document.rpartition('/')
+                if last not in ('CONTEXT.md', 'SESSION_LOG.md'):
+                    continue
+                archive = head + slash + last[:-len('.md')] + '.archive.md'
+                if archive not in unit.handoff_docs:
+                    try:
+                        path = guard.validate_path(unit.name, archive)
+                    except RuntimeFailure:
+                        continue
+                    look(path, unit.primary_path + '/' + archive)
     deny = layout.output_rel('deny_lock')
     if os.path.lexists(root / deny):
         locks.append((root / deny, deny))

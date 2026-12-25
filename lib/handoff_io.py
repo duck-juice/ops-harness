@@ -276,8 +276,8 @@ def file_locks(paths, timeout, validate=lambda p: None):
         yield
 
 
-def atomic_write(path, content, validate=lambda: None):
-    """Same-directory unique temp + fsync + replacement; never truncate source."""
+def atomic_write(path, content, validate=lambda: None, mode=0o600):
+    """Same-directory unique temp + fsync + replacement; never truncate source. mode is for a file that is new."""
     path = Path(path)
     validate()
     if path.is_symlink():
@@ -291,7 +291,7 @@ def atomic_write(path, content, validate=lambda: None):
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(tmp, stat.S_IMODE(info.st_mode) if info else 0o600)
+        os.chmod(tmp, stat.S_IMODE(info.st_mode) if info else mode)
         validate()
         os.replace(tmp, str(path))
     finally:

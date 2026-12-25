@@ -78,8 +78,21 @@ def _hub_header(record):
     return record.id + ' [' + legacy + ']' + (separator + suffix if separator else '')
 
 
+# 유효로 시작하면 뒤에 설명이 붙어도 유효하다(`유효 — 2027년까지`). 다른 낱말(`유효하지 않음`, `유효기간 지남`)은 아니다.
+_IN_FORCE = re.compile(r'유효(?!\w)|부분 대체됨\(')
+
+
+def in_force(status):
+    return _IN_FORCE.match(status) is not None
+
+
 def decision_lines(text, hub_parser=None):
     """Effective decisions and warnings; retain remaining scope of partials."""
+    return list_decisions(text, hub_parser)[0]
+
+
+def list_decisions(text, hub_parser=None):
+    """(rows of decision_lines, how many are left out by reason). Nothing is left out without being counted."""
     if hub_parser:
         records = [(_hub_header(r), r.status, r.body, r.stub)
                    for r in hub_parser(text, 'DECISIONS.md')]
@@ -90,12 +103,17 @@ def decision_lines(text, hub_parser=None):
             m = re.search(_STATUS, block, flags=re.M)
             status = m.group(1).strip().rstrip('.') if m else None
             records.append((head, status, block, '이동됨 →' in head))
-    out = []
+    out, left = [], {}
     for head, status, body, stub in records:
-        if stub:
+        warn = '⚠' in body and not stub
+        if not stub and ((status and in_force(status)) or warn):
+            out.append((head, status or '(상태 없음)', warn))
             continue
-        warn = '⚠' in body
-        status = status or '(상태 없음)'
-        if status == '유효' or status.startswith('부분 대체됨(') or warn:
-            out.append((head, status, warn))
-    return out
+        reason = '옮겨짐' if stub else '상태 줄 없음' if not status else '대체됨' if status.startswith('대체됨') else '그 밖의 상태'
+        left[reason] = left.get(reason, 0) + 1
+    return out, left
+
+
+def left_out_text(left):
+    """'3건(대체됨 2 · 상태 줄 없음 1)', or '' when nothing was left out."""
+    return '%d건(%s)' % (sum(left.values()), ' · '.join('%s %d' % item for item in left.items())) if left else ''

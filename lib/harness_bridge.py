@@ -2,8 +2,9 @@
 
 Core modules are imported from this file's own directory (the flattened core lib). Hub root and every
 hub path come from harness_layout: OPS_HUB_ROOT or the core's parent, no PATH lookup, no upward search.
-In-process core symbols used here: hub_layout, load_hub_registry, read_hub_text, read_hub_bytes,
-extract_section, harness_config.load_config, harness_decisions.parse, portfolio_status.parse_session_log.
+In-process core symbols used here: hub_layout, load_hub_registry, read_hub_text, read_hub_bytes, PolicyGuard,
+archive_of, is_decisions, bounded_section, harness_config.load_config, harness_decisions.parse,
+portfolio_status.parse_session_log.
 """
 import argparse
 import hashlib
@@ -202,20 +203,57 @@ class HandoffSource:
         self.config = configuration(self.root)
 
     def read(self, filename, optional=False, section=None):
+        core = core_modules(self.root)[0]
+        one_decision = section and core.is_decisions(filename)  # the part is bounded, not the document
         if self.hub:
-            core = core_modules(self.root)[0]
-            self.registry.assert_unchanged()
-            text = core.read_hub_text(self.root, self.registry, self.layout.hub_doc_rel(filename))
-            if text is None:
-                if optional:
-                    return None
-                raise ConsumerFailure('hub handoff missing: ' + filename)
-            return core.extract_section(text, section) if section else text
+            text = self._read_hub(filename, optional, one_decision)
+            return core.bounded_section(filename, text, section, hub=True) if section and text is not None else text
+        entry = self._entry(filename, optional)
+        if entry is None:
+            return None
+        if entry['over_limit'] and not one_decision:
+            raise ConsumerFailure('E_BOUNDS_EXCEEDED: handoff over_limit' + (
+                core.READ_ONE_DECISION if core.is_decisions(filename) else ''))
+        data = self.client.call('read', self.target, filename, confirm_high=self.reason, section=section)
+        if data.get('unit', {}).get('name') != self.target or data.get('relative_path') != filename:
+            raise ConsumerFailure('read identity mismatch')
+        content = data.get('content')
+        if not isinstance(content, str) or type(data.get('size_bytes')) is not int:
+            raise ConsumerFailure('invalid read content')
+        return content
+
+    def decisions(self, optional=False):
+        """All of DECISIONS.md, however long it has become, for a tool that lists decisions. Never print it whole."""
+        if self.hub:
+            return self._read_hub('DECISIONS.md', optional, True)
+        if self._entry('DECISIONS.md', optional) is None:
+            return None
+        core = core_modules(self.root)[0]
+        registry = core.load_hub_registry(self.root)
+        if registry.revision != self.client.revision:
+            raise ConsumerFailure('registry changed between calls')
+        return core.PolicyGuard(self.root, registry).read_for_tool(self.target, 'DECISIONS.md', self.reason)
+
+    def _read_hub(self, filename, optional, for_tool):
+        core = core_modules(self.root)[0]
+        self.registry.assert_unchanged()
+        guard, relative = core.PolicyGuard(self.root, self.registry), self.layout.hub_doc_rel(filename)
+        text = guard.read_hub_for_tool(relative) if for_tool else guard.read_hub(relative)
+        if text is None and not optional:
+            raise ConsumerFailure('hub handoff missing: ' + filename)
+        return text
+
+    def _entry(self, filename, optional):
+        """The manifest's line about a document that is there; None for an optional one that is not."""
         if self.context['context_status'] == 'missing_root':
             if optional:
                 return None
             raise ConsumerFailure('missing_root: body unavailable')
-        entry = next((x for x in self.context['handoff_manifest'] if x['relative_path'] == filename), None)
+        manifest = {x['relative_path']: x for x in self.context['handoff_manifest']}
+        entry = manifest.get(filename)
+        archive = core_modules(self.root)[0].archive_of(filename)
+        if entry is None and not optional and archive and archive[0] in manifest:
+            return dict(exists=True, over_limit=False)  # not among the listed archives; ops read says why, or reads it
         if entry is None:
             if optional:
                 return None
@@ -224,15 +262,7 @@ class HandoffSource:
             if optional:
                 return None
             raise ConsumerFailure('handoff missing: ' + filename)
-        if entry['over_limit']:
-            raise ConsumerFailure('E_BOUNDS_EXCEEDED: handoff over_limit')
-        data = self.client.call('read', self.target, filename, confirm_high=self.reason, section=section)
-        if data.get('unit', {}).get('name') != self.target or data.get('relative_path') != filename:
-            raise ConsumerFailure('read identity mismatch')
-        content = data.get('content')
-        if not isinstance(content, str) or type(data.get('size_bytes')) is not int:
-            raise ConsumerFailure('invalid read content')
-        return content
+        return entry
 
     def basis(self):
         core = core_modules(self.root)[0]

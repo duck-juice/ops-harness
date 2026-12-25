@@ -60,6 +60,109 @@ class ProjectLinkTests(unittest.TestCase):
     def make(self, name='alpha'):
         return self.ops('--project', name, '--confirmed', 'yes, make them')['data']['projects'][0]
 
+    def moved(self, to):
+        self.make()
+        target = self.root / to
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.project.rename(target)
+        write_registry(self.root, [unit('alpha', to), unit('beta')])
+        return target
+
+    def assert_taken_back(self, project):
+        self.ops('--all', '--remove', '--confirmed', 'take them out')
+        self.assertFalse((project / '.agents').exists())
+        self.assertNotIn(LINE, (project / '.git' / 'info' / 'exclude').read_text(encoding='utf-8').splitlines())
+
+    def test_a_moved_project_is_linked_again_and_taken_back(self):
+        for to in ('renamed', 'group/renamed'):
+            with self.subTest(to=to):
+                project = self.moved(to)
+                self.assertEqual(self.make()['skipped'], [])
+                for name in (OPENER, CLOSER):
+                    self.assertTrue(self.link(name, project).exists())
+                self.assert_taken_back(project)
+                project.rename(self.project)
+                write_registry(self.root, [unit('alpha'), unit('beta')])
+
+    def test_removal_finds_a_moved_project_where_the_registry_has_it(self):
+        for to in ('renamed', 'group/renamed'):
+            with self.subTest(to=to):
+                project = self.moved(to)
+                self.assert_taken_back(project)
+                project.rename(self.project)
+                write_registry(self.root, [unit('alpha'), unit('beta')])
+
+    def test_a_folder_that_cannot_be_found_stays_in_the_ledger(self):
+        self.make()
+        self.project.rename(self.root / 'somewhere')
+        found = self.ops('--all', '--remove', '--confirmed', 'take them out')['data']['projects'][0]
+        self.assertIn('registry', found['skipped'][0]['reason'])
+        write_registry(self.root, [unit('alpha', 'somewhere'), unit('beta')])
+        self.assert_taken_back(self.root / 'somewhere')
+
+    def test_a_link_that_reads_as_ours_is_taken_as_ours(self):
+        self.make()
+        lf.output_path(self.root, 'project_links').unlink()
+        found = self.make()
+        self.assertEqual(found['skipped'], [])
+        self.assertEqual(len(found['kept']), 2)
+        # Who made the folders cannot be told any more, so only the links and the line are taken back.
+        self.ops('--all', '--remove', '--confirmed', 'take them out')
+        self.assertFalse(os.path.lexists(self.link(CLOSER)))
+        self.assertNotIn(LINE, self.exclude())
+        lf.output_path(self.root, 'project_links').unlink()
+        self.make()
+        lf.output_path(self.root, 'project_links').unlink()
+        self.ops('--all', '--remove', '--confirmed', 'take them out')
+        self.assertFalse(os.path.lexists(self.link(CLOSER)))
+
+    def test_a_high_project_is_not_linked_and_its_folder_is_not_named(self):
+        high = unit('vault', 'work/zz-hidden-path', sensitivity='high')
+        write_registry(self.root, [unit('alpha'), high])
+        (self.root / 'work' / 'zz-hidden-path').mkdir(parents=True)
+        for args in (('--dry-run',), ('--project', 'vault', '--confirmed', 'yes')):
+            done = self.ops(*args)
+            self.assertNotIn('zz-hidden', json.dumps(done))
+            row = done['data']['projects'][-1]
+            self.assertIn('high', row['skipped'][0]['reason'])
+        self.assertFalse((self.root / 'work' / 'zz-hidden-path' / '.agents').exists())
+
+    def test_a_project_raised_to_high_is_named_without_its_folder(self):
+        write_registry(self.root, [unit('alpha', 'work/zz-hidden-path')])
+        folder = self.root / 'work' / 'zz-hidden-path'
+        folder.mkdir(parents=True)
+        self.make()
+        write_registry(self.root, [unit('alpha', 'work/zz-hidden-path', sensitivity='high')])
+        self.link(CLOSER, folder).unlink()
+        found = json.loads(run_ops(self.root, 'doctor', '--json').stdout)['data']['results']
+        row = next(r for r in found if r['id'] == 'skill-links')
+        self.assertEqual(row['status'], 'warn')
+        self.assertIn('alpha', row['reason'])
+        self.assertNotIn('zz-hidden', row['reason'])
+        for args in (('--dry-run',), ('--confirmed', 'take them out')):
+            self.assertNotIn('zz-hidden', json.dumps(self.ops('--all', '--remove', *args)))
+        self.assertFalse((folder / '.agents').exists())
+
+    def test_no_link_is_made_where_the_registry_refuses_reading(self):
+        for pattern in ('alpha/.agents/**', '**/.agents/**', 'alpha/.agents/skills/' + CLOSER):
+            with self.subTest(pattern=pattern):
+                write_registry(self.root, [unit('alpha', do_not_read=[pattern]), unit('beta')])
+                found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
+                self.assertNotIn('alpha/.agents/skills/' + CLOSER, found['would_create'])
+                self.assertTrue(any('refuses' in row['reason'] for row in found['skipped']))
+
+    def test_the_preview_names_the_exclude_file_and_the_new_folders(self):
+        found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
+        self.assertEqual(found['would_create_folders'], ['alpha/.agents', 'alpha/.agents/skills'])
+        self.assertEqual(found['exclude_file'], str(self.project / '.git' / 'info' / 'exclude'))
+
+    def test_git_is_told_not_to_fetch_what_it_lacks(self):
+        from unittest import mock
+        import project_links
+        with mock.patch.object(project_links.subprocess, 'run') as run:
+            project_links._git(self.project, 'status')
+        self.assertEqual(run.call_args.kwargs['env']['GIT_NO_LAZY_FETCH'], '1')
+
     def test_dry_run_says_what_would_be_made_and_writes_nothing(self):
         found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
         self.assertEqual(found['would_create'], ['alpha/.agents/skills/' + OPENER, 'alpha/.agents/skills/' + CLOSER])

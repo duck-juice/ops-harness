@@ -16,9 +16,10 @@ import subprocess  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import harness_layout  # noqa: E402
+from harness_paths import GlobMatcher, case_insensitive_fs  # noqa: E402
 from hub_observations import atomic_bytes, json_bytes  # noqa: E402
 from ops_runtime_core import (FixedHarnessOutput, PolicyGuard, RuntimeFailure, read_harness_input_bytes,  # noqa: E402
-                              read_regular_bytes, write_harness_output)
+                              hub_layout, read_regular_bytes, requires_confirmation, write_harness_output)
 
 SKILLS = {'session-manager-opener': 'opener', 'session-manager-closer': 'closer'}
 # Where Codex looks inside a folder: the same path as the hub's default, whatever the hub's own layout says.
@@ -64,6 +65,7 @@ def _write_ledger(root, projects):
 
 def _git(folder, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env['GIT_NO_LAZY_FETCH'] = '1'  # a partial clone must not go to its remote, which can name a program
     # The repository is not ours: its configuration must not start a program (core.fsmonitor does on ls-files).
     try:
         return subprocess.run(['git', '-C', str(folder), '-c', 'core.fsmonitor=false', *args], env=env,
@@ -172,7 +174,7 @@ def _target(real_root, skill):
     return os.path.relpath(harness_layout.core_dir() / 'skills' / skill, real_root / FOLDER)
 
 
-def _plan(real_root, entry):
+def _plan(real_root, entry, refused):
     """(links to make, links already right, [(name, why not)]) for one project."""
     repository = _repository(real_root)
     make, kept, skipped = {}, {}, []
@@ -180,17 +182,27 @@ def _plan(real_root, entry):
     for name, skill in sorted(SKILLS.items()):
         path = real_root / FOLDER / name
         text = _target(real_root, skill)
-        if repository is not None and _tracked(real_root, FOLDER + '/' + name):
+        if refused(name):
+            skipped.append((name, 'the registry refuses reading there, so nothing is put there'))
+        elif repository is not None and _tracked(real_root, FOLDER + '/' + name):
             skipped.append((name, 'tracked by the repository'))
         elif not os.path.lexists(path):
             make[name] = text
-        elif path.is_symlink() and name in owned and (os.readlink(path) == owned[name]) and not path.exists():
-            make[name] = text  # this tool's own link, broken since (the hub moved)
-        elif path.is_symlink() and os.readlink(path) == text and name in owned:
-            kept[name] = text
+        elif path.is_symlink() and os.readlink(path) == text:
+            kept[name] = text  # reads as this tool would make it, so it is taken as its own
+        elif path.is_symlink() and os.readlink(path) == owned.get(name):
+            make[name] = text  # this tool's own link, out of date since (the hub or the project moved)
         else:
             skipped.append((name, 'something is already there'))
     return repository, make, kept, skipped
+
+
+def is_high(registry, name):
+    """True for a registered high unit: its folder is not named and no links are made in it."""
+    return _registered(registry, name) is not None and requires_confirmation(registry.applied_sensitivity(name))
+
+
+NOT_FOR_HIGH = 'not linked: a high project, whose documents the wrap-up tool refuses'
 
 
 def _label(primary, name):
@@ -204,22 +216,32 @@ def _link(root, registry, name, projects, dry_run):
     created = 'would_create' if dry_run else 'created'
     excluded = 'would_add_exclude' if dry_run else 'added_exclude'
     done.update({created: [], 'kept': [], excluded: []})
+    if is_high(registry, name):
+        done['skipped'].append(dict(reason=NOT_FOR_HIGH))
+        return done
     try:
         real_root = _project_root(root, registry, name, primary)
         folders = _check_folders(real_root)
         entry = projects.get(name)
-        if entry is not None and entry['path'] != primary:
+        # A ledger folder that is no longer there was moved: the links are followed to where the registry has it.
+        if entry is not None and entry['path'] != primary and os.path.isdir(Path(root) / entry['path']):
             raise Refused('the ledger made links at %s; remove them first' % entry['path'])
-        repository, make, kept, skipped = _plan(real_root, entry)
+        denied = GlobMatcher(registry.effective_denies, case_insensitive_fs(root, hub_layout(root).probe_name()))
+        repository, make, kept, skipped = _plan(real_root, entry, lambda link: denied.matches(_label(primary, link)))
         done['skipped'] = [dict(path=_label(primary, n), reason=why) for n, why in skipped]
         done['kept'] = [_label(primary, n) for n in kept]
         ours = dict(kept, **make)
+        # Links found in place but not recorded: their exclude lines were written with them.
+        adopted = bool(set(kept) - set((entry or {}).get('links', {})))
         old = (entry or {}).get('exclude', [])
         lines = _exclude_lines(repository, real_root, ours) if repository is not None and ours else []
         if dry_run:
             done[created] = [_label(primary, n) for n in sorted(make, reverse=True)]
             present = _exclude_bytes(repository[1]).decode('utf-8', 'surrogateescape').splitlines() if lines else []
             done[excluded] = [line for line in lines if line not in present]
+            done['would_create_folders'] = [primary + '/' + folder for folder in folders] if make else []
+            if done[excluded]:
+                done['exclude_file'] = str(repository[1])
             return done
         if not ours:
             return done
@@ -233,7 +255,7 @@ def _link(root, registry, name, projects, dry_run):
             added = _rewrite_exclude(repository[1], [line for line in old if line not in lines], lines)
             done[excluded] = added
             # Only lines this tool wrote are its to take out again.
-            entry['exclude'] = sorted(set(keep) | set(added))
+            entry['exclude'] = sorted(set(lines) if adopted else set(keep) | set(added))
             _write_ledger(root, projects)
         for folder in folders:
             os.mkdir(real_root / folder)
@@ -250,48 +272,97 @@ def _link(root, registry, name, projects, dry_run):
     return done
 
 
-def _unlink(root, name, projects, dry_run):
-    entry = projects[name]
-    primary = entry['path']
+def _registered(registry, name):
+    return next((unit.primary_path for unit in registry.units if unit.name == name), None)
+
+
+def _unrecorded(root, registry, name):
+    """An entry for links that are in a project's folder and read as this tool would make them, though the ledger
+    does not have them; None when there are none."""
+    primary = _registered(registry, name)
+    try:
+        real_root = _project_root(root, registry, name, primary)
+        _check_folders(real_root)
+        links = {}
+        for link, skill in SKILLS.items():
+            path = real_root / FOLDER / link
+            if path.is_symlink() and os.readlink(path) == _target(real_root, skill):
+                links[link] = os.readlink(path)
+        if not links:
+            return None
+        repository = _repository(real_root)
+        lines = _exclude_lines(repository, real_root, links) if repository is not None else []
+    except (Refused, OSError):
+        return None
+    return dict(path=primary, links=links, folders=[], exclude=lines)
+
+
+def _unlink_at(real_root, label, entry, done, removed, dry_run):
+    _check_folders(real_root)
+    for link, text in sorted(entry['links'].items()):
+        path = real_root / FOLDER / link
+        if path.is_symlink() and os.readlink(path) in (text, _target(real_root, SKILLS[link])):
+            if not dry_run:
+                os.unlink(path)
+            done[removed].append(_label(label, link))
+        elif os.path.lexists(path):
+            done['skipped'].append(dict(path=_label(label, link), reason='changed since it was made'))
+    if not dry_run:
+        for folder in sorted(entry['folders'], reverse=True):
+            try:
+                os.rmdir(real_root / folder)
+            except OSError:  # not empty, or gone
+                pass
+    repository = _repository(real_root) if entry['exclude'] else None
+    if repository is not None and not dry_run:
+        _rewrite_exclude(repository[1], entry['exclude'], [])
+
+
+def _unlink(root, registry, name, projects, entry, dry_run):
+    primary, now = entry['path'], _registered(registry, name)
     removed = 'would_remove' if dry_run else 'removed'
     done = dict(unit=name, skipped=[])
     done.update({removed: [], 'exclude_lines': list(entry['exclude'])})
-    real_root = (Path(root) / primary).resolve()
     try:
-        if os.path.isdir(real_root):
-            _check_folders(real_root)
-            for link, text in sorted(entry['links'].items()):
-                path = real_root / FOLDER / link
-                if path.is_symlink() and os.readlink(path) == text:
-                    if not dry_run:
-                        os.unlink(path)
-                    done[removed].append(_label(primary, link))
-                elif os.path.lexists(path):
-                    done['skipped'].append(dict(path=_label(primary, link), reason='changed since it was made'))
-            if not dry_run:
-                for folder in sorted(entry['folders'], reverse=True):
-                    try:
-                        os.rmdir(real_root / folder)
-                    except OSError:  # not empty, or gone
-                        pass
-            repository = _repository(real_root) if entry['exclude'] else None
-            if repository is not None and not dry_run:
-                _rewrite_exclude(repository[1], entry['exclude'], [])
-        else:
-            done['skipped'].append(dict(path=primary, reason='the project folder is gone'))
+        places = []
+        if os.path.isdir(Path(root) / primary):
+            places.append((primary, (Path(root) / primary).resolve()))
+        if now not in (None, primary):
+            try:
+                places.append((now, _project_root(root, registry, name, now)))
+            except Refused:
+                pass
+        for label, real_root in places:
+            _unlink_at(real_root, label, entry, done, removed, dry_run)
     except (Refused, OSError) as exc:
         done['skipped'].append(dict(path=primary, reason=str(exc)))
         return done  # kept in the ledger, to be tried again
-    if not dry_run:
+    # Forgotten only once the folder the registry names was seen: links in a folder moved elsewhere stay recorded.
+    if not any(now in (None, label) for label, _ in places):
+        done['skipped'].append(dict(path=now or primary, reason='the project folder is not there; if it was moved, '
+                                    'give its new place in the registry and run this again'))
+    elif not dry_run and name in projects:
         del projects[name]
         _write_ledger(root, projects)
     return done
 
 
-def problems(root):
-    """What differs from the ledger, one line each; reads only (ops doctor)."""
+def _unnamed(name, done, removed):
+    """A removal's answer for a high unit: what was taken back by link name, and no folder."""
+    done[removed] = [os.path.basename(path) for path in done[removed]]
+    done['exclude_lines'] = []
+    done['skipped'] = [dict(path=name, reason=row['reason'] if '/' not in row['reason'] else 'could not be taken back')
+                       for row in done['skipped']]
+    return done
+
+
+def problems(root, registry):
+    """What differs from the ledger, one line each; reads only (ops doctor). A folder is named only for a unit
+    known not to be high."""
     found = []
     for name, entry in sorted(read_ledger(root).items()):
+        hidden = registry is None or is_high(registry, name)
+        before = len(found)
         for link, text in sorted(entry['links'].items()):
             label = _label(entry['path'], link)
             path = os.path.join(str(root), label)
@@ -301,6 +372,8 @@ def problems(root):
                 found.append((name, 'broken ' + label))
             elif not os.path.islink(path) or os.readlink(path) != text:
                 found.append((name, label + ' was changed'))
+        if hidden and len(found) > before:
+            found[before:] = [(name, 'the links of %s differ from the ledger' % name)]
     return found
 
 
@@ -317,8 +390,11 @@ def run(hub_root, registry, config, options):
     def work():
         projects = read_ledger(root)
         if remove:
-            names = [name] if name is not None else sorted(projects)
-            return [_unlink(root, n, projects, dry_run) for n in names if n in projects]
+            names = [name] if name is not None else sorted(set(projects) | {unit.name for unit in registry.units})
+            found = [(n, projects.get(n) or _unrecorded(root, registry, n)) for n in names]
+            removed = 'would_remove' if dry_run else 'removed'
+            rows = [(n, _unlink(root, registry, n, projects, entry, dry_run)) for n, entry in found if entry]
+            return [_unnamed(n, row, removed) if is_high(registry, n) else row for n, row in rows]
         names = [name] if name is not None else [unit.name for unit in registry.units]
         return [_link(root, registry, n, projects, dry_run) for n in names]
 

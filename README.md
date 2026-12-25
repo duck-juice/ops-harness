@@ -62,6 +62,15 @@ flowchart TB
   docs -->|next session| open
 ```
 
+### Writing down each piece of work
+
+When a request changed or made a file of a unit, even by one line, the agent writes it into that unit's `CONTEXT.md` before its last answer, **without asking**. A conversation that only answered, and a unit whose sensitivity is high, are not written down. This is an instruction in the hub policy, not something code enforces. 〔Measured results〕
+
+- If the document is in a repository, the changed `CONTEXT.md` can end up in your commit, or stay modified after it.
+- With the default permissions of Claude Code, it asks for approval every time it writes. To stop that, add the allow rules `Bash(printf:*)` and `Bash(./core/bin/sm-context-write:*)`. The first one covers every command that starts with `printf`, not only this one.
+- Codex opened in a project folder does not read the hub policy, so it writes only at the wrap-up.
+- To turn it off, delete that item from the hub policy (`AGENTS.md`). `init` and `doctor` then name it as a missing sentence but do not add it.
+
 ### The read boundary
 
 `ops read` checks two things before it returns a handoff document. Approval does not open a denied area.
@@ -267,7 +276,7 @@ Open the agent **at the hub root**. The policy (`AGENTS.md`) and the skill links
 
 ## What does not work yet
 
-- If you close the window without saying you are done, the work of that session is not kept.
+- If you close the window without saying you are done, only what was written down after each piece of work is kept. Work the agent skipped writing down, the session log (`SESSION_LOG.md`) and what was learned (`LESSONS.md`) are not. Codex opened in a project folder writes only at the wrap-up, so nothing is kept.
 - Opened in a project folder, Codex does not load the hub policy and the read ban cannot be enforced. A git worktree or a fresh clone has no links, so the skills do not show there either.
 - `grep -r`, `rg` and scripts in the shell read denied files.
 - With many projects the agent may read only part of the opening answer. The policy sentence makes it read again, but finding a project from a description alone is not promised.
@@ -485,7 +494,7 @@ OPS_TEST_PYTHON="$HUB/state/venv/bin/python" core/tests/run.sh
 `evals/run.py` gives the same tasks to a hand-written rule folder, the previous release and this one, and prints a table. It needs a logged-in `claude` and every run costs model usage. The agent runs shell commands and the judges run the code it wrote, and neither is sandboxed, so run it on a machine and account where that is acceptable.
 
 ```bash
-python3 evals/run.py            # builds the hubs from a clean clone and prints the table
+python3 evals/run.py            # shows the estimated cost and asks first; --yes when nobody is there
 python3 evals/run.py --dry-run  # what would run, without a model
 ```
 
@@ -530,4 +539,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:7108fa2a1fd8ef1a -->
+<!-- translated-from: README.ko.md sha256:7b89598edc2a2504 -->

@@ -3,10 +3,14 @@
 import json
 import os
 from pathlib import Path
+import random
+import re
 import subprocess
 import tempfile
+import time
 import unittest
 from sm_support import hub, unit, run, run_many, hub_layout, write_config, BODY, CONTEXT, DECISIONS, LOG
+from handoff_transform import end_in_text
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / 'templates/project-handoff'
@@ -108,6 +112,16 @@ class NoBlankLineAtEnd(unittest.TestCase):
                     text = (self.alpha / name).read_text()
                     self.assertTrue(text.endswith(last), repr(text[-40:]))
                     self.assertIn('one', text)
+
+    def test_only_blank_lines_at_the_end_go_and_quickly(self):
+        pick = random.Random(3)
+        for _ in range(3000):
+            text = ''.join(pick.choice(['a', ' ', '\n', '\n', '\t', '\u00a0', '한']) for _ in range(pick.randint(0, 9)))
+            self.assertEqual(end_in_text(text), re.sub(r'\n[ \t\n]+\Z', '\n', text), repr(text))
+        long = 'a\n' + '\n' * 150000 + 'b  '
+        started = time.monotonic()
+        self.assertEqual((end_in_text(long), end_in_text(long + '\n' * 40000)), (long, long + '\n'))
+        self.assertLess(time.monotonic() - started, 5)  # trying from every blank line took minutes
 
     def test_preview_is_what_would_be_written(self):
         for tool, args, text in (decide(self.alpha, 'one'), context(self.alpha, 'one')):

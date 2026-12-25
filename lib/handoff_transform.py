@@ -12,7 +12,8 @@ UNCHECKED = re.compile(r'^(?:- |\* )\[ \] ')
 def end_in_text(text):
     """text without the blank lines at its end. Between two parts they separate; after the last one they are what
     `git diff --check` reports. The next part brings its own."""
-    return re.sub(r'\n[ \t\n]+\Z', '\n', text)
+    cut = text.find('\n', len(text.rstrip(' \t\n')))
+    return text if cut < 0 else text[:cut + 1]
 
 
 def sections(text):

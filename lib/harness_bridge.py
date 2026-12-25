@@ -17,6 +17,7 @@ import sys
 
 import harness_layout
 from harness_layout import LayoutError, POLICY_FILE
+from harness_paths import canonical
 
 CORE_LIB = Path(__file__).resolve().parent
 CORE_DIR = CORE_LIB.parent
@@ -55,11 +56,17 @@ def hub_root():
     return root
 
 
-def session_folder(root, path):
+def session_folder(root, path, registry, layout):
     """The folder a tool was pointed at, whatever name the hub was opened under. The path of a document in it does
-    as well; only the name is looked at, so nothing is said about whether that document exists."""
+    as well. Names decide, those in the registry included, never the disk: asking whether it is a folder would tell
+    a denied folder that is there from one that is not."""
     folder = harness_layout.under_root(root, path)
-    return folder.parent if folder.suffix == '.md' and not folder.is_dir() else folder
+    if folder.suffix != '.md':
+        return folder
+    folders = [root, root / layout.rel('hub_handoff_dir')] + [root / unit.primary_path for unit in registry.units]
+    if canonical(folder) in map(canonical, folders) or (folder.parent == root and folder.name not in harness_layout.ROOT_FILES):
+        return folder
+    return folder.parent
 
 
 def _core_module(name):

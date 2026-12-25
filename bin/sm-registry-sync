@@ -73,7 +73,7 @@ try:
     directory = Path(args.unit_dir)
     if not directory.is_absolute():
         raise ConsumerFailure('absolute existing unit directory required')
-    directory = session_folder(root, directory)
+    directory = session_folder(root, directory, registry, layout)
     # The core alone decides ownership, denies, aliases and deepest nesting.
     target = core.resolve_handoff_target(root, registry, directory / 'SESSION_LOG.md')
     if target.hub:

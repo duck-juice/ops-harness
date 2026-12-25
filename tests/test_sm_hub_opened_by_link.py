@@ -120,6 +120,35 @@ class HubOpenedByLink(unittest.TestCase):
             self.assertEqual(answers[0], answers[1])
             (self.root / 'alpha/.env.md').unlink()
 
+    def test_a_denied_folder_with_a_document_name_is_not_told_apart(self):
+        registry(self.root, [unit('alpha', do_not_read=['alpha/kept.md', 'alpha/kept.md/**'])])
+        place = self.root / 'alpha/kept.md'
+        for opened in (self.root, self.by_link):
+            paths = [opened / 'alpha/kept.md', opened / 'alpha/kept.md/x.md', opened / 'alpha/kept.md/src']
+            answers = []
+            for make in (lambda: None, lambda: place.write_text('KEPT'), lambda: place.mkdir(), lambda: place.symlink_to('gone')):
+                make()
+                answers.append([(r.returncode, r.stdout, r.stderr) for r in self.run_from(self.root, [
+                    (tool, [path, *extra], None) for path in paths for tool, *extra in (['sm-handoff-target'], ['sm-registry-sync', '--dry-run'])])])
+                if place.is_dir():
+                    place.rmdir()
+                elif os.path.lexists(place):
+                    place.unlink()
+            self.assertEqual(answers[1:], answers[:1] * 3)
+
+    def test_a_project_folder_with_a_document_name_is_a_folder(self):
+        # Told by the registry, not by the disk. An unregistered one is no way into the hub's own record either.
+        registry(self.root, [unit('alpha', handoff_docs=DOCS), unit('notes', path='box/Notes.md', handoff_docs=list(DOCS))])
+        (self.root / 'box/Notes.md/src').mkdir(parents=True)
+        (self.root / 'loose.md').mkdir()
+        for opened in (self.root, self.by_link):
+            folder = opened / 'box/Notes.md'
+            for result in self.run_from(self.root, [('sm-handoff-target', [path], None) for path in (folder, folder / 'src', folder / 'CONTEXT.md')]):
+                self.assertEqual(json.loads(result.stdout), {name: str(self.root / 'box/Notes.md' / name) for name in DOCS}, result.stderr)
+            refused, hub_work = self.run_from(self.root, [('sm-handoff-target', [opened / name], None) for name in ('loose.md', 'AGENTS.md')])
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(json.loads(hub_work.stdout)['CONTEXT.md'], str(self.root / self.handoff / 'CONTEXT.md'))
+
     def test_respelling(self):
         root = self.root
         for path in (self.by_link, self.by_parent):

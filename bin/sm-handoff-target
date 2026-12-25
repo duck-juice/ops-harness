@@ -22,7 +22,7 @@ try:
     directory = Path(args.directory)
     if not directory.is_absolute():
         raise ValueError('absolute directory required')
-    directory = session_folder(root, directory)
+    directory = session_folder(root, directory, registry, layout)
     # Hub work happens in the hub root or in the layout's hub handoff directory.
     hub_dir = root / layout.rel('hub_handoff_dir')
     if directory in (root, hub_dir) or args.hub:

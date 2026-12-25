@@ -63,6 +63,7 @@ class Growing(Decisions):
                 whole = run(self.root, 'sm-read', *source, '--path', 'DECISIONS.md')
                 self.assertEqual((whole.returncode != 0, whole.stdout), (True, ''))
                 self.assertIn('E_BOUNDS_EXCEEDED', whole.stderr)
+                self.assertIn('--section <decision ID>, or list them with sm-decisions', whole.stderr)
                 dry = self.ok(self.add(path, '--dry-run', title='DRY'))
                 self.assertIn('DRY', dry.stdout)
                 self.assertNotIn('MARK-', dry.stdout)
@@ -314,6 +315,32 @@ class Listed(Decisions):
         self.path.write_text(document(3, 0))
         self.assertNotIn('뺀 결정', self.ok(run(self.root, 'sm-decisions', 'alpha')).stderr)
         self.assertNotIn('뺀 결정', self.ok(run(self.root, 'sm-brief', 'alpha')).stdout)
+
+    def test_the_list_hands_out_no_more_than_a_read_does(self):
+        long = '긴 제목 ' * 300
+        shapes = {'many': [('결정 %d' % n, '유효') for n in range(1, 5001)], 'long titles': [(long, '유효')] * 900,
+                  'long statuses': [('결정', '부분 대체됨(→D-0001: %s)' % long)] * 900, 'one title without an end': [('가' * 100_000, '유효'), ('결정', '유효')]}
+        for name, decisions in shapes.items():
+            text = '# DECISIONS\n\n' + ''.join('## D-%04d · %s\n**상태:** %s\n\n' % (n, title, status)
+                                                for n, (title, status) in zip(range(len(decisions), 0, -1), decisions))
+            self.path.write_text(text)
+            self.hub_path.write_text(text)
+            for source in (['alpha'], ['--hub']):
+                with self.subTest(name, source=source):
+                    result = self.ok(run(self.root, 'sm-decisions', *source))
+                    self.assertLessEqual(len(result.stdout.encode()), LIMIT)
+                    lines = result.stdout.splitlines()
+                    self.assertEqual([re.search(r'D-[0-9]+', line).group() for line in lines], ['D-%04d' % n for n in range(len(decisions), len(decisions) - len(lines), -1)])
+                    missing = len(decisions) - len(lines)
+                    self.assertEqual('목록이 길어 %d건은 보이지 않음' % missing in result.stderr, missing > 0, result.stderr)
+                    self.assertEqual('길이를 줄여 보임' in result.stderr, name != 'many')
+                    self.assertLess(len(result.stderr.encode()), 2000)
+                    self.assertGreater(len(result.stdout.encode()) if missing else LIMIT, LIMIT - 1000)
+        # What fits is given as it is, whatever the length of a line.
+        self.path.write_text('# DECISIONS\n\n## D-0001 · %s\n**상태:** 유효 — %s\n' % (long, long))
+        result = self.ok(run(self.root, 'sm-decisions', 'alpha'))
+        self.assertEqual(result.stdout, 'D-0001 · %s — 유효 — %s\n' % (long.strip(), long.strip()))
+        self.assertNotIn('줄여', result.stderr)
 
     def test_every_decision_is_shown_or_counted(self):
         moved = '## D-0099 · 이동됨 → DECISIONS.archive.md\n\n'

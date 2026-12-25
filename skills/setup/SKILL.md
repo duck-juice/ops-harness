@@ -165,6 +165,13 @@ If an error comes, do not work around it; explain what it means.
 
 If it failed because the registry changed in the meantime, get the current list again with `../../bin/ops bootstrap --json` and start over from `--dry-run`. For a lock error, try again after a moment. If it repeats, another run that holds the lock is still alive, so do not delete the lock file (`registry.lock` in the ledger of the state folder); tell the user. The same goes when marking done (`../../bin/ops setup --complete`) or later (`--later`) in step 6 fails with `setup state is being written by another run`.
 
+What the registration response lists under `data.ask` writes outside the hub, so the user decides. For each item run its `show_with` command first (prefix `../../bin/`, `--json` before the other options) and tell the user what would be written where; on a yes run it again with `--confirmed "<the user's words>"` in place of `--dry-run`. If the user declines, do not ask again.
+
+- `project-links`: links the opening and closing skills into the project's `.agents/skills` and adds one line to that repository's `.git/info/exclude`. Without these links a wrap-up by an agent opened in that folder (Codex) may leave no record. They are not made for a `high` project.
+- `deny-rules`: writes read-deny rules into the agent's user settings. They stop the read tool, the built-in search tool and `cat`, not `grep -r`, `rg` or a script run in the shell. Say too that `../../bin/ops gen-deny --json --remove --confirmed "<the user's words>"` takes them out. A `gen-deny` without approval does not write to the user settings, so after adding a project or a path that must not be read, show it the same way and ask again.
+
+Use the same `deny-rules` steps when the user only said what must not be read and the path is settled after `add-unit` has run.
+
 ### 5. The first record
 
 Leave the result of setup in the hub handoff documents with the same tools as the closer. The place is the path for each file that `../../bin/sm-handoff-target <hub root> --hub` prints.
@@ -224,4 +231,4 @@ Report briefly: the check result, the folders moved (original place → new plac
 
 If the first record was skipped in step 5 because the hub has closed its families, put this in the report: "the first record could not be written; to write handoff records with this agent, its family has to be added to `handoff.agents.families` in the hub configuration (the session label rule in the core README)". Also say that the handoff record at the end of a session (the closer) cannot be written for the same reason.
 
-<!-- translated-from: SKILL.ko.md sha256:79951e25ea207e5b -->
+<!-- translated-from: SKILL.ko.md sha256:af2aa7f44c425d4b -->

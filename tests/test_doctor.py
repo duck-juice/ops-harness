@@ -283,7 +283,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(status, 'warn')
         self.assertIn('CONTEXT.md', reason)
         self.assertNotIn('SESSION_LOG.md', reason)
-        self.assertNotIn('더 적을 수 없', reason)
+        self.assertNotIn('no more decisions', reason)
 
     def test_a_large_decisions_document_says_no_more_can_be_written(self):
         primary = unit()['primary_path']
@@ -291,7 +291,8 @@ class DoctorTests(unittest.TestCase):
         self.big(primary + '/DECISIONS.md', 170_000)
         status, reason = self.doctor(0)['doc-size']
         self.assertEqual(status, 'warn')
-        self.assertIn('가득 차면 결정을 더 적을 수 없게 됩니다', reason)
+        self.assertIn('Once a decisions document is full no more decisions can be written', reason)
+        self.assertTrue(reason.isascii(), reason)  # English like the other reasons; the skill passes it on in the user's language
 
     def test_hub_documents_count_and_denied_documents_are_left_alone(self):
         primary = unit()['primary_path']

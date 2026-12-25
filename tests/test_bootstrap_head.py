@@ -134,6 +134,10 @@ class DoNotReadTests(HeadCase):
         for name in ('acme', 'cme-merger', 'second', 'drafts', 'keys'):
             self.assertNotIn(name, text)
 
+    def test_a_pattern_a_high_project_shares_is_listed_for_the_other(self):
+        self.hub([project('safe', sensitivity='high', do_not_read=['**/*.key', 'work/safe/x']), project('alpha', do_not_read=['**/*.key'])])
+        self.assertEqual(self.denied(), (['**/*.key'], 1))
+
     def test_the_list_stays_short(self):
         self.hub([project('p%03d' % i, do_not_read=['work/p%03d/some-private-folder/%s/**' % (i, 'x' * 20)]) for i in range(100)])
         listed, unlisted = self.denied()

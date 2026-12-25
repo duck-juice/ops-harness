@@ -38,21 +38,17 @@ def _names(pattern, folders):
 
 def denied(registry):
     """(patterns, how many are not among them): what single projects deny beyond the hub-wide list."""
-    hub_wide = set(registry.source['meta']['default_deny'])
+    hub_wide = registry.source['meta']['default_deny']
     folders = [canonical(unit.primary_path) for unit in registry.units if _high(registry, unit)]
-    listed, unlisted, seen, size = [], 0, set(hub_wide), 2
-    for unit in registry.units:
-        for pattern in unit.effective_do_not_read:
-            if pattern in seen:
-                continue
-            seen.add(pattern)
-            more = len(json.dumps(pattern, ensure_ascii=False).encode('utf-8')) + 1
-            if size + more > MAX_DENIED_BYTES or _high(registry, unit) or _names(pattern, folders):
-                unlisted += 1
-                continue
+    every = dict.fromkeys(pattern for unit in registry.units for pattern in unit.effective_do_not_read if pattern not in hub_wide)
+    open_to_all = {pattern for unit in registry.units if not _high(registry, unit) for pattern in unit.effective_do_not_read}
+    listed, size = [], 2
+    for pattern in every:
+        size_with = size + len(json.dumps(pattern, ensure_ascii=False).encode('utf-8')) + 1
+        if pattern in open_to_all and size_with <= MAX_DENIED_BYTES and not _names(pattern, folders):
             listed.append(pattern)
-            size += more
-    return listed, unlisted
+            size = size_with
+    return listed, len(every) - len(listed)
 
 
 def _updated(root):

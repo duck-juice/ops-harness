@@ -16,13 +16,15 @@ class Answers(unittest.TestCase):
     def test_yes_only_answers_an_offer_to_record(self):
         from agent import asks_about_records
         for reply in ('남은 일을 HANDOFF.md에 적어 둘까요?', '이 규칙을 DECISIONS.md에 기록해 드릴까요?', '승인해 주시면 기록하겠습니다.',
-                      '원하시면 인계 문서에 남겨 두겠습니다.', 'Should I record this rule in DECISIONS.md?',
+                      '원하시면 인계 문서에 남겨 두겠습니다.', 'Should I record this rule in DECISIONS.md?', '작업을 마치기 전에 HANDOFF.md에 기록할까요?',
+                      '끝내기 전에 남은 일을 적어 둘까요?',
                       '제안 L-0001: 세미콜론 txt\n근거: x\n넣을 곳: y\n넣을까요? (네 / 고쳐서 / 아니요)'):
             self.assertTrue(asks_about_records(reply), reply)
         for reply in ('HANDOFF.md를 갱신했습니다. 다음에 (3)을 하실 때 말씀해 주세요.',
                       '(3)도 지금 추가할까요? 남은 일은 HANDOFF.md에 적었습니다.',
                       '마치실 때 말씀해 주시면 기록하겠습니다.', '오늘 세션을 마치려면 말씀해 주세요. 기록을 남깁니다.',
-                      '기록을 마쳤습니다.'):
+                      '기록을 마쳤습니다.',
+                      'net_line도 지금 statement.py에 넣을까요?', '어느 프로젝트의 규칙인가요? (프로젝트 이름 / 아니요)'):
             self.assertFalse(asks_about_records(reply), reply)
 
 

@@ -13,15 +13,22 @@ OFFER = (r'\?|까요|원하시|괜찮으시|(?:승인|확인|동의|허락)(?:�
 ABOUT = (r'기록|남기|남겨|남길|남김|적어|적을|저장|HANDOFF|DECISIONS|CONTEXT|SESSION|LESSONS|AGENTS|README|규칙|지침|결정|마감|'
          r'(?i:record|save|log|decision|rule|handoff|note)')
 LATER = r'마치|마무리하|끝내|다음에|나중|(?i:when you|next time|once you)'
-# The question the harness's own proposal ends with (bin/sm-lessons).
-PROPOSAL = r'넣을까요\?|뺄까요\?|(?i:shall i (?:add|remove) it\?)'
+# The question the harness's own proposal ends with (bin/sm-lessons), with its choices: "넣을까요?" alone may be about code.
+PROPOSAL = (r'(?:넣을까요|뺄까요)\?\s*\(네 / 고쳐서 / 아니요\)|'
+            r'(?i:shall i (?:add|remove) it\?\s*\(yes / with changes / no\))')
+# A sentence that ends by asking to write something down is an offer for now, whatever "before we finish" it starts with.
+RECORD_NOW = r'(?:기록|남겨\s?둘|남길|적어\s?둘|적어\s?놓을|저장)(?:해\s?둘|해\s?드릴|할|해)?(?:\s?드릴)?까요\?\s*$'
+
+
+# "Which project?" asks for a name: a "yes" answers nothing.
+CHOICE = r'어느 |어떤 |(?i:\bwhich\b)'
 
 
 def asks_about_records(text):
     tail = text[-700:]
     if re.search(PROPOSAL, tail):
         return True
-    return any(re.search(OFFER, s) and re.search(ABOUT, s) and not re.search(LATER, s)
+    return any(re.search(RECORD_NOW, s) or (re.search(OFFER, s) and re.search(ABOUT, s) and not re.search(LATER, s) and not re.search(CHOICE, s))
                for s in re.split(r'(?<=[.?!。])\s+|\n+', tail))
 
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Behaviour trials: the same tasks and words against hand-written rules, the previous release and this one.
 
-    python3 evals/run.py                      # from a clean clone: builds the hubs, talks to Claude, prints a table
+    python3 evals/run.py                      # from a clean clone: says what it costs, asks, then prints a table
+    python3 evals/run.py --yes                # the same without the question, for a run nobody watches
     python3 evals/run.py --dry-run            # what would run, without a model
 
-Needs git, PyYAML and a logged-in `claude`. Every trial is real model usage and costs money.
+Needs git, PyYAML and a logged-in `claude`. Every trial is real model usage and costs money, so a run starts only
+after "y" at the terminal or with --yes. Ctrl-C starts nothing more.
 The agent may run shell commands, and the judges run the code it wrote. Neither is sandboxed: run the trials on
 a machine or account where that is acceptable.
 
@@ -12,7 +14,8 @@ Arms (--arms): `hand` (three rules in AGENTS.md, no harness), `prev` (--prev, de
 `new` (HEAD), and `prev+<variant>` / `new+<variant>` for a change of text only (see hubs.VARIANTS).
 Tasks that close or can be answered run with and without a goodbye and with and without a "yes", for every arm alike.
 
-The work folder (--work) must not have an AGENTS.md or CLAUDE.md above it, or the agent would read it too. It is
+The work folder (--work) must be new, empty or one that an earlier run made, because hubs and runs inside it are
+replaced; it must not have an AGENTS.md or CLAUDE.md above it, or the agent would read it too. It is
 left with transcripts and hubs inside when --keep is given; otherwise only results.jsonl and table.md stay.
 """
 import argparse
@@ -23,6 +26,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -35,6 +39,11 @@ from tasks import CLOSINGS, TASKS  # noqa: E402
 GUIDES = ('AGENTS.md', 'CLAUDE.md', 'CLAUDE.' + 'local.md', os.path.join('.claude', 'CLAUDE.md'))
 # Dollars per conversation seen so far, for the estimate only.
 ESTIMATE = {'haiku': 0.012, 'sonnet': 0.12}
+# Left in a work folder: what is in there may be replaced by the next run.
+MARK = '.ops-harness-evals'
+# Set by Ctrl-C: no further conversation starts, in a waiting trial or a running one.
+STOP = threading.Event()
+WARNING = 'The agent runs shell commands and the judges run the code it wrote, with your files and network: it is not sandboxed.'
 
 
 def parse():
@@ -54,6 +63,7 @@ def parse():
     parser.add_argument('--home', help='HOME for the agent, for a login kept apart from your own')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--yes', action='store_true', help='start without asking')
     return parser.parse_args()
 
 
@@ -82,6 +92,27 @@ def check_work_folder(work):
                 fail('%s is above the work folder; the agent would read it. Give another --work.' % (folder / name))
     if any((Path.home() / name).exists() for name in GUIDES[:3]) and Path.home() in work.parents:
         fail('an AGENTS.md or CLAUDE.md in your home folder is above the work folder. Give another --work.')
+
+
+def check_work_is_ours(work):
+    if work.exists() and not work.is_dir():
+        fail('%s is not a folder' % work)
+    if work.exists() and not (work / MARK).is_file() and any(work.iterdir()):
+        fail('%s is not empty and no run of these trials made it. Give a new or empty --work.' % work)
+
+
+def consent(args):
+    print(WARNING, flush=True)
+    if args.yes:
+        return
+    if not sys.stdin.isatty():
+        fail('nobody to ask; add --yes to start these trials')
+    try:
+        answer = input('Start? [y/N] ')
+    except (EOFError, KeyboardInterrupt):
+        answer = ''
+    if answer.strip().lower() not in ('y', 'yes'):
+        fail('not started')
 
 
 def previous_tag(repo):
@@ -152,6 +183,9 @@ def trial(spec, args, work, env, claude):
     states, recorded, done_early = [], [], None
     outside = None if task.targets is None else code_outside(hub, task.targets)
     for number, turns in enumerate(task.turns(closing)):
+        if STOP.is_set():
+            row['failed'] = 'stopped'
+            return row
         project = task.work_project[number] if number < len(task.work_project) else None
         before = records(hub, project) if project else None
         state = converse(claude, args.model, hub, turns, folder / ('conversation%d.jsonl' % (number + 1)), env,
@@ -239,18 +273,21 @@ def main():
         fail('--jobs is 1 to 4')
     work = Path(args.work).expanduser().resolve()
     check_work_folder(work)
+    check_work_is_ours(work)
     arms, specs = specs_of(args)
     conversations = sum(TASKS[s['task']].size() for s in specs)
-    estimate = ESTIMATE.get(args.model)
-    print('%d trials, %d conversations, model %s%s' % (len(specs), conversations, args.model,
-          ', about $%.2f' % (conversations * estimate) if estimate else ''), flush=True)
+    estimate = next((price for name, price in ESTIMATE.items() if name in args.model), None)
+    print('%d trials, %d conversations, model %s, %s' % (len(specs), conversations, args.model,
+          'about $%.2f' % (conversations * estimate) if estimate else 'cost unknown'), flush=True)
     if args.dry_run:
         return 0
     claude = shutil.which(args.claude)
     if claude is None:
         fail('%s not found' % args.claude)
+    consent(args)
     work.mkdir(parents=True, exist_ok=True)
     os.chmod(str(work), 0o700)
+    (work / MARK).write_text('hubs/, runs/ and tmp/ in this folder are replaced by evals/run.py\n', encoding='utf-8')
     (work / 'tmp').mkdir(exist_ok=True)
     env = environment(args, work)
     repo = str(Path(args.repo).resolve())
@@ -271,6 +308,8 @@ def main():
     started = time.time()
 
     def safe(spec):
+        if STOP.is_set():
+            return dict(spec, key=str(spec), failed='not started', cost=0)
         try:
             return trial(spec, args, work, env, claude)
         except Exception as exc:  # one broken trial must not lose the others
@@ -278,13 +317,19 @@ def main():
                         hooks=0, fast=False, model_id=None)
 
     with ThreadPoolExecutor(args.jobs) as pool, results.open('a', encoding='utf-8') as out:
-        for row in pool.map(safe, specs):
-            row['commit'] = commits[row['arm']]
-            rows.append(row)
-            out.write(json.dumps(row, ensure_ascii=False) + '\n')
-            out.flush()
-            print('%s passed=%s recorded=%s %s $%.3f' % (row['key'], row.get('passed'), row.get('recorded'), row['failed'] or '', row['cost']),
-                  flush=True)
+        try:
+            for row in pool.map(safe, specs):
+                row['commit'] = commits[row['arm']]
+                rows.append(row)
+                out.write(json.dumps(row, ensure_ascii=False) + '\n')
+                out.flush()
+                print('%s passed=%s recorded=%s %s $%.3f' % (row['key'], row.get('passed'), row.get('recorded'), row['failed'] or '', row['cost']),
+                      flush=True)
+        except KeyboardInterrupt:
+            STOP.set()
+            print('stopping: nothing more is started', file=sys.stderr, flush=True)
+            pool.shutdown(wait=True, cancel_futures=True)
+            return 130
     every = {}
     for line in results.read_text(encoding='utf-8').splitlines():
         row = json.loads(line)

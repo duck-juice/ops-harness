@@ -38,7 +38,11 @@ try:
         found = [lesson] if lesson else []
     else:
         found, notices = ledger.pending()
-    print('\n\n'.join(lesson.proposal(args.lang) for lesson in found), end='\n' if found else '')
+    try:
+        projects = {unit.name for unit in core_modules(root)[0].load_hub_registry(root).units}
+    except Exception:  # noqa: BLE001 - without the registry no name can be told to be a project
+        projects = set()
+    print('\n\n'.join(lesson.proposal(args.lang, projects) for lesson in found), end='\n' if found else '')
     if not found:
         print('제안 없음', file=sys.stderr)
     for notice in notices:

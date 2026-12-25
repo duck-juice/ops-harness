@@ -285,7 +285,7 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn('SESSION_LOG.md', reason)
         self.assertNotIn('더 적을 수 없', reason)
 
-    def test_a_large_decisions_document_says_the_project_will_not_open(self):
+    def test_a_large_decisions_document_says_no_more_can_be_written(self):
         primary = unit()['primary_path']
         write_registry(self.root, [unit(handoff_docs=['DECISIONS.md'])])
         self.big(primary + '/DECISIONS.md', 170_000)

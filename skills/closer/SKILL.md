@@ -24,7 +24,7 @@ First run `../../bin/sm-handoff-target <absolute path of the current working dir
 - Outside the hub, unregistered, default_deny, do_not_read, an escaping path, another owner or a special file is an error with **0 writes**. Do not solve a failure by making new documents in the cwd.
 - Reuse the shared `PolicyGuard.resolve_handoff_target/validate_write_path`. Do not make another matcher or registry validator, and do not register anything automatically.
 - This v2 **always blocks writing high handoff**. Do not reuse a read/context confirmation as approval to write. State the high target and the action in the SESSION_LOG this session may write, and report the limit that the high unit's own documents could not be written.
-- A unit's target documents and archives must be declared in handoff_docs. Even when a new archive is needed, the closing tools do not extend the registry. If it is not declared, leave the original, report the failure and let the owner decide the registered scope.
+- A unit's target documents must be declared in handoff_docs, and old text moves out only when the archive is declared too. The closing tools do not extend the registry. When the archive is not declared or is blocked, the record is still saved, and one warning line containing `old text stays in …` says why. Do not treat this as a failure: pass that line to the user and let the owner decide. Saving fails when the document itself cannot be written or would go over 200,000 bytes; then pass on the reason and the line to register that the error gives.
 
 ## Steps and the shared write contract
 
@@ -136,7 +136,7 @@ Check the new block with `../../bin/sm-logblock <absolute path of SESSION_LOG.md
 
 ## Registry observation and commits
 
-`../../bin/sm-registry-sync <absolute path inside a registered unit>` uses the strict v2 registry and the shared protection and ownership checks. It observes with `git --no-optional-locks` and GIT_OPTIONAL_LOCKS=0 and does not refresh the index. A git failure or an unclear answer is unknown, not clean/false. It passes on the v2 header and revision on the first line of the scan report and its registration drift as an existing record (not a measurement of now). If the header is missing or the revision differs, say unknown.
+`../../bin/sm-registry-sync <absolute path inside a registered unit>` (a folder, or a document path in it) uses the strict v2 registry and the shared protection and ownership checks. It observes with `git --no-optional-locks` and GIT_OPTIONAL_LOCKS=0 and does not refresh the index. A git failure or an unclear answer is unknown, not clean/false. It passes on the v2 header and revision on the first line of the scan report and its registration drift as an existing record (not a measurement of now). If the header is missing or the revision differs, say unknown.
 
 Do not run ops scan automatically. `--dry-run` is a compatibility option that leaves out the existing scan report, and `--lock-timeout` has no effect on a read-only observation. A normal observation is 0, an input/policy/observation failure is non-zero, and existing registration drift is 3. A registry with the legacy dirty field is a v2 schema error and is not fixed automatically.
 
@@ -169,4 +169,4 @@ Do this once, after the handoff documents are written. When the user only asks t
 
 Report briefly: where you wrote and which files changed, new decision IDs, the size of the whole context and its 4 sections, how much was archived and the warnings left, the log check, the registry observation or unknown, historical archives and other dirty files you kept, what was actually checked and what was not, and the commit and cleanup result. Do not present a failure as clean, done or checked in live use.
 
-<!-- translated-from: SKILL.ko.md sha256:3a42808f1f0c6dfc -->
+<!-- translated-from: SKILL.ko.md sha256:7a6d5fd7d7d6ab88 -->

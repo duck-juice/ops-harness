@@ -24,7 +24,7 @@ description: "사용자가 마치자고 하면(`오늘은 여기까지` 등) 바
 - 허브 밖·미등록·default_deny·do_not_read·경로 이탈·다른 소유·특수 파일은 오류이며 **쓰기 0**이다. 실패를 cwd에 새 문서를 만드는 것으로 해결하지 않는다.
 - 공용 `PolicyGuard.resolve_handoff_target/validate_write_path`를 재사용한다. 다른 matcher·registry 검증기를 만들지 않으며 자동등록하지 않는다.
 - 이번 v2는 **high handoff 쓰기를 항상 차단**한다. read/context 확인을 쓰기 승인으로 재사용하지 않는다. high 대상·행위는 현재 세션의 허용된 SESSION_LOG에 명시하고, high 자체 문서를 기록하지 못한 제한을 보고한다.
-- unit의 대상 문서·archive는 handoff_docs에 선언되어야 한다. 새 archive가 필요해도 종료 도구가 등록부를 확장하지 않는다. 선언이 없으면 원본을 남기고 실패를 보고해 소유자가 등록 범위를 결정하게 한다.
+- unit의 대상 문서는 handoff_docs에 선언되어야 하고, 옛 내용은 archive도 선언되어 있어야 옮겨진다. 종료 도구는 등록부를 확장하지 않는다. archive가 선언되지 않았거나 막혀 있어도 기록은 저장되고, `old text stays in …`이 든 경고 한 줄이 까닭과 함께 나온다. 이것은 실패로 다루지 말고 그 줄을 사용자에게 전해 소유자가 정하게 한다. 원본 자체를 쓸 수 없거나 200,000바이트를 넘게 되면 저장 실패다. 그때는 오류에 나온 까닭과 등록할 줄을 그대로 전한다.
 
 ## 실행 순서와 공통 쓰기 계약
 
@@ -136,7 +136,7 @@ append는 next·branches·questions·done을 지원한다. complete와 resolve_q
 
 ## registry 관측과 커밋
 
-`../../bin/sm-registry-sync <등록 unit 내부 절대경로>`는 엄격 v2 registry와 공용 보호/소유 판정을 사용한다. `git --no-optional-locks` 및 GIT_OPTIONAL_LOCKS=0으로 관측하고 index를 갱신하지 않는다. git 실패·불명은 unknown이며 clean/false가 아니다. 스캔 보고서 첫 줄의 v2 header·revision과 registration drift를 기존 기록(현재 실측 아님)으로 전달한다. header가 없거나 revision이 다르면 unknown을 명시한다.
+`../../bin/sm-registry-sync <등록 unit 내부 절대경로>`(폴더 대신 그 안의 문서 경로를 줘도 된다)는 엄격 v2 registry와 공용 보호/소유 판정을 사용한다. `git --no-optional-locks` 및 GIT_OPTIONAL_LOCKS=0으로 관측하고 index를 갱신하지 않는다. git 실패·불명은 unknown이며 clean/false가 아니다. 스캔 보고서 첫 줄의 v2 header·revision과 registration drift를 기존 기록(현재 실측 아님)으로 전달한다. header가 없거나 revision이 다르면 unknown을 명시한다.
 
 ops scan을 자동 실행하지 않는다. `--dry-run`은 기존 스캔 보고를 생략하는 호환 옵션이고 `--lock-timeout`은 readonly 관측에 영향을 주지 않는다. 정상 관측=0, 입력/정책/관측 실패≠0, 기존 registration drift=3이다. 레거시 dirty 필드가 있는 registry는 v2 스키마 오류이며 자동 수정하지 않는다.
 

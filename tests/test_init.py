@@ -26,6 +26,7 @@ import layout_fixture as lf  # noqa: E402  (also puts lib/ on sys.path)
 import smoke_support as ss  # noqa: E402
 import harness_layout  # noqa: E402
 import hub_init  # noqa: E402
+from test_v031_guide import POLICY_LINE, without_line  # noqa: E402
 
 REPO = lf.REPO
 HANDOFF = ('CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md')
@@ -381,6 +382,39 @@ class InstallTests(InitCase):
         done = self.run_init('--json', '--executor', sys.executable, env_extra={'OPS_HUB_ROOT': str(self.hub) + '/'})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue(self.path('registry').is_file())
+
+
+class ClosingLineNoticeTests(InitCase):
+    def hub_with_policy(self, change):
+        self.init_json()
+        policy = self.hub / harness_layout.POLICY_FILE
+        policy.write_text(change(policy.read_text(encoding='utf-8')), encoding='utf-8')
+        return policy
+
+    def test_an_upgraded_hub_is_shown_the_line_and_keeps_its_policy(self):
+        policy = self.hub_with_policy(without_line)
+        before = policy.read_bytes()
+        value = self.init_json()
+        self.assertEqual(policy.read_bytes(), before)
+        shown = [w for w in value['warnings'] if POLICY_LINE in w]
+        self.assertEqual(len(shown), 1, value['warnings'])
+        self.assertIn('AGENTS.md', shown[0])
+        self.assertIn('사용자', shown[0])
+
+    def test_a_policy_that_has_the_line_or_says_it_in_other_words_is_quiet(self):
+        variants = {
+            'as shipped': lambda text: text,
+            'reworded': lambda text: without_line(text) + '\n- 마치자고 하면 묻지 말고 바로 작업 기록을 남긴다.\n',
+            'english': lambda text: without_line(text) + '\n- When I say I am done, record the work without asking.\n',
+        }
+        self.init_json()
+        policy = self.hub / harness_layout.POLICY_FILE
+        shipped = policy.read_text(encoding='utf-8')
+        for name, change in variants.items():
+            with self.subTest(name):
+                policy.write_text(change(shipped), encoding='utf-8')
+                value = self.init_json()
+                self.assertEqual([w for w in value['warnings'] if 'sm-decision-write' in w], [], value['warnings'])
 
 
 class RefusalTests(InitCase):

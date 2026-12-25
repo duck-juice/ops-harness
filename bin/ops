@@ -11,7 +11,7 @@ fail() {
 doctor_fail() {
   local id='' sep=''
   printf '%s' '{"schema_version":"2.0","command":"doctor","data":{"results":['
-  for id in executor layout core registry config policy state setup projects handoff entry skill-links deny-journal deny-rules settings version; do
+  for id in executor layout core registry config policy state setup projects handoff doc-size entry skill-links deny-journal deny-rules settings version; do
     if [[ "$id" == "$1" ]]; then
       printf '%s{"id":"%s","status":"fail","reason":"%s"}' "$sep" "$id" "$2"
     else

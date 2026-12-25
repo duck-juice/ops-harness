@@ -53,6 +53,15 @@ CHECK_TIMEOUT = 180
 VENV_TIMEOUT = 300
 PIP_TIMEOUT = 900
 USAGE = '사용법: init [--executor <python 경로>] [--dry-run] [--json]\n'
+# The policy line that has the work recorded at the end without asking (added in 0.3.1). A hub keeps its own policy,
+# so init and doctor show the line instead of writing it. The same rule said in other words counts: one line that
+# speaks of ending the work, of recording and of not asking.
+CLOSING_SAID = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r'마치|마무리|여기까지|끝|닫|\bdone\b|wrap|clos',
+    r'기록|남긴|남겨|남기|적는|적어|record|write',
+    r'묻지\s*(?:않|말)|without asking|(?:do not|don\'t) ask'))
+CLOSING_MISSING = ('%s 에 마치자는 말에 묻지 않고 기록하는 줄이 없습니다. 정책은 바꾸지 않았습니다. 사용자에게 이 줄을 보여 주고 '
+                   '승인받으면 「## 인계 문서」 절에 그대로 더하십시오: %s')
 NEXT_SETUP = '이 폴더에서 에이전트를 여십시오. 세팅 세션이 시작됩니다.'
 NEXT_PLAIN = '이 폴더에서 에이전트를 여십시오.'
 NEXT_SKILL_MISSING = ('이 폴더에서 에이전트를 여십시오. 다만 세팅 스킬 링크가 없거나 다른 곳을 가리켜, 경고의 경로를 '
@@ -351,6 +360,15 @@ def render_registry(template_text, now, layout=None):
         include = ', '.join(yaml_quote(item) for item in scan_include(layout))
         text = re.sub(r'(?m)^(    include:)[ \t]*\[[^\n]*\][ \t]*$', lambda m: m.group(1) + ' [' + include + ']', text, count=1)
     return text
+
+
+def closing_line(template_text):
+    """The line of the shipped policy template that a hub from an earlier version does not have."""
+    return next(line for line in template_text.splitlines() if 'session-manager-closer`)' in line and '묻지 않고' in line)
+
+
+def has_closing_line(policy_text):
+    return any(all(part.search(line) for part in CLOSING_SAID) for line in policy_text.splitlines())
 
 
 def render_policy(template_text, layout):
@@ -1048,8 +1066,24 @@ class Installer:
             raise InitError('만들 등록부가 표준 검증을 통과하지 못해 쓰지 않았습니다: %s (%s)' % (rel, detail),
                             '코어의 templates/%s 와 허브의 %s 를 확인한 뒤 다시 실행하십시오.' % (REGISTRY_TEMPLATE, OVERRIDE_NAME))
 
+    def _show_closing_line(self, template_text):
+        """A policy that was already there is only read; one that cannot be read safely is left to ops doctor."""
+        try:
+            fd = os.open(str(self._abs(POLICY_FILE)), os.O_RDONLY | os.O_NOFOLLOW | getattr(os, 'O_NONBLOCK', 0))
+            with os.fdopen(fd, 'rb') as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    return
+                text = stream.read(MAX_TEMPLATE_BYTES).decode('utf-8')
+        except (OSError, UnicodeDecodeError):
+            return
+        if not has_closing_line(text):
+            self.warnings.append(CLOSING_MISSING % (POLICY_FILE, closing_line(template_text)))
+
     def step_policy(self):
-        data = render_policy(self._template('hub', POLICY_FILE), self.layout).encode('utf-8')
+        template = self._template('hub', POLICY_FILE)
+        data = render_policy(template, self.layout).encode('utf-8')
+        if self._exists(POLICY_FILE) is not None:
+            self._show_closing_line(template)
         self.write_file(POLICY_FILE, data)
         info = self._exists(CLAUDE_POINTER)
         if info is None:

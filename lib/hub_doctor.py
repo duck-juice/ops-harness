@@ -12,17 +12,19 @@ import stat  # noqa: E402
 import subprocess  # noqa: E402
 
 import entry_guard  # noqa: E402
+import gen_deny  # noqa: E402
 import gen_skill_links  # noqa: E402
 import harness_layout  # noqa: E402
 import setup_state  # noqa: E402
 from core_version import core_version  # noqa: E402
 from harness_config import config_missing, load_config  # noqa: E402
 from harness_verify import policy_content_results  # noqa: E402
-from hub_init import IMPORT_PROBE, PROBE_ANSWER  # noqa: E402
-from ops_runtime_core import (RuntimeFailure, hub_layout, load_hub_registry, read_canonical_root_policy,  # noqa: E402
+from hub_init import IMPORT_PROBE, PROBE_ANSWER, closing_line, has_closing_line  # noqa: E402
+from ops_runtime_core import (MAX_BODY_BYTES, PolicyGuard, RuntimeFailure, hub_layout, load_hub_registry, read_canonical_root_policy,  # noqa: E402
                               read_harness_input_bytes)
 
-ITEMS = ('executor', 'layout', 'core', 'registry', 'config', 'policy', 'state', 'setup', 'projects', 'handoff', 'entry',
+ITEMS = ('executor', 'layout', 'core', 'registry', 'config', 'policy', 'state', 'setup', 'projects', 'handoff', 'doc-size',
+         'entry',
          'skill-links', 'deny-journal', 'deny-rules', 'settings', 'version')
 PROBE_SECONDS = 10
 CORE_SECONDS = 60
@@ -79,7 +81,14 @@ def _policy(root, config):
     if text is None:
         return 'fail', harness_layout.POLICY_FILE + ' is missing from the hub root'
     result = policy_content_results(text, config)[0]
-    return ('pass', 'required tokens present') if result['status'] == 'pass' else ('fail', result['reason'])
+    if result['status'] != 'pass':
+        return 'fail', result['reason']
+    if not has_closing_line(text):
+        template = harness_layout.core_dir() / 'templates' / 'hub' / harness_layout.POLICY_FILE
+        return 'warn', 'no line has the work recorded at the end without asking. Show this line to the user and, on a ' \
+            'yes, add it under "## 인계 문서" in %s: %s' % (harness_layout.POLICY_FILE,
+                                                        closing_line(template.read_text(encoding='utf-8')))
+    return 'pass', 'required tokens present'
 
 
 def _state(root, layout):
@@ -152,7 +161,46 @@ def _handoff(root, layout):
     return 'pass', 'the hub handoff documents are there'
 
 
+def _document_size(root, layout, registry):
+    """Handoff documents over 80% of the size the read and write tools accept. Sizes only: no body is opened."""
+    found = []  # (is a decisions document, label)
+
+    def look(path, label):
+        try:
+            info = os.stat(path)
+        except OSError:
+            return
+        if stat.S_ISREG(info.st_mode) and info.st_size * 5 > MAX_BODY_BYTES * 4:
+            found.append((os.path.basename(label).startswith('DECISIONS'),
+                          '%s (%d%%)' % (label, info.st_size * 100 // MAX_BODY_BYTES)))
+
+    for name in harness_layout.HUB_HANDOFF_DOCS + harness_layout.ARCHIVE_DOCS:
+        relative = layout.hub_doc_rel(name)
+        look(str(root / relative), relative)
+    if registry is not None:
+        guard = PolicyGuard(root, registry)
+        for unit in registry.units:
+            for document in unit.handoff_docs:
+                try:
+                    path = guard.validate_path(unit.name, document, force_high=True)
+                except RuntimeFailure:  # denied or outside the unit: not looked at
+                    continue
+                look(str(path), unit.primary_path + '/' + document)
+    if not found:
+        return 'pass', 'every handoff document looked at is within 80%% of the %d byte limit' % MAX_BODY_BYTES
+    found.sort(key=lambda row: not row[0])
+    warning = ' 결정 문서는 가득 차면 이 프로젝트를 열 수 없게 됩니다(옮기는 도구가 없습니다).' if found[0][0] else ''
+    shown = ', '.join(label for _, label in found[:MAX_NAMES])
+    if len(found) > MAX_NAMES:
+        shown += ' 외 %d개' % (len(found) - MAX_NAMES)
+    return 'warn', '한도 %d바이트의 80%%를 넘은 문서가 있습니다.%s %s' % (MAX_BODY_BYTES, warning, shown)
+
+
 def _deny_rules(root, registry, config):
+    unsupported = [t for t in config['deny_targets'] if t['adapter'] not in gen_deny.SUPPORTED]
+    if unsupported:
+        return 'warn', 'no deny rules can be made for these deny_targets (Codex is not supported; only Claude Code ' \
+            'is), so nothing there is blocked: ' + _names(['%s (%s)' % (t['runtime'], t['adapter']) for t in unsupported])
     wanted = [unit.name for unit in registry.units if unit.do_not_read]
     if not wanted:
         return 'pass', 'no project lists paths that must not be read'
@@ -266,6 +314,7 @@ def diagnose(root):
     record('setup', lambda: _setup(root), needs=ready)
     record('projects', lambda: _projects(root, registry), needs=registry is not None)
     record('handoff', lambda: _handoff(root, layout), needs=ready)
+    record('doc-size', lambda: _document_size(root, layout, registry), needs=ready)
     record('entry', _entry, root)
     record('skill-links', lambda: _skill_links(root, layout), needs=ready)
     record('deny-journal', lambda: _deny_journal(root, layout), needs=ready)

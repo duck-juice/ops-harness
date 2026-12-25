@@ -17,6 +17,7 @@ import layout_fixture as lf  # noqa: E402
 import hub_doctor  # noqa: E402
 import hub_init  # noqa: E402
 from v2_fixture import child_env, run_ops, unit, write_registry  # noqa: E402
+from test_v031_guide import POLICY_LINE  # noqa: E402
 
 
 def tree(root):
@@ -254,6 +255,60 @@ class DoctorTests(unittest.TestCase):
     def test_version_file_is_one_release_number(self):
         self.assertRegex((REPO / 'VERSION').read_text(encoding='ascii'), r'\A[0-9]+\.[0-9]+\.[0-9]+\n\Z')
         self.assertEqual(hub_init.MIN_PYTHON, (3, 9))
+
+    def policy(self):
+        return self.root / 'AGENTS.md'
+
+    def test_missing_closing_line_is_a_warning_with_the_line(self):
+        self.policy().write_text(''.join(l for l in self.policy().read_text(encoding='utf-8').splitlines(True) if 'sm-decision-write' not in l), encoding='utf-8')
+        found = self.doctor(0)
+        self.only(found, 'policy', 'warn')
+        self.assertIn(POLICY_LINE, found['policy'][1])
+        self.policy().write_text(self.policy().read_text(encoding='utf-8') + '\n' + POLICY_LINE + '\n', encoding='utf-8')
+        self.assertEqual(self.doctor(0)['policy'][0], 'pass')
+
+    def big(self, relative, size):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'x' * size)
+
+    def test_documents_over_80_percent_are_named(self):
+        primary = unit()['primary_path']
+        write_registry(self.root, [unit(handoff_docs=['CONTEXT.md', 'DECISIONS.md', 'SESSION_LOG.md'])])
+        for name in ('CONTEXT.md', 'SESSION_LOG.md'):
+            self.big(primary + '/' + name, 160_000)
+        self.assertEqual(self.doctor(0)['doc-size'][0], 'pass')  # exactly 80%
+        self.big(primary + '/CONTEXT.md', 160_001)
+        status, reason = self.doctor(0)['doc-size']
+        self.assertEqual(status, 'warn')
+        self.assertIn('CONTEXT.md', reason)
+        self.assertNotIn('SESSION_LOG.md', reason)
+        self.assertNotIn('열 수 없', reason)
+
+    def test_a_large_decisions_document_says_the_project_will_not_open(self):
+        primary = unit()['primary_path']
+        write_registry(self.root, [unit(handoff_docs=['DECISIONS.md'])])
+        self.big(primary + '/DECISIONS.md', 170_000)
+        status, reason = self.doctor(0)['doc-size']
+        self.assertEqual(status, 'warn')
+        self.assertIn('가득 차면 이 프로젝트를 열 수 없게 됩니다', reason)
+
+    def test_hub_documents_count_and_denied_documents_are_left_alone(self):
+        primary = unit()['primary_path']
+        self.big(self.layout.hub_doc_rel('SESSION_LOG.md'), 190_000)
+        write_registry(self.root, [unit(handoff_docs=['CONTEXT.md'], do_not_read=[primary + '/CONTEXT.md'])])
+        self.big(primary + '/CONTEXT.md', 190_000)
+        status, reason = self.doctor(0)['doc-size']
+        self.assertEqual(status, 'warn')
+        self.assertIn(self.layout.hub_doc_rel('SESSION_LOG.md'), reason)
+        self.assertNotIn(primary + '/CONTEXT.md', reason)
+
+    def test_a_target_without_deny_support_is_a_warning(self):
+        self.layout.path('config').write_text(
+            'version: 1\ndeny_targets:\n  - {runtime: codex, adapter: codex, settings_path: .codex/config.toml}\n')
+        status, reason = self.doctor(0)['deny-rules']
+        self.assertEqual(status, 'warn')
+        self.assertIn('codex', reason)
 
 
 if __name__ == '__main__':

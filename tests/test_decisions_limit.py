@@ -3,7 +3,9 @@
 import concurrent.futures
 import json
 import os
+import random
 import re
+import time
 import unittest
 from unittest.mock import patch
 from record_support import Base, DEFAULT_DOCS, LIMIT
@@ -11,7 +13,7 @@ from sm_support import CANARY, DECISIONS, hub_doc, ops, output_path, registry, r
 from context_sections import list_decisions
 from decision_writer import _next_status
 from ops_runtime_core import (BodyReadFailure, BoundsExceeded, MAX_DECISIONS_BYTES, PolicyBlocked, PolicyGuard, bounded_section,
-                              extract_decision, load_hub_registry)
+                              extract_decision, extract_section, load_hub_registry)
 
 PAYLOAD = dict(title='배송비는 서버가 계산한 값만 보여 준다', agreement='화면에서 따로 계산하지 않는다', decision='서버 값만 쓴다', rejected='화면 계산', reason='두 값이 어긋난 적이 있다')
 
@@ -204,6 +206,80 @@ class OneDecision(unittest.TestCase):
     def test_two_of_one_number_are_both_given(self):
         text = '# DECISIONS\n\n## D-0014 · a\nfirst\n\n## D-0002 · b\nx\n\n## D-0014 · c\nsecond\n'
         self.assertEqual(self.section('D-0014', text=text), '## D-0014 · a\nfirst\n\n## D-0014 · c\nsecond\n')
+
+    def test_a_heading_in_a_closed_code_block_is_text(self):
+        real = '## D-0001 · 2031 · real\none\n'
+        for fence, inner in (('```', ''), ('~~~', ''), ('````', '```\n'), ('```text', '')):
+            close = fence.rstrip('tex')
+            example = '%s\n%s## D-0001 · 날짜 · 제목\n**결정:** EXAMPLE\n%s%s\nafter the code\n' % (fence, inner, inner, close)
+            text = '# DECISIONS\n\n## D-0003 · 2031 · format\n' + example + '\n## D-0002 · 2031 · x\ntwo\n\n' + real
+            with self.subTest(fence=fence, inner=inner):
+                self.assertEqual(self.section('D-0003', text=text), '## D-0003 · 2031 · format\n' + example + '\n')
+                self.assertEqual(self.section('D-0001', text=text), real)
+                self.assertEqual(self.section('D-0002', text=text), '## D-0002 · 2031 · x\ntwo\n\n')
+
+    def test_a_forgotten_fence_hides_no_decision(self):
+        """Read from the top, the fence that opens the next block would close the forgotten one."""
+        def text(*forgets):
+            body = lambda n: '```\ncode %d\n' % n + ('' if n in forgets else '```\nafter %d\n' % n)
+            return '# DECISIONS\n\n' + ''.join('## D-%04d · 2031 · t\n%s\n' % (n, body(n)) for n in range(6, 0, -1))
+        for forgets in ((), (6,), (4,), (1,)):
+            for number in range(1, 7):
+                with self.subTest(forgets=forgets, asked=number):
+                    one = self.section('D-%04d' % number, text=text(*forgets))
+                    self.assertEqual(one.count('## '), 1)
+                    self.assertIn('code %d\n' % number, one)
+                    self.assertEqual('after %d\n' % number in one, number not in forgets)
+        # Two forgotten ones look like a pair. Then a decision may come with the ones after it, but it does come.
+        for number in range(1, 7):
+            self.assertIn('## D-%04d · 2031 · t\n```\ncode %d\n' % (number, number), self.section('D-%04d' % number, text=text(5, 3)))
+        # An example in a block and a forgotten fence further down.
+        example = '# DECISIONS\n\n## D-0009 · f\n```\n## D-0001 · 제목\n```\nafter the code\n\n'
+        self.assertIn('after the code', self.section('D-0009', text=example + text(1).split('\n\n', 1)[1]))
+
+    def test_headings_people_write(self):
+        """What the title of v0.3.1 found by its own number is found: the first number of a heading is its own."""
+        for heading in ('## D-0003. 배송비', '## D-0003— 배송비', '## D-0003-배송비', '## D-0003, 배송비', '## D-0003(배송비)', '## [D-0003] 배송비', '## **D-0003** 배송비', '## `D-0003` 배송비',
+                        '## ✅ D-0003 배송비', '## 2026-01-01 · D-0003 · 배송비', '## (2026.1.1) D-0003 배송비', '## 결정 D-0003: 배송비', '## 배송비 (D-0003)', '## **[D-0003]** 배송비 — D-0004를 고침'):
+            text = '# DECISIONS\n\n## D-0009 · D-0003을 고침\nnine\n\n%s\nthree\n\n## D-0002 · x (D-0003)\ntwo\n' % heading
+            with self.subTest(heading):
+                self.assertEqual(self.section('D-0003', text=text), heading + '\nthree\n\n')
+                self.assertEqual(self.section('D-0003 · 배송비', text=text), heading + '\nthree\n\n')
+                self.assertEqual(self.section('D-0002', text=text), '## D-0002 · x (D-0003)\ntwo\n')
+                if 'D-0004' in heading:
+                    with self.assertRaises(BodyReadFailure):
+                        self.section('D-0004', text=text)
+        text = '# DECISIONS\n\n## D-003 · 배송비\nthree\n\n## D-0003 · 다른 것\nother\n\n## [D-0003] 덧붙임\nmore\n'
+        self.assertEqual(self.section('D-003', text=text), '## D-003 · 배송비\nthree\n\n')
+        self.assertEqual(self.section('D-0003', text=text), '## D-0003 · 다른 것\nother\n\n')  # the plain form first
+
+    def test_against_the_search_of_the_version_before(self):
+        """Random documents. extract_section is what v0.3.1 answered every question with."""
+        r, found = random.Random(5), 0
+        pieces = ['## D-%04d · 제목', '## D-%04d. 제목', '## [D-%04d] 제목', '## 2031-01-01 · D-%04d', '```', '```', '````', '~~~', '```text', 'text', 'text', '## 덧붙임']
+        for _ in range(4000):
+            lines = [r.choice(pieces) for _ in range(r.randint(1, 14))]
+            text = ''.join((line % r.randint(1, 4) if '%' in line else line) + '\n' for line in lines)
+            for asked in ('D-0001', 'D-0002'):
+                try:
+                    before = extract_section(text, asked)
+                except BodyReadFailure:
+                    before = None
+                try:
+                    now = extract_decision(text, asked)
+                except BodyReadFailure:
+                    now = None
+                self.assertEqual(now is not None, any(asked in line for line in text.split('\n')), text)  # and so whatever is listed
+                if before is not None and text.count(asked) == 1:
+                    found += 1
+                    self.assertTrue(now.startswith(before.split('\n', 1)[0] + '\n'), text)
+        self.assertGreater(found, 500)
+
+    def test_a_long_document_takes_no_time(self):
+        for text in (document(3600, 1100), '# DECISIONS\n\n' + '```\n## D-0002 · x\n' * 100_000 + '## D-0001 · y\n'):
+            started = time.monotonic()
+            self.assertIn('D-0001', self.section('D-0001', text=text))
+            self.assertLess(time.monotonic() - started, 10)
 
     def test_hub_numbers_old_and_new(self):
         text = '# DECISIONS\n\n## HUB-D-0002 · names D-0001\ntwo\n\n## D-0001 · old form\none\n'

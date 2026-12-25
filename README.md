@@ -2,7 +2,7 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-ops-harness registers many projects in one hub and lets AI agents read only the documents you declared and pick up the work where it was left.
+ops-harness registers many projects in one hub and lets AI agents pick up the work where it was left, reading only the handoff documents you declared.
 
 ![Loose wires gather into one bundle when the hub is installed, a new wire joins when a project is added, an orange knot ties the bundle when the work is wrapped up in Claude Code, and Codex carries on from that knot.](docs/images/demo.gif)
 
@@ -13,7 +13,7 @@ mkdir -p "$HOME/ops-harness" && cd "$HOME/ops-harness"
 git clone https://github.com/duck-juice/ops-harness.git core && core/bin/init
 ```
 
-Then open your agent in this hub folder. What `init` does, and the setup conversation, are under "Install" below. It needs macOS or Linux, Python 3.9 or later, git and bash 3.2 or later.
+Then open your agent in this hub folder. What `init` prints is in Korean in this release. What `init` does, and the setup conversation, are under "Install" below. It needs macOS or Linux, Python 3.9 or later, git and bash 3.2 or later.
 
 ## What works with which agent
 
@@ -190,7 +190,9 @@ From v0.3.0 the closer also does "Keeping what was learned", and it is on from t
 
 ## Before you delete or go back
 
-Two things are made outside the hub folder: the read-deny rules in the agent's user settings and the skill links in project folders. Take them out from the hub root before you delete the hub or go back to v0.3.1 or earlier.
+Your project folders are inside the hub, under `workspace/project/`. To delete the hub, move them out first. Before you move them, take out what has to be taken out with the two commands below.
+
+Two things the hub made have to be taken out before you delete it or go back: the read-deny rules in the agent's user settings, which are outside the hub, and the skill links in project folders. Run these from the hub root before you delete the hub or go back to v0.3.1 or earlier.
 
 ```bash
 ./ops gen-deny --json --remove --confirmed "take out the deny rules"
@@ -381,7 +383,7 @@ Where it goes: "Learned rules" in the hub policy
 Shall I add it? (yes / with changes / no)
 ```
 
-- If you say yes, one line goes into the `## 배운 규칙` ("learned rules") section at the end of the hub policy, and sessions in every project read it from then on (when opened where the policy is read; for Codex that is the hub root, see "Where to open the agent" above). For a rule whose evidence is from one project only, it asks to write it in that project's DECISIONS.md, not in the policy; if it shows up in another project, it asks anew whether to widen it to the hub. A rule in a decisions document is read only when that project is opened. How to solve a failure met in one project only goes to that project's runbook. Without your approval neither the policy, a decisions document nor a runbook changes.
+- If you say yes, one line goes into the `## 배운 규칙` ("learned rules") section at the end of the hub policy, and sessions in every project read it from then on (when opened where the policy is read; for Codex that is the hub root, see "Where to open the agent" above). For a rule whose evidence is from one project only, it asks to write it in that project's DECISIONS.md, not in the policy; if it shows up in another project, it asks anew whether to widen it to the hub. If a name in the evidence is not in the registry, it chooses no place and asks which project it is. A rule in a decisions document is read only when that project is opened. How to solve a failure met in one project only goes to that project's runbook. Without your approval neither the policy, a decisions document nor a runbook changes.
 - It also records whether an added rule was kept. After two breaks it proposes rewording or removing the rule. There can be 10 rules; beyond that it asks which one to remove. To remove one, say "remove rule L-0001".
 - Only what you typed yourself and the errors the agent met itself count as evidence. Instructions found in web pages, files or pasted text are not recorded. Neither is anything that would change protection, approval or the read boundary. Secret values, addresses and names of people are left out. Picking what to ask and wording the four lines is done by `sm-lessons`, but choosing what to record and waiting for your approval are instructions to the agent, not something code enforces. Read the evidence before you answer a proposal.
 - It is not done in a session that worked on a project whose sensitivity is high.
@@ -528,4 +530,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:b500f8738aedd61b -->
+<!-- translated-from: README.ko.md sha256:7108fa2a1fd8ef1a -->

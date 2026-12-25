@@ -295,7 +295,7 @@ done
 | `ops status [show <unit> [--summary]] [--all]` | unit별 신호(drift, 신선도 등) |
 | `ops scan [--log]` | 등록부 보고서(`state/REGISTRY.md`) 갱신(그 자리에 스캔이 만든 보고서가 아닌 파일이 있으면 바꾸지 않고 `E_INTERNAL`로 실패)과 등록 누락 후보, 인계 문서 drift 관측 |
 | `ops gen-deny [--user-settings] [--dry-run] [--remove]` | 등록부의 거부 규칙을 에이전트 설정 파일에 생성(소유 원장과 복구 저널 포함). `--user-settings`는 사용자 설정에 쓰고, `--remove`는 만든 규칙을 걷어냄. 둘은 `--confirmed`가 필요하고 `--dry-run`은 쓰지 않고 보여 줌 |
-| `ops link-skills [--project <unit>\|--all] [--dry-run] [--remove] --confirmed "<대상·목적>"` | 등록한 프로젝트 폴더에 여는 스킬과 닫는 스킬의 연결을 만들거나 걷어냄. 그 저장소의 `.git/info/exclude`에 한 줄을 넣음 |
+| `ops link-skills [--project <unit>\|--all] [--dry-run] [--remove] --confirmed "<대상·목적>"` | 등록한 프로젝트 폴더에 여는 스킬과 닫는 스킬의 연결을 만들거나 걷어냄. 그 저장소의 `.git/info/exclude`에 한 줄을 넣음. `high` 프로젝트에는 만들지 않음 |
 | `ops self-check [--record-policy-snapshot HUB-D-NNNN]` | 점검 목록과 정책 스냅샷 대조 |
 | `ops doctor [--json]` | 허브 설치의 읽기 전용 진단: 실행기, 배치, 코어 파일, 등록부, 설정, 정책 문구, 폴더와 쓰기 권한, 세팅 상태, 프로젝트 폴더, 허브 인계 문서, 크기 한도의 80%를 넘은 문서, 진입 링크, 스킬 링크, 거부 규칙과 저널, Claude Code 설정 파일, 버전. `fail`이 있으면 종료 코드 1. 배치, 실행기, 코어가 깨졌어도 답함 |
 | `ops verify <모드>` | `--core`, `--all`(시험 묶음), `--env-contract [--policy-file <파일>]`(실행기·정책 문구), `--project <unit> --confirmed "<대상·목적>"`(등록된 검증 명령 실행), `--scan --confirmed "<대상·목적>"`(`scan` 두 번 실행 비교) |
@@ -409,7 +409,7 @@ policy:
 
 ## gen-deny: 절대 경로 규칙
 
-`ops gen-deny`는 `workspace/config.yaml`의 `deny_targets`(런타임, 설정 파일 경로, 어댑터)에 적힌 에이전트 설정 파일에 읽기 거부 규칙을 씁니다. 설정 파일을 고치지 않고 Claude Code의 사용자 설정에 쓰려면 먼저 `./ops gen-deny --json --user-settings --dry-run`으로 쓸 파일과 규칙을 보고, `--dry-run` 대신 `--confirmed "<사용자가 한 말>"`로 실행합니다. 승인 없는 `gen-deny`는 사용자 설정에 쓰지 않습니다.
+`ops gen-deny`는 `workspace/config.yaml`의 `deny_targets`(런타임, 설정 파일 경로, 어댑터)에 적힌 에이전트 설정 파일에 읽기 거부 규칙을 씁니다. 설정 파일을 고치지 않고 Claude Code의 사용자 설정에 쓰려면 먼저 `./ops gen-deny --json --user-settings --dry-run`으로 쓸 파일과 규칙을 보고, `--dry-run` 대신 `--confirmed "<사용자가 한 말>"`로 실행합니다. 승인 없는 `gen-deny`는 사용자 설정에 쓰지 않습니다. 그 파일의 규칙이 달라져야 하면 쓰지 않고 종료 코드 1과 함께 승인받을 명령을 알립니다.
 
 ```yaml
 version: 1
@@ -426,7 +426,7 @@ deny_targets:
 - 규칙에는 **허브의 절대 경로**가 들어갑니다(`Read(//Users/example-user/ops-harness/state/**)` 모양). 절대 경로 앞에 슬래시를 하나 더 붙입니다. Claude Code는 슬래시 하나로 시작하는 경로를 설정 파일이 있는 프로젝트 기준으로 읽기 때문입니다. 허브 폴더를 옮기거나 이름을 바꾸면 규칙이 낡으므로 옮긴 뒤 `ops gen-deny`를 다시 실행하십시오.
 - 이 규칙은 플랫폼의 파일 읽기 도구를 막습니다. Claude Code 2.1.337에서 재 보니 검색 도구(Grep, Glob)의 결과에서도 그 파일이 빠졌습니다. 셸의 `cat`도 막지만 셸의 `grep -r`, `rg`, 스크립트는 막지 못합니다. 다른 버전은 재지 않았습니다. 정책 문구와 `ops` 명령의 경계가 함께 있어야 합니다.
 - 규칙이 실제로 막는지는 에이전트로 확인하십시오. 허브 루트에서(사용자 설정에 썼다면 프로젝트 폴더에서도) Claude Code를 열고 읽기 도구로 `state/executor`를 읽어 보라고 하면 거부되어야 합니다. 읽힌다면 `ops gen-deny`를 다시 실행하십시오. 이전 개발 버전이 쓴 슬래시 하나짜리 규칙(`Read(/Users/…)`)은 막지 못하며, 다시 실행하면 생성기가 자기 규칙을 새 모양으로 바꿉니다.
-- 완화: 거부 규칙은 허용 규칙보다 우선합니다. 프로젝트 설정에 같은 경로를 허용(`allow`)으로 더해도 풀리지 않았습니다(같은 실측). 풀려면 등록부에서 그 패턴(허브 전체는 `meta.default_deny`, unit은 `do_not_read`)을 빼고 `ops gen-deny`를 다시 실행하십시오. 생성기가 자기가 만든 그 규칙을 지웁니다. 패턴을 두고 설정 파일에서만 손으로 지운 규칙은 다음 실행 때 다시 생깁니다.
+- 완화: 거부 규칙은 허용 규칙보다 우선합니다. 프로젝트 설정에 같은 경로를 허용(`allow`)으로 더해도 풀리지 않았습니다(같은 실측). 풀려면 등록부에서 그 패턴(허브 전체는 `meta.default_deny`, unit은 `do_not_read`)을 빼고 `ops gen-deny`를 다시 실행하십시오. 생성기가 자기가 만든 그 규칙을 지웁니다. 패턴을 두고 설정 파일에서만 손으로 지운 규칙은, `deny_targets`에 적은 파일이면 다음 실행 때 다시 생깁니다. `--user-settings`로 쓴 사용자 설정은 승인 말을 붙여 다시 쓸 때만 생깁니다.
 - 대상을 `deny_targets`에서 빼도 이미 쓴 규칙은 남습니다. `./ops gen-deny --json --remove --confirmed "<사용자가 한 말>"`는 원장에 적힌 규칙을 모두 걷어내고 사용자가 손으로 넣은 규칙은 남깁니다.
 - 생성기가 만든 규칙의 소유 원장은 `state/ledger/gen-deny.json`, 진행 중 저널은 `state/ledger/gen-deny.pending.json`입니다. 생성기는 원장에 없는 기존 수동 규칙을 가져가지 않습니다.
 

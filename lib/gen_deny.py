@@ -22,6 +22,10 @@ SUPPORTED = {'claude-read', 'claude', 'claude-code'}
 REMOVE_WITH = 'ops gen-deny --remove --confirmed "<the user\'s words>"'
 # Marks a ledger entry written with --user-settings: later runs keep it current without a config entry.
 USER_FLAG = 'user_settings'
+# The user's own settings are written only on their words: what a run without them answers when rules differ.
+ASK = ('rules in the user\'s own settings would change and were not written: show them with '
+       'ops gen-deny --user-settings --dry-run and, on a yes, run ops gen-deny --user-settings --confirmed '
+       '"<the user\'s words>"')
 
 
 def user_settings_path():
@@ -173,7 +177,7 @@ def run(hub_root, registry, config, options):
         return dict(targets=[], notice=NOTICE), [], 0
     # Ownership ledger and pending journal live at the layout's fixed outputs.
     journal = root / hub_layout(root).output_rel('deny_pending')
-    results, plans = [], []
+    results, plans, unasked = [], [], False
     # Registry change hook occurs before any generator-owned output is touched.
     if options.get('_before_write'):
         options['_before_write']()
@@ -222,6 +226,8 @@ def run(hub_root, registry, config, options):
             settings = dict(settings, permissions=permissions)
             if remove and not permissions:
                 del settings['permissions']
+            # Without the user's words their own settings file is left alone, whatever would change in it.
+            ask_first = from_flag and not (remove or dry_run or options.get('confirmed'))
             payload = json_bytes(settings)
             added_rules, added_high = shown(registry, root, sorted(set(merged) - set(current)))
             removed_rules, removed_high = shown(registry, root, sorted(set(current) - set(merged)))
@@ -229,6 +235,10 @@ def run(hub_root, registry, config, options):
             if added_high or removed_high:
                 result['high'] = [dict(unit=name, added=added_high.get(name, 0), removed=removed_high.get(name, 0))
                                   for name in sorted(set(added_high) | set(removed_high))]
+            if ask_first:
+                if set(merged) != set(current):
+                    result['needs_approval'] = unasked = True
+                continue  # the ledger keeps the entry of what is in the file
             if not remove:
                 record = dict(runtime=runtime, owned=added, settings_sha256=hashlib.sha256(payload).hexdigest())
                 if from_flag or entry.get(USER_FLAG):
@@ -239,9 +249,13 @@ def run(hub_root, registry, config, options):
         data = dict(targets=results, notice=NOTICE)
         if dry_run or options.get('user_settings'):
             data['remove_with'] = REMOVE_WITH
+        warnings, code = [], 0
+        if unasked:
+            data['ask'], code = ASK, 1
+            warnings = [dict(code='W_NEEDS_APPROVAL', message=ASK)]
         registry.assert_unchanged()
         if dry_run or (not plans and new_ledger == ledger):
-            return data, [], 0
+            return data, warnings, code
         # Durable intent contains old ownership and intended hashes, no settings values.
         # A run that stops partway leaves this journal, and the next one settles the ledger from it.
         receipt = dict(version=1, registry_revision=registry.revision, old_ledger=ledger,
@@ -260,7 +274,7 @@ def run(hub_root, registry, config, options):
         write_harness_output(root, 'deny_ledger', json_bytes(new_ledger), before_replace=registry.assert_unchanged)
         with FixedHarnessOutput(root, 'deny_pending', create_parents=False) as pending_output:
             pending_output.remove()
-    return data, [], 0
+    return data, warnings, code
 
 
 if __name__ == '__main__':

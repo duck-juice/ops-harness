@@ -53,11 +53,25 @@ class DenyRemoveTests(DenyFixture):
         self.ops('gen-deny', '--json', '--user-settings', code=2)
         self.assertEqual(self.rules(), [MINE])
 
-    def test_a_later_plain_run_keeps_the_user_settings_current(self):
+    def test_a_plain_run_asks_before_it_changes_the_user_settings(self):
         self.write()
+        self.ops('gen-deny', '--json')  # nothing to change: success
         write_registry(self.root, [unit('alpha', do_not_read=['alpha/secret/**', 'alpha/later/**'])])
-        self.ops('gen-deny', '--json')
+        by_hand = json.dumps({'permissions': {'deny': [MINE]}})
+        for removed_by_hand in (False, True):
+            if removed_by_hand:
+                self.settings.write_text(by_hand, encoding='utf-8')
+            before = self.settings.read_bytes()
+            done = self.ops('gen-deny', '--json', code=1)
+            self.assertTrue(done['data']['targets'][0]['needs_approval'])
+            self.assertIn('--user-settings --dry-run', done['data']['ask'])
+            self.assertEqual(self.settings.read_bytes(), before)
+        self.settings.unlink()
+        self.ops('gen-deny', '--json', code=1)
+        self.assertFalse(self.settings.exists())
+        self.write()
         self.assertTrue(any('alpha/later' in rule for rule in self.rules()))
+        self.ops('gen-deny', '--json')
 
     def test_remove_leaves_no_rule_of_ours_and_every_rule_of_theirs(self):
         self.write()
@@ -118,7 +132,9 @@ class DenyRemoveTests(DenyFixture):
         self.write()
         self.assertEqual(deny_findings(), [])
         self.settings.write_text(json.dumps({'permissions': {'deny': [MINE]}}), encoding='utf-8')
-        self.assertEqual([row['level'] for row in deny_findings()], ['fail'])
+        found = deny_findings()
+        self.assertEqual([row['level'] for row in found], ['fail'])
+        self.assertIn('--user-settings --dry-run', json.dumps(found))
 
     def test_registration_says_what_to_ask(self):
         entry = dict(unit('gamma'), do_not_read=['gamma/secret/**'])

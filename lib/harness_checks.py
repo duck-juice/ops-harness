@@ -14,7 +14,7 @@ from hub_observations import json_bytes
 from portfolio_status import parse_context, parse_session_log, date_basis
 from harness_decisions import HubDecisions
 from scan_registry import collect
-from gen_deny import rules_for, shown, targets_for, _read_json, NOTICE
+from gen_deny import ASK, rules_for, shown, targets_for, _read_json, NOTICE
 
 HUB_HANDOFF_DOCS = ('CONTEXT', 'DECISIONS', 'SESSION_LOG')
 
@@ -77,7 +77,7 @@ def run(hub_root, registry, config, options):
         raw_ledger = read_harness_input_bytes(root, 'deny_ledger', max_bytes=4 * 1024 * 1024)
         ledger = json.loads(raw_ledger) if raw_ledger is not None else {'targets':{}}
         # The configured targets and the ones written with --user-settings, exactly as gen-deny would write them.
-        for path, runtime, adapter, _ in targets_for(root, config, dict(targets=ledger.get('targets', {})), {}):
+        for path, runtime, adapter, from_flag in targets_for(root, config, dict(targets=ledger.get('targets', {})), {}):
             desired = rules_for(registry, root, adapter)
             if desired is None:
                 continue
@@ -88,13 +88,14 @@ def run(hub_root, registry, config, options):
             missing = sorted(set(desired) - set(current))
             owned = ledger.get('targets', {}).get(str(path.absolute()), {}).get('owned', [])
             stale = sorted(set(owned) - set(desired))
+            next_step = dict(next=ASK) if from_flag and (missing or stale) else {}
             if missing:
                 missing, high = shown(registry, root, missing)
                 add(3, 'fail', '거부 규칙 누락', dict(runtime=runtime, settings_path=str(path), missing=missing,
-                                                 high=high))
+                                                 high=high, **next_step))
             if stale:
                 stale, high = shown(registry, root, stale)
-                add(3, 'warn', '생성기 소유의 과거 규칙', dict(settings_path=str(path), stale=stale, high=high))
+                add(3, 'warn', '생성기 소유의 과거 규칙', dict(settings_path=str(path), stale=stale, high=high, **next_step))
         if (root / layout.output_rel('deny_pending')).exists():
             add(3, 'fail', '미완료 deny transaction 복구 필요')
     except (OSError, ValueError, AttributeError, RuntimeFailure) as exc:

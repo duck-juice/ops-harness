@@ -304,6 +304,44 @@ class DoctorTests(unittest.TestCase):
         self.assertIn(self.layout.hub_doc_rel('SESSION_LOG.md'), reason)
         self.assertNotIn(primary + '/CONTEXT.md', reason)
 
+    def test_a_high_project_is_not_looked_at(self):
+        write_registry(self.root, [unit(sensitivity='high', handoff_docs=['CONTEXT.md', 'DECISIONS.md'])])
+        primary = unit()['primary_path']
+        for name in ('CONTEXT.md', 'DECISIONS.md'):
+            self.big(primary + '/' + name, 190_000)
+        status, reason = self.doctor(0)['doc-size']
+        self.assertEqual(status, 'pass', reason)
+        self.assertNotIn(primary, reason)
+        self.assertNotIn('95%', reason)
+
+    def deny_reason(self, adapters):
+        primary = unit()['primary_path']
+        write_registry(self.root, [unit(do_not_read=[primary + '/private/**'])])
+        self.layout.path('config').write_text('version: 1\ndeny_targets:\n' + ''.join(
+            '  - {runtime: %s, adapter: %s, settings_path: %s.json}\n' % (name, name, name) for name in adapters))
+        return self.doctor(0)['deny-rules']
+
+    def test_a_supported_target_without_rules_says_to_make_them(self):
+        status, reason = self.deny_reason(['claude'])
+        self.assertEqual(status, 'warn')
+        self.assertIn('run ops gen-deny', reason)
+        self.assertNotIn('not supported', reason)
+
+    def test_an_unsupported_target_alone_says_both_things(self):
+        status, reason = self.deny_reason(['codex'])
+        self.assertEqual(status, 'warn')
+        self.assertIn('no deny rules were ever written', reason)
+        self.assertIn('name a Claude Code deny_targets entry', reason)
+        self.assertIn('not supported', reason)
+
+    def test_a_supported_and_an_unsupported_target_say_both_things(self):
+        status, reason = self.deny_reason(['claude', 'codex'])
+        self.assertEqual(status, 'warn')
+        self.assertIn('no deny rules were ever written', reason)
+        self.assertIn('run ops gen-deny', reason)
+        self.assertNotIn('name a Claude Code', reason)
+        self.assertIn('codex (codex)', reason)
+
     def test_a_target_without_deny_support_is_a_warning(self):
         self.layout.path('config').write_text(
             'version: 1\ndeny_targets:\n  - {runtime: codex, adapter: codex, settings_path: .codex/config.toml}\n')

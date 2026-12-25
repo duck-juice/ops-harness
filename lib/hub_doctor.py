@@ -20,7 +20,7 @@ from core_version import core_version  # noqa: E402
 from harness_config import config_missing, load_config  # noqa: E402
 from harness_verify import policy_content_results  # noqa: E402
 from hub_init import IMPORT_PROBE, PROBE_ANSWER, closing_line, has_closing_line  # noqa: E402
-from ops_runtime_core import (MAX_BODY_BYTES, PolicyGuard, RuntimeFailure, hub_layout, load_hub_registry, read_canonical_root_policy,  # noqa: E402
+from ops_runtime_core import (MAX_BODY_BYTES, PolicyGuard, RuntimeFailure, hub_layout, requires_confirmation, load_hub_registry, read_canonical_root_policy,  # noqa: E402
                               read_harness_input_bytes)
 
 ITEMS = ('executor', 'layout', 'core', 'registry', 'config', 'policy', 'state', 'setup', 'projects', 'handoff', 'doc-size',
@@ -180,6 +180,8 @@ def _document_size(root, layout, registry):
     if registry is not None:
         guard = PolicyGuard(root, registry)
         for unit in registry.units:
+            if requires_confirmation(registry.applied_sensitivity(unit.name)):
+                continue  # as ops context does without a confirmation: neither names nor sizes
             for document in unit.handoff_docs:
                 try:
                     path = guard.validate_path(unit.name, document, force_high=True)
@@ -197,18 +199,25 @@ def _document_size(root, layout, registry):
 
 
 def _deny_rules(root, registry, config):
-    unsupported = [t for t in config['deny_targets'] if t['adapter'] not in gen_deny.SUPPORTED]
-    if unsupported:
-        return 'warn', 'no deny rules can be made for these deny_targets (Codex is not supported; only Claude Code ' \
-            'is), so nothing there is blocked: ' + _names(['%s (%s)' % (t['runtime'], t['adapter']) for t in unsupported])
+    targets = config['deny_targets']
+    unsupported = [t for t in targets if t['adapter'] not in gen_deny.SUPPORTED]
+    supported = len(targets) - len(unsupported)
     wanted = [unit.name for unit in registry.units if unit.do_not_read]
+    said = []  # what to do about it comes first: a long reason is cut at the end
+    if wanted and read_harness_input_bytes(str(root), 'deny_ledger', max_bytes=MAX_SETTINGS_BYTES) is None:
+        how = 'run ops gen-deny' if supported else \
+            'name a %sdeny_targets entry in the config, then run ops gen-deny' % ('Claude Code ' if targets else '')
+        said.append('no deny rules were ever written for the agent, although these projects list paths that must not '
+                    'be read: %s; %s' % (_names(wanted), how))
+    if unsupported:
+        said.append('no deny rules can be made for these deny_targets (Codex is not supported; only Claude Code is), '
+                    'so nothing there is blocked: ' + _names(['%s (%s)' % (t['runtime'], t['adapter'])
+                                                              for t in unsupported]))
+    if said:
+        return 'warn', '. '.join(said)
     if not wanted:
         return 'pass', 'no project lists paths that must not be read'
-    if read_harness_input_bytes(str(root), 'deny_ledger', max_bytes=MAX_SETTINGS_BYTES) is not None:
-        return 'pass', 'gen-deny has written rules; ops self-check compares them with the registry'
-    how = 'run ops gen-deny' if config['deny_targets'] else 'name a deny_targets entry in the config, then run ops gen-deny'
-    return 'warn', 'no deny rules were ever written for the agent, although these projects list paths that must not be ' \
-        'read: %s; %s' % (_names(wanted), how)
+    return 'pass', 'gen-deny has written rules; ops self-check compares them with the registry'
 
 
 def _settings(root):

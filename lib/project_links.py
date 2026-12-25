@@ -16,9 +16,10 @@ import subprocess  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import harness_layout  # noqa: E402
+from harness_paths import GlobMatcher, case_insensitive_fs  # noqa: E402
 from hub_observations import atomic_bytes, json_bytes  # noqa: E402
 from ops_runtime_core import (FixedHarnessOutput, PolicyGuard, RuntimeFailure, read_harness_input_bytes,  # noqa: E402
-                              read_regular_bytes, requires_confirmation, write_harness_output)
+                              hub_layout, read_regular_bytes, requires_confirmation, write_harness_output)
 
 SKILLS = {'session-manager-opener': 'opener', 'session-manager-closer': 'closer'}
 # Where Codex looks inside a folder: the same path as the hub's default, whatever the hub's own layout says.
@@ -64,6 +65,7 @@ def _write_ledger(root, projects):
 
 def _git(folder, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env['GIT_NO_LAZY_FETCH'] = '1'  # a partial clone must not go to its remote, which can name a program
     # The repository is not ours: its configuration must not start a program (core.fsmonitor does on ls-files).
     try:
         return subprocess.run(['git', '-C', str(folder), '-c', 'core.fsmonitor=false', *args], env=env,
@@ -172,7 +174,7 @@ def _target(real_root, skill):
     return os.path.relpath(harness_layout.core_dir() / 'skills' / skill, real_root / FOLDER)
 
 
-def _plan(real_root, entry):
+def _plan(real_root, entry, refused):
     """(links to make, links already right, [(name, why not)]) for one project."""
     repository = _repository(real_root)
     make, kept, skipped = {}, {}, []
@@ -180,7 +182,9 @@ def _plan(real_root, entry):
     for name, skill in sorted(SKILLS.items()):
         path = real_root / FOLDER / name
         text = _target(real_root, skill)
-        if repository is not None and _tracked(real_root, FOLDER + '/' + name):
+        if refused(name):
+            skipped.append((name, 'the registry refuses reading there, so nothing is put there'))
+        elif repository is not None and _tracked(real_root, FOLDER + '/' + name):
             skipped.append((name, 'tracked by the repository'))
         elif not os.path.lexists(path):
             make[name] = text
@@ -222,7 +226,8 @@ def _link(root, registry, name, projects, dry_run):
         # A ledger folder that is no longer there was moved: the links are followed to where the registry has it.
         if entry is not None and entry['path'] != primary and os.path.isdir(Path(root) / entry['path']):
             raise Refused('the ledger made links at %s; remove them first' % entry['path'])
-        repository, make, kept, skipped = _plan(real_root, entry)
+        denied = GlobMatcher(registry.effective_denies, case_insensitive_fs(root, hub_layout(root).probe_name()))
+        repository, make, kept, skipped = _plan(real_root, entry, lambda link: denied.matches(_label(primary, link)))
         done['skipped'] = [dict(path=_label(primary, n), reason=why) for n, why in skipped]
         done['kept'] = [_label(primary, n) for n in kept]
         ours = dict(kept, **make)
@@ -234,6 +239,9 @@ def _link(root, registry, name, projects, dry_run):
             done[created] = [_label(primary, n) for n in sorted(make, reverse=True)]
             present = _exclude_bytes(repository[1]).decode('utf-8', 'surrogateescape').splitlines() if lines else []
             done[excluded] = [line for line in lines if line not in present]
+            done['would_create_folders'] = [primary + '/' + folder for folder in folders] if make else []
+            if done[excluded]:
+                done['exclude_file'] = str(repository[1])
             return done
         if not ours:
             return done

@@ -124,6 +124,35 @@ class DenyRemoveTests(DenyFixture):
         self.assertNotIn('show_with', ask[0])
         self.assertIn('gamma', ask[0]['why'])
 
+    def test_a_linked_settings_file_is_named_with_what_to_do(self):
+        real = self.home / 'kept.json'
+        self.settings.rename(real)
+        self.settings.symlink_to(real)
+        message = self.ops('gen-deny', '--json', '--user-settings', '--confirmed', 'write', code=70)['error']['message']
+        self.assertIn(str(self.settings), message)
+        self.assertIn('deny_targets', message)
+        self.assertEqual(json.loads(real.read_text(encoding='utf-8'))['permissions']['deny'], [MINE])
+
+    def test_one_file_under_two_names_is_written_and_cleared_once(self):
+        alias = self.home / 'alias'
+        alias.symlink_to(self.settings.parent)
+        config = lf.hub_layout(self.root).path('config')
+        configured = ('deny_targets:\n  - {runtime: claude-code, settings_path: "%s/settings.json", '
+                      'adapter: claude-read}\n' % alias)
+        for first in ('flag', 'config'):
+            with self.subTest(first=first):
+                if first == 'config':
+                    config.write_text(configured, encoding='utf-8')
+                    self.ops('gen-deny', '--json')
+                self.write()
+                config.write_text(configured, encoding='utf-8')
+                self.assertEqual(len(self.ops('gen-deny', '--json')['data']['targets']), 1)
+                self.assertEqual(len(self.write()['data']['targets']), 1)
+                self.ops('gen-deny', '--json', '--remove', '--confirmed', 'take them out')
+                self.assertEqual(self.rules(), [MINE])
+                self.assertFalse(lf.output_path(self.root, 'deny_pending').exists())
+                config.write_text('', encoding='utf-8')
+
     def test_self_check_compares_the_user_settings_too(self):
         def deny_findings():
             done = run_ops(self.root, 'self-check', '--json', env_overrides={'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''})
@@ -231,6 +260,11 @@ class KilledRunTests(DenyFixture):
 class PolicyLineTests(unittest.TestCase):
     def test_the_shipped_line_word_for_word_is_there_whatever_follows(self):
         self.assertTrue(hub_init.has_closing_line('- ' + POLICY_LINE + ' 비밀값은 기록하지 않는다.'))
+
+    def test_a_prohibition_in_another_sentence_does_not_undo_the_line(self):
+        for line in ('- 마치자고 하면 묻지 않고 기록한다. 기록하면 안 되는 것은 비밀값이다.',
+                     '- 작업을 끝낼 때 묻지 않고 남긴다. 이메일을 남기면 안 된다.'):
+            self.assertTrue(hub_init.has_closing_line(line), line)
 
     def test_a_line_that_forbids_recording_without_asking_is_not_there(self):
         for line in ('- 마치자는 말에도 묻지 않고 기록하면 안 된다.', '- 마칠 때 묻지 않고 남겨서는 안 된다.'):

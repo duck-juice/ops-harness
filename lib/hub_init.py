@@ -380,7 +380,10 @@ def has_closing_line(policy_text):
         shipped = None
     if shipped is not None and shipped in policy_text:
         return True
-    return any(all(part.search(line) for part in CLOSING_SAID) and not CLOSING_DENIED.search(line)
+    return any(all(part.search(line) for part in CLOSING_SAID)
+               # Only the sentence that says "without asking" can turn it around.
+               and not any(CLOSING_DENIED.search(sentence) for sentence in re.split(r'(?<=[.!?])\s+', line)
+                           if CLOSING_SAID[2].search(sentence))
                for line in policy_text.splitlines())
 
 

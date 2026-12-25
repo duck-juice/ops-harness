@@ -143,25 +143,34 @@ def _settled_ledger(journal):
     return dict(version=1, targets=targets)
 
 
+def same_file(a, b):
+    """True when two spellings name one settings file (a linked folder, another case)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.realpath(a) == os.path.realpath(b)
+
+
 def targets_for(root, config, ledger, options):
     """(path, runtime, adapter, from --user-settings) for this run. A removal works from the ledger alone, so a
     target since taken out of the configuration is cleared too."""
     if options.get('remove'):
-        return [(Path(key), str(entry.get('runtime', '')), 'claude', False) for key, entry in ledger['targets'].items()]
-    rows, seen = [], set()
+        rows = []
+        for key, entry in ledger['targets'].items():
+            if not any(same_file(key, row[0]) for row in rows):
+                rows.append((Path(key), str(entry.get('runtime', '')), 'claude', False))
+        return rows
+    rows = []
     for target in config['deny_targets']:
         path = target_path(root, target['settings_path'])
-        if str(path.absolute()) in seen:
-            raise RuntimeFailure('duplicate deny target')
-        seen.add(str(path.absolute()))
+        if any(same_file(path, row[0]) for row in rows):
+            raise RuntimeFailure('duplicate deny target: two deny_targets entries name one file: %s' % path)
         rows.append((path, target['runtime'], target['adapter'], False))
     more = [(Path(key), 'claude-code') for key, entry in ledger['targets'].items() if entry.get(USER_FLAG)]
     if options.get('user_settings'):
         more.append((target_path(root, user_settings_path()), 'claude-code'))
     for path, runtime in more:
-        key = str(path.absolute())
-        flagged = [i for i, row in enumerate(rows) if str(row[0].absolute()) == key]
-        if not flagged:
+        if not any(same_file(path, row[0]) for row in rows):
             rows.append((path, runtime, 'claude', True))
     return rows
 
@@ -201,6 +210,9 @@ def run(hub_root, registry, config, options):
             results.append(result)
             if desired is None:
                 continue
+            if path.is_symlink():
+                raise RuntimeFailure('%s is a link, and nothing is written through it: put the file itself there, or '
+                                     'name the file it points to in deny_targets of the hub config' % path)
             before = _digest(path)
             if remove and before is None:
                 continue  # the file is gone, and our rules with it
@@ -211,10 +223,16 @@ def run(hub_root, registry, config, options):
             current = permissions.get('deny', [])
             if not isinstance(current, list) or any(not isinstance(x, str) for x in current):
                 raise RuntimeFailure('invalid permissions.deny')
-            entry = ledger['targets'].get(key, {})
-            owned = entry.get('owned', [])
-            if not isinstance(owned, list) or any(not isinstance(x, str) for x in owned):
-                raise RuntimeFailure('invalid ownership entry')
+            # One file may be recorded under another spelling too: what is ours there is all of it together.
+            aliases = [k for k in ledger['targets'] if k == key or same_file(k, path)]
+            owned, flagged = [], False
+            for alias in aliases:
+                entry = ledger['targets'][alias]
+                flagged = flagged or bool(entry.get(USER_FLAG))
+                part = entry.get('owned', [])
+                if not isinstance(part, list) or any(not isinstance(x, str) for x in part):
+                    raise RuntimeFailure('invalid ownership entry')
+                owned += part
             # Same-valued duplicate entries are ownership-ambiguous; preserve all.
             owned = {x for x in owned if current.count(x) == 1}
             manual = [x for x in current if x not in owned]
@@ -241,8 +259,10 @@ def run(hub_root, registry, config, options):
                 continue  # the ledger keeps the entry of what is in the file
             if not remove:
                 record = dict(runtime=runtime, owned=added, settings_sha256=hashlib.sha256(payload).hexdigest())
-                if from_flag or entry.get(USER_FLAG):
+                if from_flag or flagged:
                     record[USER_FLAG] = True
+                for alias in aliases:
+                    new_ledger['targets'].pop(alias, None)
                 new_ledger['targets'][key] = record
             if not remove or set(current) != set(merged):
                 plans.append((path, payload, before))

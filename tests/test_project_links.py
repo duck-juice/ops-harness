@@ -143,6 +143,26 @@ class ProjectLinkTests(unittest.TestCase):
             self.assertNotIn('zz-hidden', json.dumps(self.ops('--all', '--remove', *args)))
         self.assertFalse((folder / '.agents').exists())
 
+    def test_no_link_is_made_where_the_registry_refuses_reading(self):
+        for pattern in ('alpha/.agents/**', '**/.agents/**', 'alpha/.agents/skills/' + CLOSER):
+            with self.subTest(pattern=pattern):
+                write_registry(self.root, [unit('alpha', do_not_read=[pattern]), unit('beta')])
+                found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
+                self.assertNotIn('alpha/.agents/skills/' + CLOSER, found['would_create'])
+                self.assertTrue(any('refuses' in row['reason'] for row in found['skipped']))
+
+    def test_the_preview_names_the_exclude_file_and_the_new_folders(self):
+        found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
+        self.assertEqual(found['would_create_folders'], ['alpha/.agents', 'alpha/.agents/skills'])
+        self.assertEqual(found['exclude_file'], str(self.project / '.git' / 'info' / 'exclude'))
+
+    def test_git_is_told_not_to_fetch_what_it_lacks(self):
+        from unittest import mock
+        import project_links
+        with mock.patch.object(project_links.subprocess, 'run') as run:
+            project_links._git(self.project, 'status')
+        self.assertEqual(run.call_args.kwargs['env']['GIT_NO_LAZY_FETCH'], '1')
+
     def test_dry_run_says_what_would_be_made_and_writes_nothing(self):
         found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
         self.assertEqual(found['would_create'], ['alpha/.agents/skills/' + OPENER, 'alpha/.agents/skills/' + CLOSER])

@@ -200,7 +200,7 @@ class Writers(unittest.TestCase):
         lock.write_text('FOREIGN')
         r = self.write_log(body=BODY.replace('synthetic summary', 'while locked'))
         self.assertEqual(r.returncode, 0, r.stderr)
-        for kept in (oldest, middle, 'while locked'):
+        for kept in (oldest, middle.rstrip(), 'while locked'):
             self.assertIn(kept, self.log.read_text())
         self.assertFalse(archive.exists())
         self.assertEqual(lock.read_text(), 'FOREIGN')

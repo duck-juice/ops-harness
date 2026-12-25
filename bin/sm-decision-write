@@ -11,6 +11,7 @@ from entry_guard import ensure_runtime  # noqa: E402
 
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
 from handoff_writer import ManagedTarget
+from handoff_transform import end_in_text
 from decision_writer import append_decision
 from harness_bridge import cli_error
 ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -44,7 +45,7 @@ try:
         return append_decision(text, archives, payload, target.target.hub, target.decisions)
     if args.dry_run:
         text, ident = transform()
-        print(text, end='')
+        print(end_in_text(text), end='')
     else:
         # Lock histories too: another writer cannot move a high ID past allocation.
         with target.lock():

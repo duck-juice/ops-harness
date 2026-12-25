@@ -12,7 +12,7 @@ from entry_guard import ensure_runtime  # noqa: E402
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
 from agent_label import agents_policy, label_for, is_valid_for
 from handoff_writer import ManagedTarget
-from handoff_transform import merge_context, rollover_context, format_warnings
+from handoff_transform import merge_context, rollover_context, format_warnings, end_in_text
 from harness_bridge import cli_error
 ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 ap.add_argument('path')
@@ -46,7 +46,7 @@ try:
         return original, merged, kept, moved, warnings
     if args.dry_run:
         _, _, kept, _, warnings = transform()
-        print(kept, end='')
+        print(end_in_text(kept), end='')
     else:
         with target.lock():
             original, merged, kept, moved, warnings = transform()

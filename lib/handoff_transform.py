@@ -9,6 +9,12 @@ CHECKED = re.compile(r'^(?:- |\* )\[x\] ')
 UNCHECKED = re.compile(r'^(?:- |\* )\[ \] ')
 
 
+def end_in_text(text):
+    """text without the blank lines at its end. Between two parts they separate; after the last one they are what
+    `git diff --check` reports. The next part brings its own."""
+    return re.sub(r'\n[ \t\n]+\Z', '\n', text)
+
+
 def sections(text):
     heads = list(H2.finditer(text))
     return [(m.start(), heads[i+1].start() if i+1 < len(heads) else len(text),

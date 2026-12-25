@@ -4,7 +4,7 @@ from pathlib import Path, PurePosixPath
 from harness_layout import POLICY_FILE, under_root
 from harness_bridge import hub_root, core_modules, HandoffSource, ConsumerFailure, error_text
 from handoff_io import file_locks, atomic_write, LockTimeout
-from handoff_transform import archive_append
+from handoff_transform import archive_append, end_in_text
 
 # Every writer takes the document's lock before the archive's, so while we hold the document an archive lock is
 # almost always one left behind. Waiting long for it would only make the sessions behind us time out.
@@ -56,7 +56,7 @@ class ManagedTarget:
         return file_locks(paths or [self.path], timeout if wait is None else min(wait, timeout), self.validate)
 
     def write(self, path, content):
-        atomic_write(path, content, lambda: self.validate(path))
+        atomic_write(path, end_in_text(content), lambda: self.validate(path))
 
     def basis(self):
         policy = self.core.read_hub_bytes(self.root, self.registry, POLICY_FILE, policy=True)

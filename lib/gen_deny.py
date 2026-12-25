@@ -115,9 +115,10 @@ def targets_for(root, config, ledger, options):
 def run(hub_root, registry, config, options):
     root = Path(hub_root)
     remove, dry_run = bool(options.get('remove')), bool(options.get('dry_run'))
-    ledger_now = _read_ledger(root)
-    extra = remove or options.get('user_settings') or any(e.get(USER_FLAG) for e in ledger_now['targets'].values())
-    if not config['deny_targets'] and not extra:
+    # With nothing configured there may still be a settings file written with --user-settings: only then is the
+    # ledger read before the lock.
+    if not (config['deny_targets'] or remove or options.get('user_settings')
+            or any(entry.get(USER_FLAG) for entry in _read_ledger(root)['targets'].values())):
         return dict(targets=[], notice=NOTICE), [], 0
     # Ownership ledger and pending journal live at the layout's fixed outputs.
     journal = root / hub_layout(root).output_rel('deny_pending')

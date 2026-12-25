@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import shutil
+import shlex
 import stat
 import subprocess
 import sys
@@ -42,6 +43,7 @@ SETUP_SKILL = 'setup'
 SETUP_SKILL_LINK = 'session-manager-' + SETUP_SKILL
 # Layout paths the hub policy template spells with their default values (render_policy).
 POLICY_PATH_KEYS = ('hub_handoff_dir', 'agents_skills_dir')
+TOOL_PATH = re.compile(r'\./core/bin/([a-z0-9-]+)')
 STATE_SPLIT_KEYS = ('ledger_dir', 'logs_dir', 'backups_dir', 'policy_snapshot_dir')
 # Files that usually hold secret values, denied wherever they sit in the hub. Samples (.env.example and the like)
 # hold names only and stay readable; a hub adds its own patterns to the registry when it needs more.
@@ -452,13 +454,19 @@ ADDITION_NOTICE = ('안내: %s 에 정책 양식의 권장 문장이 없습니�
 
 
 def render_policy(template_text, layout):
-    """The hub policy: the template with the P7 token (hub handoff folder) and the skill link paths spelled for
-    this layout (a quoted path that starts with the default value starts with the layout's value instead)."""
+    """The hub policy: the template with the P7 token (hub handoff folder), the skill link paths and the tool paths
+    spelled for this hub (a quoted path that starts with the default value starts with the layout's value instead;
+    `./core/bin/` names the folder this core really has when it lies directly below the hub root, as init requires)."""
     defaults = harness_layout.default_values()
     spelled = {'`%s/' % defaults[key]: '`%s/' % layout.rel(key) for key in POLICY_PATH_KEYS}
     # One pass over the template: a path already spelled for the layout is never rewritten for another key.
     pattern = re.compile('|'.join(re.escape(old) for old in sorted(spelled, key=len, reverse=True)))
-    return pattern.sub(lambda match: spelled[match.group(0)], template_text)
+    text = pattern.sub(lambda match: spelled[match.group(0)], template_text)
+    core = harness_layout.core_dir()
+    if os.path.realpath(str(core.parent)) != os.path.realpath(str(layout.root)):
+        return text
+    core = core.name
+    return TOOL_PATH.sub(lambda match: shlex.quote('./%s/bin/%s' % (core, match.group(1))), text)
 
 
 def setup_state_bytes(state, now, note):

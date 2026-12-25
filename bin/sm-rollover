@@ -33,7 +33,7 @@ try:
             original, kept, moved, warnings = transform()
             if moved:
                 target.must_fit(kept)
-                target.archive(original, moved, target.path.stem + ' ARCHIVE')
+                target.archive(kept, original, moved, target.path.stem + ' ARCHIVE')
                 target.write(target.path, kept)
     else:
         original, kept, moved, warnings = transform()

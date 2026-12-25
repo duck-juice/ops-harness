@@ -90,9 +90,9 @@ class ManagedTarget:
     def archive_path(self):
         return self.path.with_name(self.path.stem + '.archive.md')
 
-    def archive(self, original, moved, title, wait=None):
-        """Add moved to the archive. Caller holds the document's lock and writes the document without moved only after
-        this returned: archive first, so interruptions never lose text.
+    def archive(self, content, original, moved, title, wait=None):
+        """Add moved to the archive. Caller holds the document's lock and writes content, the document without
+        moved, only after this returned: archive first, so interruptions never lose text.
 
         A full archive is put aside under the next number and its name goes on with the new text. So this name and
         what the registry says of it stay right for good, earlier versions included.
@@ -100,8 +100,7 @@ class ManagedTarget:
         archive = self.archive_path()
         with self.lock([archive], wait):
             old = self._finish_putting_aside(archive, self.read(archive), title)
-            # The same text moved out of the same document: a closing that got no further than this, and is done again.
-            token = hashlib.sha256((str(self.path) + '\n' + (original or '') + '\0' + moved).encode()).hexdigest()
+            token = hashlib.sha256((str(self.path) + '\n' + (original or '') + '\0' + moved + '\0' + content).encode()).hexdigest()
             pieces = parts(moved, self.core.MAX_BODY_BYTES - HEAD_BYTES)
             for number, piece in enumerate(pieces, 1):
                 mark = token if len(pieces) == 1 else '%s part %d' % (token, number)
@@ -204,7 +203,7 @@ class ManagedTarget:
             self.write(self.path, content)
             return []
         try:
-            self.archive(original, moved, title, ARCHIVE_WAIT_SECONDS)
+            self.archive(content, original, moved, title, ARCHIVE_WAIT_SECONDS)
         except Exception as exc:  # the archive's trouble only: writing the document checks everything again
             stays = self._stays(exc)
             if self.too_long(whole):

@@ -53,12 +53,12 @@ class Interrupted(Base):
                     self.assertEqual([n for n in range(6) if 'OLD-%d' % n not in kept], [])
                     # The archive is written first, so only after both was the record itself on disk.
                     self.assertEqual((archive.exists(), 'tag-007-' in path.read_text()), ((when, number) != ('before', 1), (when, number) == ('after', 2)))
-                    for lock in path.parent.glob('.*.lock'):  # a person clears these in this version
-                        lock.unlink()
+                    self.assertTrue(list(path.parent.glob('.*.lock')))  # left behind, and nobody deletes it
                     self.ok(run(self.root, tool, path, '--agent', 'claude', stdin=text.replace('tag-007-', 'tag-008-')))
                     kept = self.everything(path)
                     self.assertEqual([n for n in range(6) if 'OLD-%d' % n not in kept], [])
                     self.assertIn('tag-008-', path.read_text())
+                    self.assertEqual(list(path.parent.glob('.*.lock')), [])
 
     def test_disk_error_while_moving_and_while_saving(self):
         failing = _KILLED.replace('os._exit(9)', "raise OSError(28, 'No space left on device')")

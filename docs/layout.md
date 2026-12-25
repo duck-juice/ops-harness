@@ -57,6 +57,8 @@ Each kind of file the core writes into the state folder has a fixed location (`O
 
 The two locks (`setup_lock`, `registry_lock`) are kernel locks (`flock`). A lock file is made if missing, is never deleted, and its contents mean nothing. A lock is released when the process holding it ends (a forced kill included), so a leftover lock file does not block the next run, and another run fails with `E_INTERNAL` (exit code 70) only while a live writer holds it. If a lock file is something other than a regular file, such as a symlink, a hard link or a directory, nothing is written and the run fails.
 
+`deny_lock` and the lock files beside the documents the write tools change (`.SESSION_LOG.md.lock` and so on) are held while the file is there and removed at the end. The program that made one also holds a kernel lock on it, so the next program can tell that a killed one left it and takes it over. A lock file is left alone, and named in the error, when it was made on another computer or in another container, when its content cannot be read, or on a disk without kernel locks.
+
 The registry itself (the `registry` key) is outside the state folder, and `ops add-unit` is the only thing in the core that writes it. The setup state file is also written by `init`; since `init` has to run without PyYAML, it writes the same format directly.
 
 ## File syntax
@@ -170,4 +172,4 @@ This gives `run/executor`, `run/ledger`, `run/REGISTRY.md` and so on.
 
 Tests pick a layout with `OPS_TEST_LAYOUT=default|legacy`. `default` is the default layout above, and `legacy` is an `.ops-layout` with the same keys as the hub-style example above (the schedule label is a synthetic name). `tests/run.sh` runs both layouts. Test code gets paths from the helpers in `tests/layout_fixture.py` and does not spell directory names itself.
 
-<!-- translated-from: layout.ko.md sha256:b6fe64318c2739ac -->
+<!-- translated-from: layout.ko.md sha256:5ce7de3f69afd0b4 -->

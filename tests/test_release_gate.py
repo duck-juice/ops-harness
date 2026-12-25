@@ -74,7 +74,7 @@ class Gate(unittest.TestCase):
         self.git('commit', '-q', '-m', 'x', '--allow-empty')
         return self.git('rev-parse', 'HEAD')
 
-    def github(self, runs=True, **conclusions):
+    def github(self, runs=True, earlier=(), **conclusions):
         """Every job succeeds unless a keyword gives another conclusion (None: not reported) to names holding it."""
         jobs = []
         for name in job_names() + ['leak-check']:
@@ -84,6 +84,7 @@ class Gate(unittest.TestCase):
                     conclusion = value
             if conclusion is not None:
                 jobs.append(dict(name=name, status='completed', conclusion=conclusion, completed_at='2030-01-01T00:00:00Z'))
+        jobs = [dict(name=name, status='completed', conclusion=value, completed_at='2030-01-01T00:00:00Z') for name, value in earlier] + jobs
         listed = [dict(id=7, path='.github/workflows/ci.yml', head_sha=self.sha, event='push', run_attempt=1)] if runs else []
         answers = {'actions/runs/7/jobs': dict(jobs=jobs), 'actions/runs?': dict(workflow_runs=listed)}
         Path(self.env['FAKE_GH_ANSWERS']).write_text(json.dumps(answers))
@@ -149,6 +150,81 @@ class Gate(unittest.TestCase):
     def test_github_that_cannot_be_asked_is_not_a_pass(self):
         Path(self.env['FAKE_GH_ANSWERS']).write_text('{}')
         self.assert_gate(2, self.check())
+
+    def test_every_job_of_one_name_must_succeed(self):
+        for word in ('ubuntu-24.04', 'leak-check', 'macos'):
+            name = next(n for n in job_names() + ['leak-check'] if word in n)
+            with self.subTest(name=name):
+                self.github(earlier=[(name, 'failure')])
+                result = self.check()
+                self.assert_gate(1, result)
+                self.assertIn('%s: failure' % name, result.stdout)
+
+    def test_the_vm_must_have_the_python_of_the_macos_job(self):
+        self.github(macos='cancelled')
+        for python in ('3.14.0', '3.90.1', '3'):
+            with self.subTest(python=python):
+                result = self.check('--vm-record', str(self.record(python=python)))
+                self.assert_gate(1, result)
+                self.assertIn('Python', result.stdout)
+
+    def test_a_pass_by_vm_record_shows_what_the_record_says(self):
+        self.github(macos='cancelled')
+        result = self.check('--vm-record', str(self.record(tests=dict(default=912, legacy=913))))
+        self.assert_gate(0, result)
+        for word in ('2030-01-01T00:00:00+00:00', '3.9.13', '912', '913'):
+            self.assertIn(word, result.stdout)
+
+    def test_a_record_without_a_test_count_says_so(self):
+        self.github(macos='cancelled')
+        result = self.check('--vm-record', str(self.record()))
+        self.assert_gate(0, result)
+        self.assertIn('tests unknown', result.stdout)
+
+    def shrink_the_matrix(self):
+        workflow = self.repo / '.github' / 'workflows' / 'ci.yml'
+        line = "          - {os: ubuntu-latest, python: '3.14'}\n"
+        text = workflow.read_text(encoding='utf-8')
+        self.assertIn(line, text)
+        workflow.write_text(text.replace(line, ''), encoding='utf-8')
+        self.sha = self.commit()
+
+    def test_fewer_jobs_than_the_previous_tag_is_warned(self):
+        self.git('tag', 'v0.0.1')
+        self.shrink_the_matrix()
+        self.github()
+        result = self.check()
+        self.assert_gate(0, result)
+        self.assertIn('WARN', result.stdout)
+        self.assertIn('v0.0.1', result.stdout)
+        # The commit that carries the new tag is still compared with the one before it.
+        self.git('tag', 'v0.0.2')
+        self.assertIn('v0.0.1', self.check().stdout)
+
+    def test_as_many_jobs_as_the_previous_tag_is_quiet(self):
+        self.git('tag', 'v0.0.1')
+        self.sha = self.commit()
+        self.github()
+        result = self.check()
+        self.assert_gate(0, result)
+        self.assertNotIn('WARN', result.stdout)
+
+    def test_record_counts_the_tests_of_each_layout(self):
+        self.runner('echo "== layout: default"; echo \'"reason": "12 tests in 3 suites executed"\'; '
+                    'echo "== layout: legacy"; echo \'"reason": "13 tests in 3 suites executed"\'')
+        sha = self.commit()
+        out = self.base / 'made.json'
+        result = self.run_tool('record', sha, '--isolated-vm', '--out', str(out))
+        self.assert_gate(0, result)
+        self.assertEqual(json.loads(out.read_text())['tests'], dict(default=12, legacy=13))
+        self.assertIn('== layout: legacy', result.stdout)
+
+    def test_record_needs_no_pyyaml(self):
+        # A fresh virtual machine has a Python for the tests, not one with libraries for this tool.
+        (self.base / 'shadow').mkdir()
+        (self.base / 'shadow' / 'yaml.py').write_text('raise ImportError("no PyYAML here")\n')
+        self.env['PYTHONPATH'] = str(self.base / 'shadow')
+        self.assert_gate(0, self.run_tool('record', self.sha, '--isolated-vm', '--out', str(self.base / 'made.json')))
 
     def test_record_tests_the_commit_and_not_the_working_folder(self):
         self.runner('exit 1')

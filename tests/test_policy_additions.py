@@ -78,6 +78,24 @@ class Commands(unittest.TestCase):
         self.assertIn('data.recent', data['policy_additions'][0]['text'])
         self.assertEqual(policy.read_text(encoding='utf-8'), kept)
 
+    def test_a_policy_in_the_users_own_words_gets_the_count_only(self):
+        from v2_fixture import run_ops
+        policy = self.root / harness_layout.POLICY_FILE
+        required = policy.read_text(encoding='utf-8')
+        rows = [dict(section='s', where='section_end', anchor=None, text='t%d.' % n) for n in range(7)]
+        self.assertEqual(hub_init.additions_notice_only(rows[:6]), None)
+        self.assertIn('7곳', hub_init.additions_notice_only(rows))
+        self.assertIn('직접 쓴 것으로 보입니다', hub_init.additions_notice_only(rows))
+        # The shipped tokens stay, so the item passes; every sentence of the template is gone.
+        own = '\n'.join(line.replace('. ', ' and ').rstrip('.') for line in required.splitlines()) + '\n'
+        policy.write_text(own, encoding='utf-8')
+        data = json.loads(run_ops(self.root, 'doctor', '--json').stdout)['data']
+        row = next(r for r in data['results'] if r['id'] == 'policy')
+        self.assertNotIn('policy_additions', data)
+        self.assertIn('직접 쓴 것으로 보입니다', row['reason'])
+        self.assertNotIn('data.policy_additions', row['reason'])
+        self.assertEqual(policy.read_text(encoding='utf-8'), own)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -23,7 +23,7 @@ import setup_state  # noqa: E402
 from core_version import core_version  # noqa: E402
 from harness_config import config_missing, load_config  # noqa: E402
 from harness_verify import policy_content_results  # noqa: E402
-from hub_init import (IMPORT_PROBE, PROBE_ANSWER, closing_line, has_closing_line, policy_additions,  # noqa: E402
+from hub_init import (IMPORT_PROBE, PROBE_ANSWER, additions_notice_only, closing_line, has_closing_line, policy_additions,  # noqa: E402
                       render_policy)
 from ops_runtime_core import (PolicyGuard, RuntimeFailure, document_limit, hub_layout, is_decisions, requires_confirmation, load_hub_registry, read_canonical_root_policy,  # noqa: E402
                               read_harness_input_bytes)
@@ -104,6 +104,9 @@ def _policy(root, config, additions=()):
         return 'fail', result['reason']
     notice = ('; %d place(s) lack sentences of the shipped template (a notice, your own wording is fine): show each '
               'entry of data.policy_additions and add it word for word only on a yes' % len(additions)) if additions else ''
+    only = additions_notice_only(additions)
+    if only:
+        notice = '; ' + only
     if not has_closing_line(text):
         return 'warn', 'no line has the work recorded at the end without asking. Show this line to the user and, on a ' \
             'yes, add it word for word, dropping no sentence, under "## 인계 문서" in %s: %s%s' % (
@@ -427,7 +430,7 @@ def diagnose(root):
     record('version', _version)
     results = [dict(id=name, status=found[name][0], reason=found[name][1]) for name in ITEMS]
     data = dict(results=results)
-    if additions:
+    if additions and not additions_notice_only(additions):
         data['policy_additions'] = additions
     return data, int(any(r['status'] == 'fail' for r in results))
 

@@ -283,14 +283,15 @@ def _unrecorded(root, registry, name):
     try:
         real_root = _project_root(root, registry, name, primary)
         _check_folders(real_root)
+        repository = _repository(real_root)
         links = {}
         for link, skill in SKILLS.items():
             path = real_root / FOLDER / link
             if path.is_symlink() and os.readlink(path) == _target(real_root, skill):
-                links[link] = os.readlink(path)
+                if repository is None or not _tracked(real_root, FOLDER + '/' + link):  # the repository's own stays
+                    links[link] = os.readlink(path)
         if not links:
             return None
-        repository = _repository(real_root)
         lines = _exclude_lines(repository, real_root, links) if repository is not None else []
     except (Refused, OSError):
         return None

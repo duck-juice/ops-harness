@@ -62,6 +62,7 @@ CLOSING_SAID = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     r'(?:묻지|물어\s*보?지|확인(?:을)?\s*받지)\s*(?:않|말)|without asking|(?:do not|don\'t) ask'))
 # A line that turns the rule around. Only recording is looked at: the shipped line says itself not to write names.
 CLOSING_DENIED = re.compile(r'(?:기록(?:을|를)?\s*(?:하지|남기지)|남기지)\s*(?:않|말)|'
+                            r'(?:기록하면|남기면|기록해서는?|남겨서는?)\s*안|'
                             r'(?:never|do not|don\'t)\s+(?:record|write)\b[^.]*without asking', re.IGNORECASE)
 CLOSING_MISSING = ('%s 에 마치자는 말에 묻지 않고 기록하는 줄이 없습니다. 정책은 바꾸지 않았습니다. 사용자에게 이 줄을 보여 주고 '
                    '승인받으면 「## 인계 문서」 절에 한 문장도 빼지 말고 그대로 더하십시오: %s')
@@ -371,6 +372,14 @@ def closing_line(template_text):
 
 
 def has_closing_line(policy_text):
+    # The shipped sentences word for word are there whatever is written before or after them.
+    template = harness_layout.core_dir() / 'templates' / 'hub' / harness_layout.POLICY_FILE
+    try:
+        shipped = closing_line(template.read_text(encoding='utf-8')).lstrip('- ')
+    except (OSError, UnicodeDecodeError, StopIteration):
+        shipped = None
+    if shipped is not None and shipped in policy_text:
+        return True
     return any(all(part.search(line) for part in CLOSING_SAID) and not CLOSING_DENIED.search(line)
                for line in policy_text.splitlines())
 

@@ -2,6 +2,7 @@
 
 이 규칙은 플랫폼의 파일 읽기 도구만 막는다. 셸 명령, 검색 도구, 인터프리터는 막지 않는다.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -9,12 +10,25 @@ from pathlib import Path
 import re
 import stat
 
+import harness_layout
 from hub_observations import atomic_bytes, json_bytes
 from ops_runtime_core import (RuntimeFailure, read_regular_bytes, read_harness_input_bytes, FixedHarnessOutput,
     write_harness_output, hub_layout)
 
 NOTICE = '이 규칙은 플랫폼의 파일 읽기 도구만 막는다. 셸 명령, 검색 도구, 인터프리터는 막지 않는다'
 SUPPORTED = {'claude-read', 'claude', 'claude-code'}
+# The way back, said wherever rules are shown or written to the user's own settings.
+REMOVE_WITH = 'ops gen-deny --remove --confirmed "<the user\'s words>"'
+# Marks a ledger entry written with --user-settings: later runs keep it current without a config entry.
+USER_FLAG = 'user_settings'
+
+
+def user_settings_path():
+    """The settings file that reaches Claude Code sessions opened in any folder."""
+    folder = os.environ.get('CLAUDE_CONFIG_DIR')
+    if folder:
+        return os.path.join(os.path.abspath(folder), os.path.basename(harness_layout.CLAUDE_SETTINGS[0]))
+    return '~/' + harness_layout.CLAUDE_SETTINGS[0]
 
 
 def target_path(root, settings_path):
@@ -66,10 +80,45 @@ def _digest(path):
     return hashlib.sha256(read_regular_bytes(path, 4 * 1024 * 1024)).hexdigest() if path.exists() else None
 
 
+def _read_ledger(root):
+    raw = read_harness_input_bytes(root, 'deny_ledger', max_bytes=4 * 1024 * 1024)
+    ledger = json.loads(raw) if raw is not None else dict(version=1, targets={})
+    if (not isinstance(ledger, dict) or ledger.get('version') != 1 or not isinstance(ledger.get('targets'), dict)
+            or not all(isinstance(entry, dict) for entry in ledger['targets'].values())):
+        raise RuntimeFailure('deny ownership ledger invalid')
+    return ledger
+
+
+def targets_for(root, config, ledger, options):
+    """(path, runtime, adapter, from --user-settings) for this run. A removal works from the ledger alone, so a
+    target since taken out of the configuration is cleared too."""
+    if options.get('remove'):
+        return [(Path(key), str(entry.get('runtime', '')), 'claude', False) for key, entry in ledger['targets'].items()]
+    rows, seen = [], set()
+    for target in config['deny_targets']:
+        path = target_path(root, target['settings_path'])
+        if str(path.absolute()) in seen:
+            raise RuntimeFailure('duplicate deny target')
+        seen.add(str(path.absolute()))
+        rows.append((path, target['runtime'], target['adapter'], False))
+    more = [(Path(key), 'claude-code') for key, entry in ledger['targets'].items() if entry.get(USER_FLAG)]
+    if options.get('user_settings'):
+        more.append((target_path(root, user_settings_path()), 'claude-code'))
+    for path, runtime in more:
+        key = str(path.absolute())
+        flagged = [i for i, row in enumerate(rows) if str(row[0].absolute()) == key]
+        if not flagged:
+            rows.append((path, runtime, 'claude', True))
+    return rows
+
+
 def run(hub_root, registry, config, options):
     root = Path(hub_root)
-    targets = config['deny_targets']
-    if not targets:
+    remove, dry_run = bool(options.get('remove')), bool(options.get('dry_run'))
+    # With nothing configured there may still be a settings file written with --user-settings: only then is the
+    # ledger read before the lock.
+    if not (config['deny_targets'] or remove or options.get('user_settings')
+            or any(entry.get(USER_FLAG) for entry in _read_ledger(root)['targets'].values())):
         return dict(targets=[], notice=NOTICE), [], 0
     # Ownership ledger and pending journal live at the layout's fixed outputs.
     journal = root / hub_layout(root).output_rel('deny_pending')
@@ -78,27 +127,23 @@ def run(hub_root, registry, config, options):
     if options.get('_before_write'):
         options['_before_write']()
     registry.assert_unchanged()
-    with FixedHarnessOutput(root, 'deny_lock') as lock_output, lock_output.exclusive(json_bytes(dict(pid=os.getpid()))):
+    lock = (contextlib.nullcontext() if dry_run else FixedHarnessOutput(root, 'deny_lock'))
+    with lock as lock_output, (contextlib.nullcontext() if dry_run
+                               else lock_output.exclusive(json_bytes(dict(pid=os.getpid())))):
         if journal.exists():
             raise RuntimeFailure('incomplete deny transaction: preserve pending journal and recover explicitly')
-        raw_ledger = read_harness_input_bytes(root, 'deny_ledger', max_bytes=4 * 1024 * 1024)
-        ledger = json.loads(raw_ledger) if raw_ledger is not None else dict(version=1, targets={})
-        if not isinstance(ledger, dict) or ledger.get('version') != 1 or not isinstance(ledger.get('targets'), dict):
-            raise RuntimeFailure('deny ownership ledger invalid')
-        new_ledger = dict(version=1, targets=dict(ledger['targets']))
-        seen = set()
-        for target in targets:
-            path = target_path(root, target['settings_path'])
+        ledger = _read_ledger(root)
+        new_ledger = dict(version=1, targets={} if remove else dict(ledger['targets']))
+        for path, runtime, adapter, from_flag in targets_for(root, config, ledger, options):
             key = str(path.absolute())
-            if key in seen:
-                raise RuntimeFailure('duplicate deny target')
-            seen.add(key)
-            desired = rules_for(registry, root, target['adapter'])
-            result = dict(runtime=target['runtime'], settings_path=key, enforcement='none' if desired is None else 'supported', added=[], removed=[], kept_manual=0)
+            desired = [] if remove else rules_for(registry, root, adapter)
+            result = dict(runtime=runtime, settings_path=key, enforcement='none' if desired is None else 'supported', added=[], removed=[], kept_manual=0)
             results.append(result)
             if desired is None:
                 continue
             before = _digest(path)
+            if remove and before is None:
+                continue  # the file is gone, and our rules with it
             settings = _read_json(path, {})
             if not isinstance(settings, dict) or ('permissions' in settings and not isinstance(settings['permissions'], dict)):
                 raise RuntimeFailure('invalid settings object')
@@ -116,15 +161,26 @@ def run(hub_root, registry, config, options):
             added = [x for x in desired if x not in manual]
             merged = manual + added
             permissions['deny'] = merged
+            if remove and not merged:
+                del permissions['deny']
             settings = dict(settings, permissions=permissions)
+            if remove and not permissions:
+                del settings['permissions']
             payload = json_bytes(settings)
             result.update(added=sorted(set(merged) - set(current)), removed=sorted(set(current) - set(merged)), kept_manual=len(manual))
-            new_ledger['targets'][key] = dict(runtime=target['runtime'], owned=added,
-                                             settings_sha256=hashlib.sha256(payload).hexdigest())
-            plans.append((path, payload, before))
+            if not remove:
+                record = dict(runtime=runtime, owned=added, settings_sha256=hashlib.sha256(payload).hexdigest())
+                if from_flag or entry.get(USER_FLAG):
+                    record[USER_FLAG] = True
+                new_ledger['targets'][key] = record
+            if not remove or set(current) != set(merged):
+                plans.append((path, payload, before))
+        data = dict(targets=results, notice=NOTICE)
+        if dry_run or options.get('user_settings'):
+            data['remove_with'] = REMOVE_WITH
         registry.assert_unchanged()
-        if not plans:
-            return dict(targets=results, notice=NOTICE), [], 0
+        if dry_run or (not plans and new_ledger == ledger):
+            return data, [], 0
         # Durable intent contains old ownership and intended hashes, no settings values.
         # A partial failure leaves this journal, blocks future removal, and preserves
         # the old ledger for operator reconciliation. No automatic uncertain adoption.
@@ -148,7 +204,7 @@ def run(hub_root, registry, config, options):
             raise
         with FixedHarnessOutput(root, 'deny_pending', create_parents=False) as pending_output:
             pending_output.remove()
-    return dict(targets=results, notice=NOTICE), [], 0
+    return data, [], 0
 
 
 if __name__ == '__main__':

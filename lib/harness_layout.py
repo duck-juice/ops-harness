@@ -51,6 +51,8 @@ OUTPUTS = {
     'deny_pending': ('ledger_dir', 'gen-deny.pending.json'),
     'deny_lock': ('ledger_dir', 'gen-deny.lock'),
     'skill_links': ('ledger_dir', 'skill-links.json'),
+    'project_links': ('ledger_dir', 'project-links.json'),
+    'project_links_lock': ('ledger_dir', 'project-links.lock'),
     'setup_state': ('ledger_dir', 'setup.json'),
     'setup_lock': ('ledger_dir', 'setup.lock'),
     'registry_lock': ('ledger_dir', 'registry.lock'),

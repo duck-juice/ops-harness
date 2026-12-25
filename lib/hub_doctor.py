@@ -14,7 +14,10 @@ import subprocess  # noqa: E402
 import entry_guard  # noqa: E402
 import gen_deny  # noqa: E402
 import gen_skill_links  # noqa: E402
+import handoff_io  # noqa: E402
 import harness_layout  # noqa: E402
+import lessons  # noqa: E402
+import project_links  # noqa: E402
 import setup_state  # noqa: E402
 from core_version import core_version  # noqa: E402
 from harness_config import config_missing, load_config  # noqa: E402
@@ -24,6 +27,7 @@ from ops_runtime_core import (MAX_BODY_BYTES, PolicyGuard, RuntimeFailure, hub_l
                               read_harness_input_bytes)
 
 ITEMS = ('executor', 'layout', 'core', 'registry', 'config', 'policy', 'state', 'setup', 'projects', 'handoff', 'doc-size',
+         'locks',
          'entry',
          'skill-links', 'deny-journal', 'deny-rules', 'settings', 'version')
 PROBE_SECONDS = 10
@@ -198,17 +202,63 @@ def _document_size(root, layout, registry):
     return 'warn', 'documents over 80%% of the %d byte limit: %s%s' % (MAX_BODY_BYTES, shown, full)
 
 
+def _locks(root, layout, registry):
+    """Lock files that are still there. Only the file names are used: each is looked at, none is changed.
+
+    A left one is taken over by the next run that needs it; the states a person has to act on are a warning.
+    High units are skipped as in doc-size (no tool writes their documents).
+    """
+    locks = []  # (path, label)
+
+    def look(path, label):
+        lock = handoff_io.lock_path(path)
+        if os.path.lexists(lock):
+            locks.append((lock, os.path.join(os.path.dirname(label), lock.name)))
+
+    for name in harness_layout.HUB_HANDOFF_DOCS + harness_layout.ARCHIVE_DOCS + (lessons.NAME,):
+        look(root / layout.hub_doc_rel(name), layout.hub_doc_rel(name))
+    if registry is not None:
+        guard = PolicyGuard(root, registry)
+        for unit in registry.units:
+            if requires_confirmation(registry.applied_sensitivity(unit.name)):
+                continue
+            for document in unit.handoff_docs:
+                try:
+                    path = guard.validate_path(unit.name, document)
+                except RuntimeFailure:
+                    continue
+                look(path, unit.primary_path + '/' + document)
+    deny = layout.output_rel('deny_lock')
+    if os.path.lexists(root / deny):
+        locks.append((root / deny, deny))
+    stuck, left = [], []
+    for lock, label in locks:
+        state = handoff_io.lock_state(lock)
+        if state == 'left':
+            left.append(label)
+        elif state not in ('none', 'held'):
+            stuck.append('%s (%s)' % (label, handoff_io.LOCK_ADVICE[state]))
+    if stuck:
+        return 'warn', 'lock files that need a person: ' + '; '.join(stuck[:MAX_NAMES])
+    if left:
+        return 'pass', ('left by a program that ended, and taken over by the next run that needs them: '
+                        + ', '.join(left[:MAX_NAMES]))
+    return 'pass', 'no lock file needs a person'
+
+
 def _deny_rules(root, registry, config):
     targets = config['deny_targets']
     unsupported = [t for t in targets if t['adapter'] not in gen_deny.SUPPORTED]
     supported = len(targets) - len(unsupported)
     wanted = [unit.name for unit in registry.units if unit.do_not_read]
     said = []  # what to do about it comes first: a long reason is cut at the end
-    if wanted and read_harness_input_bytes(str(root), 'deny_ledger', max_bytes=MAX_SETTINGS_BYTES) is None:
-        how = 'run ops gen-deny' if supported else \
-            'name a %sdeny_targets entry in the config, then run ops gen-deny' % ('Claude Code ' if targets else '')
-        said.append('no deny rules were ever written for the agent, although these projects list paths that must not '
-                    'be read: %s; %s' % (_names(wanted), how))
+    raw = read_harness_input_bytes(str(root), 'deny_ledger', max_bytes=MAX_SETTINGS_BYTES) if wanted else None
+    if wanted and (raw is None or not json.loads(raw).get('targets')):
+        how = 'run ops gen-deny' if supported else (
+            'show the user what ops gen-deny --user-settings --dry-run would write and, on a yes, run it with '
+            '--confirmed (or name a %sdeny_targets entry in the config)' % ('Claude Code ' if targets else ''))
+        said.append('no deny rules %s for the agent, although these projects list paths that must not be read: %s; %s'
+                    % ('were ever written' if raw is None else 'are written', _names(wanted), how))
     if unsupported:
         said.append('no deny rules can be made for these deny_targets (Codex is not supported; only Claude Code is), '
                     'so nothing there is blocked: ' + _names(['%s (%s)' % (t['runtime'], t['adapter'])
@@ -254,12 +304,24 @@ def _entry(root):
     return 'pass', 'ops leads to this core and the policy pointer is in place'
 
 
-def _skill_links(root, layout):
+def _skill_links(root, layout, registry):
+    """The hub's own links and the ones made in project folders (ops link-skills): one item for both."""
     raw = read_harness_input_bytes(str(root), gen_skill_links.LEDGER_KIND)
     problems = gen_skill_links.link_problems(root, layout, gen_skill_links.parse_ledger(raw),
                                              gen_skill_links.parse_core_links_off(raw))
-    if problems:
-        return 'warn', '; '.join(problems) + '; run gen-skill-links'
+    said = ['; '.join(problems) + '; run gen-skill-links'] if problems else []
+    found = project_links.problems(root)
+    if found:
+        said.append('show what would be made with %s and, on a yes, make it again with --confirmed: %s' % (
+            project_links.show_with(found[0][0]), '; '.join(line for _, line in found[:MAX_NAMES])))
+    if said:
+        return 'warn', '. '.join(said)
+    linked = project_links.read_ledger(root)
+    own = [u.name for u in registry.units if u.name not in linked
+           and os.path.lexists(os.path.join(str(root), u.primary_path, '.git'))] if registry is not None else []
+    if own:
+        return 'pass', ('links match the ledger; projects with their own git repository and no links (Codex opened '
+                        'there records nothing; ops link-skills --dry-run shows what would be made): ' + _names(own))
     return 'pass', 'links match the ledger'
 
 
@@ -324,8 +386,9 @@ def diagnose(root):
     record('projects', lambda: _projects(root, registry), needs=registry is not None)
     record('handoff', lambda: _handoff(root, layout), needs=ready)
     record('doc-size', lambda: _document_size(root, layout, registry), needs=ready)
+    record('locks', lambda: _locks(root, layout, registry), needs=ready)
     record('entry', _entry, root)
-    record('skill-links', lambda: _skill_links(root, layout), needs=ready)
+    record('skill-links', lambda: _skill_links(root, layout, registry), needs=ready)
     record('deny-journal', lambda: _deny_journal(root, layout), needs=ready)
     record('deny-rules', lambda: _deny_rules(root, registry, config), needs=registry is not None and config is not None)
     record('settings', _settings, root)

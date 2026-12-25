@@ -266,6 +266,8 @@ def source_from_args(args):
 
 def error_text(exc):
     # Core failures carry codes, but content/secret-bearing tracebacks never leak.
+    if type(exc).__name__ == 'LockTimeout':
+        return 'LockTimeout: ' + str(exc)  # the path of the lock file and what to do about it, nothing of its content
     return str(exc) if isinstance(exc, (ConsumerFailure, ValueError)) else getattr(exc, 'error_code', type(exc).__name__)
 
 

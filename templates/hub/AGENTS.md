@@ -7,11 +7,12 @@
 이 문서의 `ops`는 허브 루트의 `./ops`다(코어의 실행 파일로 가는 진입 링크). PATH에 있는 다른 `ops`를 쓰지 않는다. 다른 `ops`는 다른 허브를 읽는다.
 
 1. 에이전트는 허브 루트(이 파일이 있는 폴더)에서 연다. 프로젝트 폴더에서 열면 에이전트에 따라 이 정책과 스킬을 받지 못한다.
-2. 세션을 시작하면 허브 루트에서 `./ops bootstrap --json`으로 허브의 등록 현황과 라우팅 정보를 받는다.
-3. 응답의 `data.setup.state`가 `pending`이면 요청을 처리하기 전에 세팅 세션(스킬 링크 이름 `session-manager-setup`, 에이전트에 따라 머리말 이름 `setup`으로 보인다)을 연다. 사용자가 나중에 하겠다고 하면 그 뜻을 기록하고 원래 요청으로 돌아간다. `deferred`이면 먼저 권하지 않고 사용자가 세팅을 요청할 때만 연다. `data.setup`이 없으면 세팅 신호는 없다.
-4. bootstrap 응답에 `W_SETUP_STATE_INVALID` 경고가 있으면 세팅 상태를 읽을 수 없다는 뜻이다. 사용자에게 알리고 세팅을 할지 묻는다.
-5. 작업할 unit이 정해지면 정확한 이름으로 `./ops context <unit> --json`을 부른다. 응답의 `purpose`와 선언된 인계 문서 목록으로 범위를 확인한다.
-6. 선언된 인계 문서 본문은 `./ops read <unit> <상대경로> --json`으로만 읽는다. 등록되지 않은 이름은 `E_UNIT_NOT_FOUND`로 거절된다. 이름을 추측하거나 비슷한 이름으로 대체하지 않는다.
+2. 세션을 시작하면 허브 루트에서 `./ops bootstrap --json`으로 허브의 등록 현황과 라우팅 정보를 받는다. 응답은 자르지 않고 끝까지 읽는다. 잘렸거나 보이는 unit 수가 `data.unit_count`보다 적으면 다시 읽는다.
+3. 사용자가 프로젝트를 말하지 않고 하던 일을 이어 달라고 하면 `data.recent`의 첫 항목부터 시작한다. 그 unit의 인계 문서에서 남은 일을 찾아, 어느 것인지나 할지를 묻지 않고 바로 한다. 목록이 비었으면 묻는다.
+4. 응답의 `data.setup.state`가 `pending`이면 요청을 처리하기 전에 세팅 세션(스킬 링크 이름 `session-manager-setup`, 에이전트에 따라 머리말 이름 `setup`으로 보인다)을 연다. 사용자가 나중에 하겠다고 하면 그 뜻을 기록하고 원래 요청으로 돌아간다. `deferred`이면 먼저 권하지 않고 사용자가 세팅을 요청할 때만 연다. `data.setup`이 없으면 세팅 신호는 없다.
+5. bootstrap 응답에 `W_SETUP_STATE_INVALID` 경고가 있으면 세팅 상태를 읽을 수 없다는 뜻이다. 사용자에게 알리고 세팅을 할지 묻는다.
+6. 작업할 unit이 정해지면 정확한 이름으로 `./ops context <unit> --json`을 부른다. 응답의 `purpose`와 선언된 인계 문서 목록으로 범위를 확인한다.
+7. 선언된 인계 문서 본문은 `./ops read <unit> <상대경로> --json`으로만 읽는다. 등록되지 않은 이름은 `E_UNIT_NOT_FOUND`로 거절된다. 이름을 추측하거나 비슷한 이름으로 대체하지 않는다.
 
 스킬 목록에 세팅 스킬(`session-manager-setup` 또는 `setup`)이 보이지 않으면 허브 루트의 `.agents/skills/session-manager-setup/SKILL.md`를 직접 읽고 그대로 따른다. 세션을 여는 스킬과 닫는 스킬도 같은 방식으로 `.agents/skills/session-manager-opener/SKILL.md`와 `.agents/skills/session-manager-closer/SKILL.md`를 읽는다.
 

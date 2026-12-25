@@ -80,6 +80,33 @@ class Choosing(unittest.TestCase):
         self.assertEqual(found[0].rule, 'use a | b, not c')
         self.assertEqual(found[0].evidence, [('2030-01-02', 'my hub', 'say "x" / then'), ('2030-01-03', 'beta', 'p | q')])
 
+    def test_a_rule_of_one_project_goes_to_its_decisions_not_the_hub_policy(self):
+        for line in (TWICE % (1, 1), '- L-0002 | 후보* | 1회 | r | 2030-01-02 alpha "a"'):
+            line = line.replace(' beta "two"', ' alpha "two"')
+            found = lessons.parse(line)[0][0]
+            self.assertIn('\n넣을 곳: alpha DECISIONS.md\n', found.proposal('ko'))
+            self.assertIn('\nWhere it goes: alpha DECISIONS.md\n', found.proposal('en'))
+            self.assertNotIn('배운 규칙', found.proposal('ko'))
+        # A name that is no registered project (the hub's own work) still goes to the hub policy.
+        other = lessons.parse('- L-0003 | 후보* | 1회 | r | 2030-01-02 hub "a"')[0][0]
+        self.assertIn('"배운 규칙"', other.proposal('ko', projects={'alpha'}))
+
+    def test_widening_to_the_hub_is_asked_anew(self):
+        applied = '- L-0001 | 적용 2030-01-04 | 1회 | r | 2030-01-02 alpha "a" | 넣을 곳 alpha DECISIONS.md'
+        self.assertIsNone(pick(applied))
+        again = applied.replace('"a"', '"a" / 2030-01-06 beta "b"')
+        self.assertEqual(pick(again), 'L-0001')
+        text = lessons.parse(again)[0][0].proposal('ko')
+        self.assertIn('\n넣을 곳: 허브 정책 "배운 규칙"\n', text)
+        self.assertIsNone(pick(again + ' | 물음 2030-01-06'))
+        # A rule already in the hub policy is not proposed again.
+        self.assertIsNone(pick('- L-0001 | 적용 2030-01-04 | 2회 | r | 2030-01-02 alpha "a" / 2030-01-06 beta "b"'))
+
+    def test_removal_names_the_place_of_a_project_rule(self):
+        rule = ('- L-0001 | 적용 2030-01-05 | 1회 | r | 2030-01-02 alpha "a" 어김 2030-01-06 어김 2030-01-07 '
+                '| 넣을 곳 alpha DECISIONS.md')
+        self.assertIn('\n있는 곳: alpha DECISIONS.md\n', lessons.parse(rule)[0][0].proposal('ko'))
+
     def test_four_lines(self):
         line = TWICE % (1, 1)
         found = lessons.parse(line)[0][0]
@@ -130,6 +157,12 @@ class Tool(unittest.TestCase):
         done = self.tool('pending', '--lang', 'ko')
         self.assertEqual([block.split(':')[0] for block in done.stdout.split('\n\n')], ['제안 L-0002', '제안 L-0003'])
         self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_the_tool_sends_only_a_registered_projects_rule_to_its_decisions(self):
+        self.ledger.write_text('- L-0001 | 후보* | 1회 | r | 2030-01-02 alpha "a"\n'
+                               '- L-0002 | 후보* | 1회 | r | 2030-01-02 nobody "a"\n', encoding='utf-8')
+        self.assertIn('\n넣을 곳: alpha DECISIONS.md\n', self.propose().stdout)
+        self.assertIn('"배운 규칙"', self.propose().stdout)
 
     def test_the_mark_is_today(self):
         self.ledger.write_text('- L-0001 | 후보* | 1회 | r | 2020-01-02 alpha "a"\n', encoding='utf-8')

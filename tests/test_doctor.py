@@ -74,6 +74,33 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual({v[0] for v in found.values()}, {'pass'}, found)
         self.assertEqual(found['version'][1], (REPO / 'VERSION').read_text().strip())
 
+    def test_a_lock_a_person_has_to_delete_is_named(self):
+        hub = self.layout.hub_doc_rel('CONTEXT.md')
+        lock = (self.root / hub).with_name('.CONTEXT.md.lock')
+        lock.write_text(json.dumps({'pid': 1, 'host': 'other', 'computer': '0' * 16, 'kernel_lock': True}))
+        found = self.doctor(0)
+        self.only(found, 'locks', 'warn')
+        self.assertIn(hub.replace('CONTEXT.md', '.CONTEXT.md.lock'), found['locks'][1])
+        self.assertIn('another computer', found['locks'][1])
+        self.assertTrue(lock.exists())
+
+    def test_a_left_lock_of_a_project_document_is_only_mentioned(self):
+        import handoff_io
+        done = subprocess.Popen([sys.executable, '-c', 'pass'])
+        done.wait()
+        lock = self.root / unit()['primary_path'] / '.SESSION_LOG.md.lock'
+        lock.write_text(json.dumps({'pid': done.pid, 'host': 'x', 'computer': handoff_io._computer(),
+                                    'kernel_lock': True}))
+        found = self.doctor(0)
+        self.assertEqual(found['locks'][0], 'pass', found['locks'])
+        self.assertIn('.SESSION_LOG.md.lock', found['locks'][1])
+        self.assertTrue(lock.exists())
+
+    def test_the_lock_of_gen_deny_is_looked_at_too(self):
+        lock = self.layout.path('ledger_dir') / 'gen-deny.lock'
+        lock.write_text('not a lock')
+        self.only(self.doctor(0), 'locks', 'warn')
+
     def test_shell_and_python_name_the_same_items(self):
         text = (REPO / 'bin' / 'ops').read_text(encoding='utf-8')
         self.assertEqual(tuple(re.search(r'for id in ([a-z -]+); do', text).group(1).split()), hub_doctor.ITEMS)

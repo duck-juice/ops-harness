@@ -999,32 +999,27 @@ class FixedHarnessOutput:
             if fd is not None: os.close(fd)
 
     @contextmanager
-    def exclusive(self, payload):
-        fd = None
-        identity = None
+    def exclusive(self, _payload=None):
+        """The output file as a lock: held while it is there, removed at the end, taken over from a killed program.
+
+        A lock already taken raises RuntimeFailure at once. _payload is ignored; the lock says itself whose it is.
+        """
+        import handoff_io
+        name, own = self.parts[-1], None
         try:
             self.validate_parents()
-            if self._target() is not None:
-                raise RuntimeFailure('harness ownership lock is busy')
-            fd = os.open(self.parts[-1],os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,0o600,dir_fd=self.parent_fd)
-            info = os.fstat(fd); identity = info.st_dev,info.st_ino
+            self._target()  # a link or a folder at the name is refused
+            own = handoff_io.OwnedLock.take(name, self.parent_fd)
+            if own is None:
+                raise RuntimeFailure('harness ownership lock is busy: %s: %s' % (
+                    '/'.join(self.parts), handoff_io.lock_advice(name, self.parent_fd)))
             self.validate_parents()
-            current = self._target()
-            if current is None or current.st_nlink != 1 or (current.st_dev,current.st_ino) != identity:
-                raise RuntimeFailure('harness lock changed before write')
-            if os.write(fd,payload) != len(payload): raise RuntimeFailure('short harness lock write')
-            os.fsync(fd)
             yield
         except (OSError, ValueError) as exc:
             raise RuntimeFailure('fixed harness ownership lock unavailable') from exc
         finally:
-            if fd is not None: os.close(fd)
-            if identity is not None:
-                try:
-                    current = self._target()
-                    if current is not None and (current.st_dev,current.st_ino) == identity:
-                        os.unlink(self.parts[-1],dir_fd=self.parent_fd)
-                except (FileNotFoundError, RuntimeFailure): pass
+            if own is not None:
+                own.release()
 
     def _pinned_entry(self, fd):
         opened = os.fstat(fd)

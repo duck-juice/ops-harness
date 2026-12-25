@@ -78,7 +78,7 @@ class SymlinkLoopTests(CoreBase):
         for ask in (guard.validate_path, guard.read_text):
             with self.assertRaises(PolicyBlocked) as caught:
                 ask(name, path)
-            self.assertEqual(str(caught.exception), 'path resolution failed')
+            self.assertRegex(str(caught.exception), r'^path resolution failed( for unit \S+)?$')
 
     def link(self, path, target):
         (self.root / path).symlink_to(target)

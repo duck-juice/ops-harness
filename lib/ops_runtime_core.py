@@ -373,8 +373,22 @@ class PolicyGuard:
                 raise PolicyBlocked('handoff belongs to another registered unit')
         return root, candidate
 
+    def _unit_hint(self, path):
+        """' for unit <name>' when path lies in a registered folder; '' when a unit around it needs confirmation."""
+        if self.registry is None:
+            return ''
+        try:
+            relative = Path(path).relative_to(self.ops_root).as_posix()
+        except ValueError:
+            return ''
+        owners = [u for u in self.registry.units if contains(u.primary_path, relative, True)]
+        if not owners or any(requires_confirmation(self.registry.applied_sensitivity(u.name)) for u in owners):
+            return ''
+        return ' for unit ' + max(owners, key=lambda u: len(u.primary_path)).name
+
     def _resolve(self, path):
         self._fs('resolve', path)
+        lexical = path
         try:
             path = Path(path)
             if self._disk_ops_root is not None:
@@ -386,7 +400,7 @@ class PolicyGuard:
                     pass
             return resolved(actual_name(path, self.insensitive))
         except (OSError, RuntimeError, ValueError) as exc:
-            raise PolicyBlocked('path resolution failed') from exc
+            raise PolicyBlocked('path resolution failed' + self._unit_hint(lexical)) from exc
 
     def _is_denied(self, unit, lexical_path, real_path):
         for path, root in ((lexical_path, self.ops_root), (real_path, self.real_ops_root)):

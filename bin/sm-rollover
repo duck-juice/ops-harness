@@ -32,9 +32,8 @@ try:
         with target.lock():
             original, kept, moved, warnings = transform()
             if moved:
-                archive = target.archive_path()
-                with target.lock([archive]):
-                    target.write_with_archive(kept, original, moved, archive, target.path.stem + ' ARCHIVE')
+                target.archive(kept, original, moved, target.path.stem + ' ARCHIVE')
+                target.write(target.path, kept)
     else:
         original, kept, moved, warnings = transform()
     print('rollover: source=%dB moved=%dB remaining=%dB applied=%s' %

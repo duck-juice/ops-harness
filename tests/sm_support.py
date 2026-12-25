@@ -6,6 +6,7 @@ block dates are relative to today because log rollover and the hub basis pick bl
 """
 import datetime
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -142,6 +143,50 @@ def run(root, tool, *args, stdin=None, env=None, core=None):
     source = Path(core) if core is not None else ROOT
     return subprocess.run([sys.executable, str(source / 'bin' / tool), *map(str, args)],
                           input=stdin, text=True, capture_output=True, timeout=45, env=child_env(root, env))
+
+
+# Runs sm-* tools one after another in a single process: every run executes the tool's file from the start, and the
+# `ops` calls it makes are answered by the core's own CLI in this process. Nothing is left out but the start of
+# four interpreters per run, so a test can close a session a hundred times. stdin: a JSON list of runs.
+_RUN_MANY = r'''
+import contextlib, io, json, os, runpy, subprocess, sys, types
+sys.dont_write_bytecode = True
+source = sys.argv[1]
+sys.path.insert(0, source + '/lib')
+import harness_bridge, ops_runtime_cli
+def answer(argv, env, **_):
+    assert os.path.basename(argv[0]) == 'ops' and env['OPS_HUB_ROOT'] == os.environ['OPS_HUB_ROOT'], argv
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = ops_runtime_cli.main(argv[1:])
+    return types.SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr='')
+harness_bridge.subprocess = types.SimpleNamespace(run=answer, TimeoutExpired=subprocess.TimeoutExpired)
+class Input(io.TextIOWrapper):
+    def isatty(self): return False
+results = []
+for tool, args, text in json.load(sys.stdin):
+    out, err, code = io.StringIO(), io.StringIO(), 0
+    sys.argv, sys.stdin = [tool] + args, Input(io.BytesIO(text.encode('utf-8')), encoding='utf-8')
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            runpy.run_path(source + '/bin/' + tool, run_name='__main__')
+        except SystemExit as exc:
+            code = exc.code or 0
+    results.append([code, out.getvalue(), err.getvalue()])
+sys.__stdout__.write(json.dumps(results))
+'''
+
+
+def run_many(root, runs, env=None, core=None):
+    """runs: (tool, args, stdin text or None) in order; returns a CompletedProcess for each."""
+    source = Path(core) if core is not None else ROOT
+    runs = [(tool, [str(a) for a in args], stdin or '') for tool, args, stdin in runs]
+    done = subprocess.run([sys.executable, '-B', '-c', _RUN_MANY, str(source)], input=json.dumps(runs), text=True,
+                          capture_output=True, timeout=300, env=child_env(root, env))
+    if done.returncode:
+        raise AssertionError('the tools could not be run: ' + done.stderr[-2000:])
+    return [subprocess.CompletedProcess([tool] + args, *result)
+            for (tool, args, _), result in zip(runs, json.loads(done.stdout))]
 
 
 def ops(root, *args, core=None):

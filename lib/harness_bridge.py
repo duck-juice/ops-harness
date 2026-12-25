@@ -250,8 +250,11 @@ def source_from_args(args):
     return HandoffSource(args.unit, hub=args.hub, confirm_high=args.confirm_high)
 
 
-def cli_error(exc):
+def error_text(exc):
     # Core failures carry codes, but content/secret-bearing tracebacks never leak.
-    message = str(exc) if isinstance(exc, (ConsumerFailure, ValueError)) else getattr(exc, 'error_code', type(exc).__name__)
-    print('오류: ' + message, file=sys.stderr)
+    return str(exc) if isinstance(exc, (ConsumerFailure, ValueError)) else getattr(exc, 'error_code', type(exc).__name__)
+
+
+def cli_error(exc):
+    print('오류: ' + error_text(exc), file=sys.stderr)
     return getattr(exc, 'exit_code', 2)

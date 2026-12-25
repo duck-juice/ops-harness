@@ -43,19 +43,14 @@ try:
                     datetime.datetime.now().strftime('%Y-%m-%d %H:%M'))
         kept, moved, warnings = rollover_context(merged, target.config['handoff'])
         warnings += format_warnings('CONTEXT.md', kept, target.config['handoff'])
-        return original, kept, moved, warnings
+        return original, merged, kept, moved, warnings
     if args.dry_run:
-        _, kept, _, warnings = transform()
+        _, _, kept, _, warnings = transform()
         print(kept, end='')
     else:
         with target.lock():
-            original, kept, moved, warnings = transform()
-            if moved:
-                archive = target.archive_path()
-                with target.lock([archive]):
-                    target.write_with_archive(kept, original, moved, archive, 'CONTEXT ARCHIVE')
-            else:
-                target.write(target.path, kept)
+            original, merged, kept, moved, warnings = transform()
+            warnings += target.save(kept, merged, original, moved, 'CONTEXT ARCHIVE')
         print('CONTEXT merged')
     for warning in warnings:
         print('[format/rollover] ' + warning, file=sys.stderr)

@@ -323,13 +323,7 @@ try:
         original = read_log(p)
         rendered = render(original)
         kept, moved, warnings = rollover_log(rendered, managed.config['handoff']['session_log_max_lines'])
-        if moved:
-            archive = managed.archive_path()
-            # Every writer uses primary -> archive lock ordering.
-            with managed.lock([archive]):
-                managed.write_with_archive(kept, original, moved, archive, 'SESSION LOG ARCHIVE')
-        else:
-            managed.write(p, rendered)
+        warnings += managed.save(kept, rendered, original, moved, 'SESSION LOG ARCHIVE')
         for warning in warnings:
             print('[rollover] ' + warning, file=sys.stderr)
 except Exception as exc:

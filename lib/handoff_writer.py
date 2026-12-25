@@ -1,7 +1,7 @@
 """Transactions for declared handoff files, using the core's write boundary."""
 import hashlib
 from pathlib import Path, PurePosixPath
-from harness_layout import POLICY_FILE
+from harness_layout import POLICY_FILE, under_root
 from harness_bridge import hub_root, core_modules, HandoffSource, ConsumerFailure, error_text
 from handoff_io import file_locks, atomic_write, LockTimeout
 from handoff_transform import archive_append
@@ -24,6 +24,7 @@ class ManagedTarget:
         self.path = Path(path)
         if not self.path.is_absolute():
             raise ValueError('absolute handoff path required')
+        self.path = under_root(self.root, self.path)
         self.target = self.core.resolve_handoff_target(self.root, self.registry, self.path)
         # Never replace a symlink itself, even if a protected read would follow it.
         self.validate(self.path)

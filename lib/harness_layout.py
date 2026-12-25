@@ -73,6 +73,27 @@ def core_dir():
     return Path(__file__).resolve().parents[1]
 
 
+def under_root(root, path):
+    """path spelled from root when it reaches the hub under another name (a link to the hub folder or to a folder
+    above it), else path as given.
+
+    Only the way to the hub root is respelled, and nothing is allowed by it: a link inside the hub, or one from
+    outside into it, stays in the path for the caller to refuse.
+    """
+    root, path = Path(root), Path(path)
+    if path == root or root in path.parents or '..' in path.parts:
+        return path
+    try:
+        for ancestor in [*reversed(path.parents), path]:
+            if ancestor.samefile(root):
+                return root / path.relative_to(ancestor)
+            if any(parent.samefile(root) for parent in ancestor.resolve().parents):
+                return path  # already inside, past the root
+    except (OSError, RuntimeError):
+        pass
+    return path
+
+
 def hub_root(environ=None, entrypoint=None):
     """OPS_HUB_ROOT (absolute, lexical, one trailing '/' dropped) or the core's parent. No upward search."""
     env = os.environ if environ is None else environ

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from entry_guard import ensure_runtime  # noqa: E402
 
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
-from harness_bridge import hub_root, core_modules, cli_error
+from harness_bridge import hub_root, core_modules, session_folder, cli_error
 ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 ap.add_argument('directory', nargs='?', default=str(Path.cwd()))
 ap.add_argument('--hub', action='store_true', help='explicit hub coordination work')
@@ -22,6 +22,7 @@ try:
     directory = Path(args.directory)
     if not directory.is_absolute():
         raise ValueError('absolute directory required')
+    directory = session_folder(root, directory)
     # Hub work happens in the hub root or in the layout's hub handoff directory.
     hub_dir = root / layout.rel('hub_handoff_dir')
     if directory in (root, hub_dir) or args.hub:

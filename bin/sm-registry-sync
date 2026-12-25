@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from entry_guard import ensure_runtime  # noqa: E402
 
 ensure_runtime(__file__)  # PyYAML or one re-exec under the layout executor, before any core import
-from harness_bridge import hub_root, core_modules, ConsumerFailure, cli_error
+from harness_bridge import hub_root, core_modules, session_folder, ConsumerFailure, cli_error
 
 
 def measure_git(path, timeout):
@@ -73,6 +73,7 @@ try:
     directory = Path(args.unit_dir)
     if not directory.is_absolute():
         raise ConsumerFailure('absolute existing unit directory required')
+    directory = session_folder(root, directory)
     # The core alone decides ownership, denies, aliases and deepest nesting.
     target = core.resolve_handoff_target(root, registry, directory / 'SESSION_LOG.md')
     if target.hub:

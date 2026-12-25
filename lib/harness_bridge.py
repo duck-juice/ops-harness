@@ -55,6 +55,13 @@ def hub_root():
     return root
 
 
+def session_folder(root, path):
+    """The folder a tool was pointed at, whatever name the hub was opened under. The path of a document in it does
+    as well; only the name is looked at, so nothing is said about whether that document exists."""
+    folder = harness_layout.under_root(root, path)
+    return folder.parent if folder.suffix == '.md' and not folder.is_dir() else folder
+
+
 def _core_module(name):
     if not (CORE_LIB / 'ops_runtime_core.py').is_file():
         raise ConsumerFailure('E_INTERNAL: harness core unavailable; no local policy fallback')

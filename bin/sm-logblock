@@ -174,6 +174,7 @@ if args.top is not None and not args.check:
 
 try:
     managed = ManagedTarget(p)
+    p = managed.path
 except Exception as exc:
     raise SystemExit(cli_error(exc))
 REQUIRED_FIELDS = (managed.config['handoff']['labels']['session_goal'], managed.config['handoff']['labels']['summary'])

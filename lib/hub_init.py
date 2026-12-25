@@ -391,15 +391,23 @@ MANY_ADDITIONS = 6
 
 
 def _policy_lines(text):
-    """(section heading, [sentences]) for each line of the rules, that is from the first "## " heading on; a list
-    number or bullet is not part of a sentence, so a renumbered policy reads the same."""
-    section = None
-    for line in text.splitlines():
-        line = ' '.join(line.split())
+    """(section heading, [sentences], block) for each item of the rules, that is from the first "## " heading on; a
+    list number or bullet is not part of a sentence, so a renumbered policy reads the same. Indented lines belong to
+    the item above them; block is that item as written, None for an item of one line."""
+    section, item = None, []
+    for line in text.splitlines() + ['']:
+        if item and line[:1].isspace() and line.strip():
+            item.append(line.rstrip())
+            continue
+        if item:
+            sentences = [part for row in item
+                         for part in re.split(r'(?<=[.!?]) ', re.sub(r'^(?:\d+\.|[-*]) ', '', ' '.join(row.split())))]
+            yield section, sentences, '\n'.join(item) if len(item) > 1 else None
+            item = []
         if line.startswith('## '):
-            section = line[3:]
-        elif section is not None and line and not line.startswith('#'):
-            yield section, re.split(r'(?<=[.!?]) ', re.sub(r'^(?:\d+\.|[-*]) ', '', line))
+            section = ' '.join(line.split())[3:]
+        elif section is not None and line.strip() and not line.lstrip().startswith('#'):
+            item = [line.rstrip()]
 
 
 def additions_notice_only(rows):
@@ -413,7 +421,8 @@ def additions_notice_only(rows):
 def policy_additions(policy_text, template_text):
     """The sentences of the shipped template that the policy does not have word for word, each with its place:
     [{section, where, anchor, text}]. where is after_sentence or before_sentence (in the line that has the anchor),
-    new_line (after that line) or section_end (no anchor). The closing line is judged by has_closing_line: a hub
+    new_line (after that line) or section_end (no anchor). An item of several lines is one row, its text as written:
+    a rule must not arrive without its command. replace_item: part of it is there, in the item that has the anchor. The closing line is judged by has_closing_line: a hub
     that says it in its own words is not told about it here, and one that does not say it is told elsewhere."""
     have = ' '.join(policy_text.split())
     try:
@@ -421,12 +430,20 @@ def policy_additions(policy_text, template_text):
     except StopIteration:  # a template without that line
         closing = None
     rows, section, last = [], None, None
-    for name, sentences in _policy_lines(template_text):
+    for name, sentences, block in _policy_lines(template_text):
         if name != section:
             section, last = name, None
         if closing and sentences == closing and (closing[0] not in have or not has_closing_line(policy_text)):
             continue
         there = [sentence in have for sentence in sentences]
+        if block is not None:
+            found = [sentence for sentence, present in zip(sentences, there) if present]
+            if ' '.join(re.sub(r'^(?:\d+\.|[-*]) ', '', block).split()) not in have:
+                where = 'replace_item' if found else 'new_line' if last else 'section_end'
+                rows.append(dict(section=name, where=where, anchor=found[0] if found else last, text=block))
+            if found:
+                last = sentences[-1]
+            continue
         if not any(there):
             rows.append(dict(section=name, where='new_line' if last else 'section_end', anchor=last,
                              text=' '.join(sentences)))
@@ -446,7 +463,8 @@ def policy_additions(policy_text, template_text):
 
 
 ADDITION_PLACE = {'after_sentence': '「%s」 문장 바로 뒤에', 'before_sentence': '「%s」 문장 바로 앞에',
-                  'new_line': '「%s」 문장이 있는 줄 다음에 새 줄로', 'section_end': '절 끝에 새 줄로'}
+                  'new_line': '「%s」 문장이 있는 줄 다음에 새 줄로', 'section_end': '절 끝에 새 줄로',
+                  'replace_item': '「%s」 문장이 있는 항목을 다음 글 전체로 바꾸기'}
 ADDITION_NOTICE = ('안내: %s 에 정책 양식의 권장 문장이 없습니다. 정책은 바꾸지 않았고, 같은 뜻을 이미 적어 두었으면 '
                    '그대로 두어도 됩니다. 넣으려면 사용자에게 보여 주고 승인받아 글자 그대로 더하십시오. ')
 

@@ -104,9 +104,9 @@ def _policy(root, config, additions=()):
         return 'fail', result['reason']
     notice = ('; %d place(s) lack sentences of the shipped template (a notice, your own wording is fine): show each '
               'entry of data.policy_additions and add it word for word only on a yes' % len(additions)) if additions else ''
-    only = additions_notice_only(additions)
-    if only:
-        notice = '; ' + only
+    if additions_notice_only(additions):
+        notice = ('; %d place(s) lack sentences of the shipped template. The policy seems to be written in your own '
+                  'words' % len(additions))
     if not has_closing_line(text):
         return 'warn', 'no line has the work recorded at the end without asking. Show this line to the user and, on a ' \
             'yes, add it word for word, dropping no sentence, under "## 인계 문서" in %s: %s%s' % (

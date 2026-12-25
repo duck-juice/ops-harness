@@ -46,6 +46,12 @@ class WorkflowTests(unittest.TestCase):
                         self.assertIsNone(re.search(r'\$\{\{', step.get('run', '')))
 
 
+    def test_linux_runs_the_newest_python_we_say_we_support(self):
+        data = yaml.load((WORKFLOWS / 'ci.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        linux = {t['python'] for t in data['jobs']['test']['strategy']['matrix']['target'] if t['os'].startswith('ubuntu')}
+        self.assertLessEqual({'3.9', '3.14'}, linux)
+
+
 class SuiteJobsTests(unittest.TestCase):
     def test_setting_is_bounded(self):
         self.assertEqual(harness_verify.suite_jobs({'OPS_TEST_JOBS': '3'}), 3)

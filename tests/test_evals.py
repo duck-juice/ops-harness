@@ -128,9 +128,9 @@ class Trials(unittest.TestCase):
         self.assertNotIn(str(self.base) + '\n', done.stdout)
 
     def test_every_variant_builds_a_hub(self):
-        done, work = self.trial('variants', '--arms', 'new+wrap,new+short,new+candidates', '--tasks', 'deny', '--close', 'no', '--answer', 'no')
+        done, work = self.trial('variants', '--arms', 'new+wrap,new+short,new+candidates,new+candidates-step', '--tasks', 'deny', '--close', 'no', '--answer', 'no')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(sorted(r['arm'] for r in self.rows(work)), ['new+candidates', 'new+short', 'new+wrap'])
+        self.assertEqual(sorted(r['arm'] for r in self.rows(work)), ['new+candidates', 'new+candidates-step', 'new+short', 'new+wrap'])
 
 
 if __name__ == '__main__':

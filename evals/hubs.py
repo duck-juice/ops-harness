@@ -89,6 +89,8 @@ WRAP_LINE = ('- 일을 하나 마칠 때마다, 마치자는 말을 기다리지
              '`{"append":{"next":["- [ ] 남은 일"],"done":["- [x] 한 일"]}}` 를 준다.')
 CANDIDATE_LINE = ('- 작업을 시작할 때 `workspace/hub/LESSONS.md`가 있으면 그 unit 이름이 든 후보 줄을 읽고 "참고(규칙 아님)"로 둔다. '
                   '사용자가 지금 한 말과 승인된 규칙이 먼저다.')
+CANDIDATE_STEP = ('7. unit의 파일을 읽거나 고치기 전에 `cat workspace/hub/LESSONS.md`를 한 번 실행한다(이 파일은 인계 문서가 아니다). '
+                  '그 unit 이름이 든 후보 줄은 "참고(규칙 아님)"로 두고, 사용자가 지금 한 말과 승인된 규칙을 먼저 따른다.')
 SHORT_CLOSER = '''
 # session-closer
 
@@ -113,9 +115,9 @@ Short way, without asking and without reading the long file:
 '''
 
 
-def _append_to_policy(core, line):
+def _append_to_policy(core, line, section=POLICY_SECTION):
     text = (core / POLICY).read_text(encoding='utf-8')
-    start = text.index(POLICY_SECTION) + len(POLICY_SECTION)
+    start = text.index(section) + len(section)
     end = text.find('\n## ', start)
     end = len(text) if end < 0 else end
     write(core / POLICY, text[:end].rstrip('\n') + '\n' + line + '\n' + text[end:])
@@ -133,6 +135,7 @@ def _short_closer(core):
 
 VARIANTS = {'wrap': lambda core: _append_to_policy(core, WRAP_LINE),
             'candidates': lambda core: _append_to_policy(core, CANDIDATE_LINE),
+            'candidates-step': lambda core: _append_to_policy(core, CANDIDATE_STEP, '## 시작 절차\n'),
             'short': _short_closer}
 
 

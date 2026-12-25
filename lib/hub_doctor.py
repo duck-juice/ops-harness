@@ -26,7 +26,7 @@ from ops_runtime_core import (MAX_BODY_BYTES, PolicyGuard, RuntimeFailure, hub_l
 
 ITEMS = ('executor', 'layout', 'core', 'registry', 'config', 'policy', 'state', 'setup', 'projects', 'handoff', 'doc-size',
          'entry',
-         'skill-links', 'project-links', 'deny-journal', 'deny-rules', 'settings', 'version')
+         'skill-links', 'deny-journal', 'deny-rules', 'settings', 'version')
 PROBE_SECONDS = 10
 CORE_SECONDS = 60
 MAX_NAMES = 10
@@ -257,28 +257,25 @@ def _entry(root):
     return 'pass', 'ops leads to this core and the policy pointer is in place'
 
 
-def _skill_links(root, layout):
+def _skill_links(root, layout, registry):
+    """The hub's own links and the ones made in project folders (ops link-skills): one item for both."""
     raw = read_harness_input_bytes(str(root), gen_skill_links.LEDGER_KIND)
     problems = gen_skill_links.link_problems(root, layout, gen_skill_links.parse_ledger(raw),
                                              gen_skill_links.parse_core_links_off(raw))
-    if problems:
-        return 'warn', '; '.join(problems) + '; run gen-skill-links'
-    return 'pass', 'links match the ledger'
-
-
-def _project_links(root, registry):
+    said = ['; '.join(problems) + '; run gen-skill-links'] if problems else []
     found = project_links.problems(root)
     if found:
-        names = list(dict.fromkeys(name for name, _ in found))
-        return 'warn', ('show what would be made with %s and, on a yes, make it again with --confirmed: %s' % (
-            project_links.show_with(names[0]), '; '.join(line for _, line in found[:MAX_NAMES])))
+        said.append('show what would be made with %s and, on a yes, make it again with --confirmed: %s' % (
+            project_links.show_with(found[0][0]), '; '.join(line for _, line in found[:MAX_NAMES])))
+    if said:
+        return 'warn', '. '.join(said)
     linked = project_links.read_ledger(root)
     own = [u.name for u in registry.units if u.name not in linked
            and os.path.lexists(os.path.join(str(root), u.primary_path, '.git'))] if registry is not None else []
     if own:
-        return 'pass', ('projects with their own git repository and no links (Codex opened there records nothing; '
-                        'ops link-skills --dry-run shows what would be made): ' + _names(own))
-    return 'pass', 'the project links match the ledger'
+        return 'pass', ('links match the ledger; projects with their own git repository and no links (Codex opened '
+                        'there records nothing; ops link-skills --dry-run shows what would be made): ' + _names(own))
+    return 'pass', 'links match the ledger'
 
 
 def _deny_journal(root, layout):
@@ -343,8 +340,7 @@ def diagnose(root):
     record('handoff', lambda: _handoff(root, layout), needs=ready)
     record('doc-size', lambda: _document_size(root, layout, registry), needs=ready)
     record('entry', _entry, root)
-    record('skill-links', lambda: _skill_links(root, layout), needs=ready)
-    record('project-links', lambda: _project_links(root, registry), needs=ready)
+    record('skill-links', lambda: _skill_links(root, layout, registry), needs=ready)
     record('deny-journal', lambda: _deny_journal(root, layout), needs=ready)
     record('deny-rules', lambda: _deny_rules(root, registry, config), needs=registry is not None and config is not None)
     record('settings', _settings, root)

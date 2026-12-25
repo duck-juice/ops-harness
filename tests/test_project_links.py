@@ -14,7 +14,7 @@ sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'lib'))
 import layout_fixture as lf  # noqa: E402
-from v2_fixture import create_hub, run_ops, unit, write_registry  # noqa: E402
+from v2_fixture import child_env, create_hub, run_ops, unit, write_registry  # noqa: E402
 
 OPENER, CLOSER = 'session-manager-opener', 'session-manager-closer'
 LINE = '/.agents/skills/session-manager-*er'
@@ -40,6 +40,10 @@ class ProjectLinkTests(unittest.TestCase):
         self.project.mkdir()
         (self.root / 'beta').mkdir()
         git(self.project, 'init', '-q')
+        # doctor reports the hub's own links in the same item: they are made so that only project links can differ.
+        done = subprocess.run([sys.executable, '-B', str(REPO / 'bin' / 'gen-skill-links')], capture_output=True,
+                              text=True, env=child_env(self.root))
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def ops(self, *args, code=0):
         done = run_ops(self.root, 'link-skills', '--json', *args)
@@ -156,7 +160,7 @@ class ProjectLinkTests(unittest.TestCase):
     def doctor(self):
         done = run_ops(self.root, 'doctor', '--json')
         found = {r['id']: r for r in json.loads(done.stdout)['data']['results']}
-        return found['project-links']['status'], found['project-links']['reason']
+        return found['skill-links']['status'], found['skill-links']['reason']
 
     def test_doctor_reports_missing_and_broken_links(self):
         self.assertEqual(self.doctor()[0], 'pass')

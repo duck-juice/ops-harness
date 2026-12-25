@@ -22,7 +22,8 @@ import setup_state  # noqa: E402
 from core_version import core_version  # noqa: E402
 from harness_config import config_missing, load_config  # noqa: E402
 from harness_verify import policy_content_results  # noqa: E402
-from hub_init import IMPORT_PROBE, PROBE_ANSWER, closing_line, has_closing_line  # noqa: E402
+from hub_init import (IMPORT_PROBE, PROBE_ANSWER, closing_line, has_closing_line, policy_additions,  # noqa: E402
+                      render_policy)
 from ops_runtime_core import (MAX_BODY_BYTES, PolicyGuard, RuntimeFailure, hub_layout, requires_confirmation, load_hub_registry, read_canonical_root_policy,  # noqa: E402
                               read_harness_input_bytes)
 
@@ -80,19 +81,33 @@ def _core():
     return 'pass', 'every tool and module is there and loads'
 
 
-def _policy(root, config):
+def _shipped_policy():
+    return (harness_layout.core_dir() / 'templates' / 'hub' / harness_layout.POLICY_FILE).read_text(encoding='utf-8')
+
+
+def _additions(root, layout):
+    """Sentences of the shipped policy the hub's does not have; none when either cannot be read."""
+    try:
+        text = read_canonical_root_policy(root)
+        return [] if text is None else policy_additions(text, render_policy(_shipped_policy(), layout))
+    except Exception:  # noqa: BLE001 - a notice; the policy item reports what is wrong with the file
+        return []
+
+
+def _policy(root, config, additions=()):
     text = read_canonical_root_policy(root)
     if text is None:
         return 'fail', harness_layout.POLICY_FILE + ' is missing from the hub root'
     result = policy_content_results(text, config)[0]
     if result['status'] != 'pass':
         return 'fail', result['reason']
+    notice = ('; %d place(s) lack sentences of the shipped template (a notice, your own wording is fine): show each '
+              'entry of data.policy_additions and add it word for word only on a yes' % len(additions)) if additions else ''
     if not has_closing_line(text):
-        template = harness_layout.core_dir() / 'templates' / 'hub' / harness_layout.POLICY_FILE
         return 'warn', 'no line has the work recorded at the end without asking. Show this line to the user and, on a ' \
-            'yes, add it word for word, dropping no sentence, under "## 인계 문서" in %s: %s' % (harness_layout.POLICY_FILE,
-                                                        closing_line(template.read_text(encoding='utf-8')))
-    return 'pass', 'required tokens present'
+            'yes, add it word for word, dropping no sentence, under "## 인계 문서" in %s: %s%s' % (
+                harness_layout.POLICY_FILE, closing_line(_shipped_policy()), notice)
+    return 'pass', 'required tokens present' + notice
 
 
 def _state(root, layout):
@@ -381,7 +396,8 @@ def diagnose(root):
     record('core', _core)
     record('registry', read_registry, needs=ready)
     record('config', read_config, needs=ready)
-    record('policy', lambda: _policy(root, config), needs=config is not None)
+    additions = _additions(root, layout) if layout is not None else []
+    record('policy', lambda: _policy(root, config, additions), needs=config is not None)
     record('state', lambda: _state(root, layout), needs=ready)
     record('setup', lambda: _setup(root), needs=ready)
     record('projects', lambda: _projects(root, registry), needs=registry is not None)
@@ -395,7 +411,10 @@ def diagnose(root):
     record('settings', _settings, root)
     record('version', _version)
     results = [dict(id=name, status=found[name][0], reason=found[name][1]) for name in ITEMS]
-    return dict(results=results), int(any(r['status'] == 'fail' for r in results))
+    data = dict(results=results)
+    if additions:
+        data['policy_additions'] = additions
+    return data, int(any(r['status'] == 'fail' for r in results))
 
 
 def run(hub_root, registry, config, options):

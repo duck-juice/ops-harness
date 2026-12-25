@@ -1,0 +1,165 @@
+"""`ops link-skills`: the opening and closing skills linked into a registered project's own folder, so an agent
+opened there sees them. Nothing is made without the user's words, nothing of the user's is overwritten or tracked,
+and everything made can be taken back."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / 'lib'))
+import layout_fixture as lf  # noqa: E402
+from v2_fixture import create_hub, run_ops, unit  # noqa: E402
+
+OPENER, CLOSER = 'session-manager-opener', 'session-manager-closer'
+LINE = '/.agents/skills/session-manager-*er'
+
+
+def git(cwd, *args):
+    env = dict(os.environ, GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+    done = subprocess.run(['git', '-C', str(cwd), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
+                          env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+class ProjectLinkTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / 'hub'
+        create_hub(self.root, [unit('alpha'), unit('beta')])
+        self.layout = lf.hub_layout(self.root)
+        self.project = self.root / 'alpha'
+        self.project.mkdir()
+        (self.root / 'beta').mkdir()
+        git(self.project, 'init', '-q')
+
+    def ops(self, *args, code=0):
+        done = run_ops(self.root, 'link-skills', '--json', *args)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return json.loads(done.stdout)
+
+    def link(self, name, project=None):
+        return (project or self.project) / '.agents' / 'skills' / name
+
+    def exclude(self):
+        path = self.project / '.git' / 'info' / 'exclude'
+        return path.read_text(encoding='utf-8').splitlines() if path.exists() else []
+
+    def make(self, name='alpha'):
+        return self.ops('--project', name, '--confirmed', 'yes, make them')['data']['projects'][0]
+
+    def test_dry_run_says_what_would_be_made_and_writes_nothing(self):
+        found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
+        self.assertEqual(found['would_create'], ['alpha/.agents/skills/' + OPENER, 'alpha/.agents/skills/' + CLOSER])
+        self.assertEqual(found['would_add_exclude'], [LINE])
+        self.assertFalse((self.project / '.agents').exists())
+        self.assertNotIn(LINE, self.exclude())
+
+    def test_dry_run_without_a_unit_lists_every_project(self):
+        names = [row['unit'] for row in self.ops('--dry-run')['data']['projects']]
+        self.assertEqual(names, ['alpha', 'beta'])
+
+    def test_making_needs_the_users_words_and_one_project(self):
+        self.ops('--project', 'alpha', code=2)
+        self.ops('--confirmed', 'yes', code=2)
+        self.assertFalse((self.project / '.agents').exists())
+
+    def test_links_reach_the_core_skills_and_stay_out_of_git(self):
+        self.make()
+        for name, skill in ((OPENER, 'opener'), (CLOSER, 'closer')):
+            self.assertTrue(self.link(name).is_symlink())
+            self.assertEqual(self.link(name).resolve(), REPO / 'skills' / skill)
+        self.assertEqual(self.exclude().count(LINE), 1)
+        self.assertEqual(git(self.project, 'status', '--porcelain'), '')
+        self.make()
+        self.assertEqual(self.exclude().count(LINE), 1)
+
+    def test_a_users_own_entry_is_left_alone_and_not_hidden(self):
+        own = self.link(CLOSER)
+        own.mkdir(parents=True)
+        (own / 'SKILL.md').write_text('mine', encoding='utf-8')
+        found = self.make()
+        self.assertEqual((own / 'SKILL.md').read_text(encoding='utf-8'), 'mine')
+        self.assertFalse(own.is_symlink())
+        self.assertEqual([row['path'] for row in found['skipped']], ['alpha/.agents/skills/' + CLOSER])
+        self.assertIn('/.agents/skills/' + OPENER, self.exclude())
+        self.assertNotIn(LINE, self.exclude())
+        self.assertIn('.agents/skills/' + CLOSER, git(self.project, 'status', '--porcelain', '-uall'))
+
+    def test_a_tracked_path_is_not_written_even_when_it_is_missing(self):
+        own = self.link(CLOSER)
+        own.parent.mkdir(parents=True)
+        own.write_text('tracked', encoding='utf-8')
+        git(self.project, 'add', '.agents')
+        git(self.project, 'commit', '-qm', 'x')
+        own.unlink()
+        self.make()
+        self.assertFalse(os.path.lexists(own))
+
+    def test_a_linked_skills_folder_is_refused(self):
+        shared = self.base / 'shared'
+        shared.mkdir()
+        (self.project / '.agents').symlink_to(shared)
+        found = self.make()
+        self.assertEqual(found['created'], [])
+        self.assertEqual(list(shared.iterdir()), [])
+
+    def test_a_project_without_git_gets_links_only(self):
+        found = self.make('beta')
+        self.assertEqual(len(found['created']), 2)
+        self.assertEqual(found['added_exclude'], [])
+
+    def test_a_folder_inside_a_repository_is_excluded_from_its_top(self):
+        shutil.rmtree(self.project / '.git')
+        git(self.root, 'init', '-q')
+        self.make('beta')
+        lines = (self.root / '.git' / 'info' / 'exclude').read_text(encoding='utf-8').splitlines()
+        self.assertIn('/beta' + LINE, lines)
+
+    def test_remove_takes_back_only_what_was_made(self):
+        info = self.project / '.git' / 'info'
+        info.mkdir(exist_ok=True)
+        (info / 'exclude').write_text('keep-me\n', encoding='utf-8')
+        self.make()
+        self.make('beta')
+        self.ops('--all', '--remove', code=2)
+        self.ops('--all', '--remove', '--confirmed', 'remove them')
+        self.assertEqual(self.exclude(), ['keep-me'])
+        self.assertFalse((self.project / '.agents').exists())
+        self.assertFalse((self.root / 'beta' / '.agents').exists())
+
+    def test_remove_keeps_a_link_the_user_replaced_and_a_folder_with_their_files(self):
+        self.make()
+        self.link(CLOSER).unlink()
+        self.link(CLOSER).mkdir()
+        self.ops('--project', 'alpha', '--remove', '--confirmed', 'remove them')
+        self.assertTrue(self.link(CLOSER).is_dir())
+        self.assertFalse(os.path.lexists(self.link(OPENER)))
+
+    def doctor(self):
+        done = run_ops(self.root, 'doctor', '--json')
+        found = {r['id']: r for r in json.loads(done.stdout)['data']['results']}
+        return found['project-links']['status'], found['project-links']['reason']
+
+    def test_doctor_reports_missing_and_broken_links(self):
+        self.assertEqual(self.doctor()[0], 'pass')
+        self.make()
+        self.assertEqual(self.doctor()[0], 'pass')
+        self.link(CLOSER).unlink()
+        status, reason = self.doctor()
+        self.assertEqual(status, 'warn')
+        self.assertIn('missing alpha/.agents/skills/' + CLOSER, reason)
+        self.link(CLOSER).symlink_to('nowhere')
+        self.assertIn('broken alpha/.agents/skills/' + CLOSER, self.doctor()[1])
+
+
+if __name__ == '__main__':
+    unittest.main()

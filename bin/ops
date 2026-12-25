@@ -11,7 +11,7 @@ fail() {
 doctor_fail() {
   local id='' sep=''
   printf '%s' '{"schema_version":"2.0","command":"doctor","data":{"results":['
-  for id in executor layout core registry config policy state setup projects handoff doc-size entry skill-links deny-journal deny-rules settings version; do
+  for id in executor layout core registry config policy state setup projects handoff doc-size entry skill-links project-links deny-journal deny-rules settings version; do
     if [[ "$id" == "$1" ]]; then
       printf '%s{"id":"%s","status":"fail","reason":"%s"}' "$sep" "$id" "$2"
     else
@@ -28,7 +28,7 @@ core_fail() {
   fail E_INTERNAL 70 "$1"
 }
 case "${1:-}" in
-  bootstrap|context|read|status|scan|gen-deny|self-check|verify|setup|add-unit|doctor) command_name="\"$1\"" ;;
+  bootstrap|context|read|status|scan|gen-deny|self-check|verify|setup|add-unit|link-skills|doctor) command_name="\"$1\"" ;;
   *) fail E_USAGE 2 'unknown command' ;;
 esac
 # A shell-only syntax check keeps usage errors ahead of root/dependency failures.
@@ -84,8 +84,8 @@ while [[ $# -gt 0 ]]; do
   seen="$seen$opt "
   takes=0
   case "$cmd:$view:$opt" in
-    context:*:--confirm-high|read:*:--confirm-high|read:*:--section|status:show:--confirm-high|self-check:*:--record-policy-snapshot|verify:*:--policy-file|verify:*:--project|verify:*:--confirmed|setup:*:--confirmed|add-unit:*:--confirmed) takes=1 ;;
-    status:show:--summary|status:list:--all|scan:*:--log|verify:*:--core|verify:*:--all|verify:*:--env-contract|verify:*:--scan|setup:*:--complete|setup:*:--later|add-unit:*:--dry-run|add-unit:*:--scaffold) ;;
+    context:*:--confirm-high|read:*:--confirm-high|read:*:--section|status:show:--confirm-high|self-check:*:--record-policy-snapshot|verify:*:--policy-file|verify:*:--project|verify:*:--confirmed|setup:*:--confirmed|add-unit:*:--confirmed|link-skills:*:--confirmed|link-skills:*:--project) takes=1 ;;
+    status:show:--summary|status:list:--all|scan:*:--log|verify:*:--core|verify:*:--all|verify:*:--env-contract|verify:*:--scan|setup:*:--complete|setup:*:--later|add-unit:*:--dry-run|add-unit:*:--scaffold|link-skills:*:--all|link-skills:*:--remove|link-skills:*:--dry-run) ;;
     *) fail E_USAGE 2 'unknown or misplaced option' ;;
   esac
   if [[ "$takes" == 1 ]]; then
@@ -126,8 +126,9 @@ if [[ "$cmd" == setup ]]; then
   if [[ "$seen" == *' --confirmed '* ]] && ! { $setup_complete || $setup_later; }; then fail E_USAGE 2 'confirmed requires complete or later'; fi
 fi
 if [[ "$cmd" == add-unit && "$seen" != *' --dry-run '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'add-unit requires confirmed'; fi
+if [[ "$cmd" == link-skills && "$seen" != *' --dry-run '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'link-skills requires confirmed'; fi
 # A given --confirmed that is empty or ASCII whitespace only is refused with or without --dry-run, as the Python parser does.
-if [[ ( "$cmd" == setup || "$cmd" == add-unit ) && "$seen" == *' --confirmed '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'confirmed must be 1 to 200 characters'; fi
+if [[ ( "$cmd" == setup || "$cmd" == add-unit || "$cmd" == link-skills ) && "$seen" == *' --confirmed '* ]] && ! $confirmed_nonblank; then fail E_USAGE 2 'confirmed must be 1 to 200 characters'; fi
 # Before any interpreter starts (the executor dependency probe included): no bytecode in the core or the
 # interpreter's own cache (S3).
 export PYTHONDONTWRITEBYTECODE=1

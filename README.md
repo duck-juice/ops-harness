@@ -268,7 +268,8 @@ Open the agent **at the hub root**. The policy (`AGENTS.md`) and the skill links
 - If you close the window without saying you are done, the work of that session is not kept.
 - Opened in a project folder, Codex does not load the hub policy and the read ban cannot be enforced. A git worktree or a fresh clone has no links, so the skills do not show there either.
 - `grep -r`, `rg` and scripts in the shell read denied files.
-- With more than 30 projects the opening answer is cut off and the agent may pick the wrong project.
+- With many projects the agent may read only part of the opening answer. The policy sentence makes it read again, but finding a project from a description alone is not promised.
+- The recent list behind "carry on" leaves out `high`, `archived` and `reference` projects. If the last work was in one of those, it points at the next project.
 - A decisions document past 200,000 bytes cannot be read as a whole. Finding, writing and briefing decisions and reading one section still work. Writing stops and says so near 4 MB, and no tool splits old decisions yet.
 
 ## When you are stuck
@@ -288,7 +289,7 @@ Below, `ops` means the entry link `./ops` at the hub root. Call it as `./ops <co
 
 | Command | What it does |
 |---|---|
-| `ops bootstrap --json` | Name, purpose, kind, lifecycle and sensitivity of the registered units, and the hub-wide denied areas (`data.default_deny`) |
+| `ops bootstrap --json` | First the hub-wide denied areas (`data.default_deny`), the paths single projects deny (`data.do_not_read`), the number of projects (`data.unit_count`) and the name and date of the three projects last worked on (`data.recent`); then the name, purpose, kind, lifecycle and sensitivity of the registered units (`data.units`) |
 | `ops context <unit> --json` | The context of one unit: the list and sizes of its declared handoff documents, the unit root, restrictions, and the paths that must not be read (`data.do_not_read`) |
 | `ops read <unit> <relative path> --json [--section name]` | The body of a declared handoff document (size limit, boundary check) |
 | `ops status [show <unit> [--summary]] [--all]` | Signals per unit (drift, freshness and so on) |
@@ -518,4 +519,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:b9ea8cc178df378b -->
+<!-- translated-from: README.ko.md sha256:add4143e4474db5f -->

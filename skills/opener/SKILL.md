@@ -18,7 +18,7 @@ The hub root is the value of `OPS_HUB_ROOT` if it is set, otherwise the parent o
 ## Steps
 
 1. **The fixed first layer is only `AGENTS.md` at the hub root and `../../bin/ops bootstrap --json`.** The bootstrap projection has name, purpose, kind, lifecycle and sensitivity, plus applied_sensitivity and keywords when needed. Use the count in the response; do not fix a number. If `data.setup.state` in the response is `pending`, the setup session comes before the briefing (the skill link is named `session-manager-setup`; some agents show it by its header name `setup`). Offer setup; if the user wants to do it later, record that as the setup skill says and go on with these steps. If it is `deferred`, do not offer it first.
-2. **Only when the exact unit is confirmed**, run `../../bin/ops context <exact-unit> --json`. For a weak match or several candidates, show only name and purpose of 2–3 of them and wait for a choice. Do not look for the candidates' documents, READMEs or paths.
+2. **Only when the exact unit is confirmed**, run `../../bin/ops context <exact-unit> --json`. When the user wants to go on with earlier work and names no project, the first entry of `data.recent` in the bootstrap response is the confirmed unit: do not ask which one, and after the briefing go on with its first open next step instead of ending with a question. If that list is empty, ask. For a weak match or several candidates, show only name and purpose of 2–3 of them and wait for a choice. Do not look for the candidates' documents, READMEs or paths.
 3. **Use document bodies only from the content of a successful ops read.** The context manifest is not permission to read. Get just the 4 CONTEXT sections with `../../bin/sm-ctx4 <exact-unit>`.
 4. With `../../bin/sm-decisions <exact-unit>`, check the decisions in force, what remains of partly superseded ones, and the ⚠ marks. Print only the latest blocks with `../../bin/sm-read <exact-unit> --path SESSION_LOG.md --top 3`.
 5. Only in a session about the hub itself, total the numbers in v2 `data.units[].signals` with `../../bin/sm-hub-signals`.
@@ -91,4 +91,4 @@ Fill in only the `{{...}}` in the sm-brief output, from actual evidence. Do not 
 
 This skill is a briefing for a project session. Do not treat separate automation, such as a briefing sent on a schedule, as an improvement of the opener. ops status observes the portfolio and does not replace the narrative session restore of this skill. Read `references/ops-status-vs-opener.md` for the details only when you need them.
 
-<!-- translated-from: SKILL.ko.md sha256:6d23f1aef1e5170f -->
+<!-- translated-from: SKILL.ko.md sha256:d2ad630d93d12520 -->

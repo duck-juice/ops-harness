@@ -86,7 +86,7 @@ def _read_ledger(root):
     return ledger
 
 
-def _targets(root, config, ledger, options):
+def targets_for(root, config, ledger, options):
     """(path, runtime, adapter, from --user-settings) for this run. A removal works from the ledger alone, so a
     target since taken out of the configuration is cleared too."""
     if options.get('remove'):
@@ -130,7 +130,7 @@ def run(hub_root, registry, config, options):
             raise RuntimeFailure('incomplete deny transaction: preserve pending journal and recover explicitly')
         ledger = _read_ledger(root)
         new_ledger = dict(version=1, targets={} if remove else dict(ledger['targets']))
-        for path, runtime, adapter, from_flag in _targets(root, config, ledger, options):
+        for path, runtime, adapter, from_flag in targets_for(root, config, ledger, options):
             key = str(path.absolute())
             desired = [] if remove else rules_for(registry, root, adapter)
             result = dict(runtime=runtime, settings_path=key, enforcement='none' if desired is None else 'supported', added=[], removed=[], kept_manual=0)

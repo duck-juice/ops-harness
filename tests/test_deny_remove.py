@@ -74,6 +74,16 @@ class DenyRemoveTests(unittest.TestCase):
         self.assertEqual(found['deny-rules']['status'], 'warn')
         self.assertIn('--user-settings', found['deny-rules']['reason'])
 
+    def test_self_check_compares_the_user_settings_too(self):
+        def deny_findings():
+            done = run_ops(self.root, 'self-check', '--json', env_overrides={'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': ''})
+            return [row for row in json.loads(done.stdout)['data']['checks'] if row['id'] == 'R-5.6.3']
+
+        self.write()
+        self.assertEqual(deny_findings(), [])
+        self.settings.write_text(json.dumps({'permissions': {'deny': [MINE]}}), encoding='utf-8')
+        self.assertEqual([row['level'] for row in deny_findings()], ['fail'])
+
     def test_registration_says_what_to_ask(self):
         import subprocess
         from v2_fixture import child_env

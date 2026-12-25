@@ -14,7 +14,7 @@ from hub_observations import json_bytes
 from portfolio_status import parse_context, parse_session_log, date_basis
 from harness_decisions import HubDecisions
 from scan_registry import collect
-from gen_deny import rules_for, target_path, _read_json, NOTICE
+from gen_deny import rules_for, targets_for, _read_json, NOTICE
 
 HUB_HANDOFF_DOCS = ('CONTEXT', 'DECISIONS', 'SESSION_LOG')
 
@@ -76,9 +76,9 @@ def run(hub_root, registry, config, options):
     try:
         raw_ledger = read_harness_input_bytes(root, 'deny_ledger', max_bytes=4 * 1024 * 1024)
         ledger = json.loads(raw_ledger) if raw_ledger is not None else {'targets':{}}
-        for target in config['deny_targets']:
-            desired = rules_for(registry, root, target['adapter'])
-            path = target_path(root, target['settings_path'])
+        # The configured targets and the ones written with --user-settings, exactly as gen-deny would write them.
+        for path, runtime, adapter, _ in targets_for(root, config, dict(targets=ledger.get('targets', {})), {}):
+            desired = rules_for(registry, root, adapter)
             if desired is None:
                 continue
             settings = _read_json(path, {})
@@ -89,7 +89,7 @@ def run(hub_root, registry, config, options):
             owned = ledger.get('targets', {}).get(str(path.absolute()), {}).get('owned', [])
             stale = sorted(set(owned) - set(desired))
             if missing:
-                add(3, 'fail', '거부 규칙 누락', dict(runtime=target['runtime'], settings_path=str(path), missing=missing))
+                add(3, 'fail', '거부 규칙 누락', dict(runtime=runtime, settings_path=str(path), missing=missing))
             if stale:
                 add(3, 'warn', '생성기 소유의 과거 규칙', dict(settings_path=str(path), stale=stale))
         if (root / layout.output_rel('deny_pending')).exists():

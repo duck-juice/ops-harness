@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from v2_fixture import CANARY, create_hub, hub_doc, hub_layout, ledger_rows, run_ops, unit, write_body, write_registry
-from harness_paths import GlobMatcher, contains
+from harness_paths import GlobMatcher, case_insensitive_fs, contains
 from ops_runtime_core import (BodyReadFailure, PolicyBlocked, PolicyGuard, RuntimeFailure, load_hub_registry,
                               validate_confirmation)
 
@@ -333,7 +333,7 @@ class RandomHubs(unittest.TestCase):
             return False
         if any(self.real(root / each.primary_path) is None for each in registry.units):
             return False  # nothing can be judged by a project that leads nowhere
-        matcher, home = GlobMatcher(registry.effective_denies, True), (root / owner.primary_path).resolve()
+        matcher, home = GlobMatcher(registry.effective_denies, case_insensitive_fs(root)), (root / owner.primary_path).resolve()
         for name in (document, latest, path):
             lexical = root / owner.primary_path / name
             real = self.real(lexical)

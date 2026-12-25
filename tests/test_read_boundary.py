@@ -153,7 +153,8 @@ def verdict(action):
     try:
         return ['ok', str(action())]
     except Exception as exc:  # noqa: BLE001 - whatever stops one guard must stop the other in the same way
-        return [str(exc), type(exc).__name__, getattr(exc, 'block_reason', None)]
+        # Which unit a message names is help for the reader, not part of the judgement.
+        return [str(exc).split(' for unit ')[0], type(exc).__name__, getattr(exc, 'block_reason', None)]
 
 
 def pinned(guard, name):

@@ -46,6 +46,9 @@ try:
     if args.dry_run:
         text, ident = transform()
         target.must_fit(text)
+        if len(text.encode('utf-8')) > target.core.MAX_BODY_BYTES:  # nothing prints a document this long whole
+            text = target.core.extract_decision(text, ident)
+            print('[dec] 문서가 길어 새 결정만 보입니다', file=sys.stderr)
         print(end_in_text(text), end='')
     else:
         # Lock histories too: another writer cannot move a high ID past allocation.

@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import re
-from ops_runtime_core import read_hub_text, load_hub_registry, hub_layout
+from ops_runtime_core import MAX_DECISIONS_BYTES, read_hub_text, load_hub_registry, hub_layout
 
 HEADER = re.compile(r'^##[ \t]+((?:HUB-)?D-\d{4})(?=[ \t·:]|$)[^\n]*', re.M)
 STATUS = re.compile(r'^[ \t]*(?:-[ \t]*)?(?:\*\*)?상태(?:[:：](?:\*\*)?|\*\*[:：])[ \t]*([^\n]+)', re.M)
@@ -45,7 +45,7 @@ class HubDecisions:
         layout = hub_layout(hub_root)
         self.records = []
         for filename in ['DECISIONS.md', 'DECISIONS.archive.md']:
-            text = read_hub_text(hub_root, registry, layout.hub_doc_rel(filename), max_bytes=4 * 1024 * 1024)
+            text = read_hub_text(hub_root, registry, layout.hub_doc_rel(filename), max_bytes=MAX_DECISIONS_BYTES)
             if text is None:
                 continue
             self.records.extend(parse(text, filename))

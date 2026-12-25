@@ -13,12 +13,14 @@ def _next_status(old_value, new_id, scope):
     if current.startswith('대체됨'):
         raise ValueError('superseded decision is already fully replaced')
     partial = _PARTIAL.fullmatch(current)
+    # What a person wrote behind the word is part of the history.
+    before = '' if partial or current == '유효' else '; 이전 상태: ' + current
     if scope is not None:
         piece = '→%s: %s' % (new_id, scope)
-        return '부분 대체됨(%s; %s)' % (partial.group(1), piece) if partial else '부분 대체됨(%s)' % piece
+        return '부분 대체됨(%s; %s)' % (partial.group(1), piece) if partial else '부분 대체됨(%s%s)' % (piece, before)
     if partial:
         return '대체됨(→%s; 이전 부분 대체: %s)' % (new_id, partial.group(1))
-    return '대체됨(→%s)' % new_id
+    return '대체됨(→%s%s)' % (new_id, before)
 
 
 def records(text, hub, shared):
@@ -40,7 +42,7 @@ def append_decision(text, histories, payload, hub, shared):
         raise ValueError('invalid decision payload')
     values = {field: payload.get(key) for field,key in zip(FIELDS, ('agreement','decision','rejected','reason'))}
     for key,value in dict(values, title=payload.get('title')).items():
-        if not isinstance(value, str) or not value.strip() or re.search(r'^## ', value, re.M) or re.search(_STATUS, value, re.M) or '\r' in value:
+        if not isinstance(value, str) or not value.strip() or re.search(r'^##[ \t]', value, re.M) or re.search(_STATUS, value, re.M) or '\r' in value:
             raise ValueError('invalid decision field: ' + key)
     if '\n' in payload['title']:
         raise ValueError('title must be one line')

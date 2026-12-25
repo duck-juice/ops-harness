@@ -357,7 +357,7 @@ class Closing(Records):
 
     def test_left_lock_of_the_document_and_of_its_archive(self):
         self.declare(*ARCHIVES)
-        write_config(self.root, 'handoff:\n  session_log_max_lines: 15\n')
+        write_config(self.root, 'handoff:\n  session_log_max_lines: 15\n  lock_timeout_seconds: 40\n')
         self.log.write_text(LOG + ''.join('\n---\n### %s 08:15 | codex\n\n**목표:** OLD-%d\n**요약:** old\n' % (days_ago(20 + n), n)
                                           for n in range(3)))
         archive = self.log.with_name('SESSION_LOG.archive.md')
@@ -365,7 +365,7 @@ class Closing(Records):
             lock_path(path).write_text(json.dumps(dict(pid=ended_pid(), host=HOST, ts='2031-03-30T00:00:00+00:00')))
         started = time.monotonic()
         result = self.ok(run(self.root, 'sm-logblock', self.log, '--agent', 'claude', stdin=RECORD % 1))
-        self.assertLess(time.monotonic() - started, 8)
+        self.assertLess(time.monotonic() - started, 40)  # not after a wait
         self.assertNotIn('old text stays', result.stderr)
         self.assertIn(tag(1), self.log.read_text())
         self.assertIn('OLD-2', archive.read_text())

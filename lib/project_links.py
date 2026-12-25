@@ -184,10 +184,10 @@ def _plan(real_root, entry):
             skipped.append((name, 'tracked by the repository'))
         elif not os.path.lexists(path):
             make[name] = text
-        elif path.is_symlink() and name in owned and (os.readlink(path) == owned[name]) and not path.exists():
-            make[name] = text  # this tool's own link, broken since (the hub moved)
-        elif path.is_symlink() and os.readlink(path) == text and name in owned:
-            kept[name] = text
+        elif path.is_symlink() and os.readlink(path) == text:
+            kept[name] = text  # reads as this tool would make it, so it is taken as its own
+        elif path.is_symlink() and os.readlink(path) == owned.get(name):
+            make[name] = text  # this tool's own link, out of date since (the hub or the project moved)
         else:
             skipped.append((name, 'something is already there'))
     return repository, make, kept, skipped
@@ -208,12 +208,15 @@ def _link(root, registry, name, projects, dry_run):
         real_root = _project_root(root, registry, name, primary)
         folders = _check_folders(real_root)
         entry = projects.get(name)
-        if entry is not None and entry['path'] != primary:
+        # A ledger folder that is no longer there was moved: the links are followed to where the registry has it.
+        if entry is not None and entry['path'] != primary and os.path.isdir(Path(root) / entry['path']):
             raise Refused('the ledger made links at %s; remove them first' % entry['path'])
         repository, make, kept, skipped = _plan(real_root, entry)
         done['skipped'] = [dict(path=_label(primary, n), reason=why) for n, why in skipped]
         done['kept'] = [_label(primary, n) for n in kept]
         ours = dict(kept, **make)
+        # Links found in place but not recorded: their exclude lines were written with them.
+        adopted = bool(set(kept) - set((entry or {}).get('links', {})))
         old = (entry or {}).get('exclude', [])
         lines = _exclude_lines(repository, real_root, ours) if repository is not None and ours else []
         if dry_run:
@@ -233,7 +236,7 @@ def _link(root, registry, name, projects, dry_run):
             added = _rewrite_exclude(repository[1], [line for line in old if line not in lines], lines)
             done[excluded] = added
             # Only lines this tool wrote are its to take out again.
-            entry['exclude'] = sorted(set(keep) | set(added))
+            entry['exclude'] = sorted(set(lines) if adopted else set(keep) | set(added))
             _write_ledger(root, projects)
         for folder in folders:
             os.mkdir(real_root / folder)
@@ -250,39 +253,76 @@ def _link(root, registry, name, projects, dry_run):
     return done
 
 
-def _unlink(root, name, projects, dry_run):
-    entry = projects[name]
-    primary = entry['path']
+def _registered(registry, name):
+    return next((unit.primary_path for unit in registry.units if unit.name == name), None)
+
+
+def _unrecorded(root, registry, name):
+    """An entry for links that are in a project's folder and read as this tool would make them, though the ledger
+    does not have them; None when there are none."""
+    primary = _registered(registry, name)
+    try:
+        real_root = _project_root(root, registry, name, primary)
+        _check_folders(real_root)
+        links = {}
+        for link, skill in SKILLS.items():
+            path = real_root / FOLDER / link
+            if path.is_symlink() and os.readlink(path) == _target(real_root, skill):
+                links[link] = os.readlink(path)
+        if not links:
+            return None
+        repository = _repository(real_root)
+        lines = _exclude_lines(repository, real_root, links) if repository is not None else []
+    except (Refused, OSError):
+        return None
+    return dict(path=primary, links=links, folders=[], exclude=lines)
+
+
+def _unlink_at(real_root, label, entry, done, removed, dry_run):
+    _check_folders(real_root)
+    for link, text in sorted(entry['links'].items()):
+        path = real_root / FOLDER / link
+        if path.is_symlink() and os.readlink(path) in (text, _target(real_root, SKILLS[link])):
+            if not dry_run:
+                os.unlink(path)
+            done[removed].append(_label(label, link))
+        elif os.path.lexists(path):
+            done['skipped'].append(dict(path=_label(label, link), reason='changed since it was made'))
+    if not dry_run:
+        for folder in sorted(entry['folders'], reverse=True):
+            try:
+                os.rmdir(real_root / folder)
+            except OSError:  # not empty, or gone
+                pass
+    repository = _repository(real_root) if entry['exclude'] else None
+    if repository is not None and not dry_run:
+        _rewrite_exclude(repository[1], entry['exclude'], [])
+
+
+def _unlink(root, registry, name, projects, entry, dry_run):
+    primary, now = entry['path'], _registered(registry, name)
     removed = 'would_remove' if dry_run else 'removed'
     done = dict(unit=name, skipped=[])
     done.update({removed: [], 'exclude_lines': list(entry['exclude'])})
-    real_root = (Path(root) / primary).resolve()
     try:
-        if os.path.isdir(real_root):
-            _check_folders(real_root)
-            for link, text in sorted(entry['links'].items()):
-                path = real_root / FOLDER / link
-                if path.is_symlink() and os.readlink(path) == text:
-                    if not dry_run:
-                        os.unlink(path)
-                    done[removed].append(_label(primary, link))
-                elif os.path.lexists(path):
-                    done['skipped'].append(dict(path=_label(primary, link), reason='changed since it was made'))
-            if not dry_run:
-                for folder in sorted(entry['folders'], reverse=True):
-                    try:
-                        os.rmdir(real_root / folder)
-                    except OSError:  # not empty, or gone
-                        pass
-            repository = _repository(real_root) if entry['exclude'] else None
-            if repository is not None and not dry_run:
-                _rewrite_exclude(repository[1], entry['exclude'], [])
-        else:
-            done['skipped'].append(dict(path=primary, reason='the project folder is gone'))
+        places = []
+        if os.path.isdir(Path(root) / primary):
+            places.append((primary, (Path(root) / primary).resolve()))
+        if now not in (None, primary):
+            try:
+                places.append((now, _project_root(root, registry, name, now)))
+            except Refused:
+                pass
+        for label, real_root in places:
+            _unlink_at(real_root, label, entry, done, removed, dry_run)
     except (Refused, OSError) as exc:
         done['skipped'].append(dict(path=primary, reason=str(exc)))
         return done  # kept in the ledger, to be tried again
-    if not dry_run:
+    # Forgotten only once the folder the registry names was seen: links in a folder moved elsewhere stay recorded.
+    if not any(now in (None, label) for label, _ in places):
+        done['skipped'].append(dict(path=now or primary, reason='the project folder is not there; if it was moved, '
+                                    'give its new place in the registry and run this again'))
+    elif not dry_run and name in projects:
         del projects[name]
         _write_ledger(root, projects)
     return done
@@ -317,8 +357,9 @@ def run(hub_root, registry, config, options):
     def work():
         projects = read_ledger(root)
         if remove:
-            names = [name] if name is not None else sorted(projects)
-            return [_unlink(root, n, projects, dry_run) for n in names if n in projects]
+            names = [name] if name is not None else sorted(set(projects) | {unit.name for unit in registry.units})
+            found = [(n, projects.get(n) or _unrecorded(root, registry, n)) for n in names]
+            return [_unlink(root, registry, n, projects, entry, dry_run) for n, entry in found if entry]
         names = [name] if name is not None else [unit.name for unit in registry.units]
         return [_link(root, registry, n, projects, dry_run) for n in names]
 

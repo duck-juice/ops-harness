@@ -60,6 +60,62 @@ class ProjectLinkTests(unittest.TestCase):
     def make(self, name='alpha'):
         return self.ops('--project', name, '--confirmed', 'yes, make them')['data']['projects'][0]
 
+    def moved(self, to):
+        self.make()
+        target = self.root / to
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.project.rename(target)
+        write_registry(self.root, [unit('alpha', to), unit('beta')])
+        return target
+
+    def assert_taken_back(self, project):
+        self.ops('--all', '--remove', '--confirmed', 'take them out')
+        self.assertFalse((project / '.agents').exists())
+        self.assertNotIn(LINE, (project / '.git' / 'info' / 'exclude').read_text(encoding='utf-8').splitlines())
+
+    def test_a_moved_project_is_linked_again_and_taken_back(self):
+        for to in ('renamed', 'group/renamed'):
+            with self.subTest(to=to):
+                project = self.moved(to)
+                self.assertEqual(self.make()['skipped'], [])
+                for name in (OPENER, CLOSER):
+                    self.assertTrue(self.link(name, project).exists())
+                self.assert_taken_back(project)
+                project.rename(self.project)
+                write_registry(self.root, [unit('alpha'), unit('beta')])
+
+    def test_removal_finds_a_moved_project_where_the_registry_has_it(self):
+        for to in ('renamed', 'group/renamed'):
+            with self.subTest(to=to):
+                project = self.moved(to)
+                self.assert_taken_back(project)
+                project.rename(self.project)
+                write_registry(self.root, [unit('alpha'), unit('beta')])
+
+    def test_a_folder_that_cannot_be_found_stays_in_the_ledger(self):
+        self.make()
+        self.project.rename(self.root / 'somewhere')
+        found = self.ops('--all', '--remove', '--confirmed', 'take them out')['data']['projects'][0]
+        self.assertIn('registry', found['skipped'][0]['reason'])
+        write_registry(self.root, [unit('alpha', 'somewhere'), unit('beta')])
+        self.assert_taken_back(self.root / 'somewhere')
+
+    def test_a_link_that_reads_as_ours_is_taken_as_ours(self):
+        self.make()
+        lf.output_path(self.root, 'project_links').unlink()
+        found = self.make()
+        self.assertEqual(found['skipped'], [])
+        self.assertEqual(len(found['kept']), 2)
+        # Who made the folders cannot be told any more, so only the links and the line are taken back.
+        self.ops('--all', '--remove', '--confirmed', 'take them out')
+        self.assertFalse(os.path.lexists(self.link(CLOSER)))
+        self.assertNotIn(LINE, self.exclude())
+        lf.output_path(self.root, 'project_links').unlink()
+        self.make()
+        lf.output_path(self.root, 'project_links').unlink()
+        self.ops('--all', '--remove', '--confirmed', 'take them out')
+        self.assertFalse(os.path.lexists(self.link(CLOSER)))
+
     def test_dry_run_says_what_would_be_made_and_writes_nothing(self):
         found = self.ops('--project', 'alpha', '--dry-run')['data']['projects'][0]
         self.assertEqual(found['would_create'], ['alpha/.agents/skills/' + OPENER, 'alpha/.agents/skills/' + CLOSER])

@@ -77,7 +77,7 @@ class ManagedTarget:
             updated = archive_append(old, moved, title, token)
             if updated != old:
                 if self.too_long(updated):  # it could never be read or added to again
-                    raise self.core.BoundsExceeded('archive is full')
+                    raise self.core.BoundsExceeded('archive has no room')
                 self.write(archive, updated)
 
     def too_long(self, content):
@@ -114,7 +114,7 @@ class ManagedTarget:
         elif isinstance(exc, LockTimeout):
             why = '.%s.lock is there. If no session on any computer is writing, delete that lock file' % archive
         elif 'E_BOUNDS_EXCEEDED' in reason:
-            why = '%s is full (at most %d bytes). To start a new one, rename it, for example to %s-archive-1.md%s' % (
+            why = '%s has no room for it (at most %d bytes). To start a new one, rename it, for example to %s-archive-1.md%s' % (
                 archive, self.core.MAX_BODY_BYTES, self.path.stem,
                 '' if self.target.hub else ', and add that name to handoff_docs so it can still be read')
         else:

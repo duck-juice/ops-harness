@@ -12,6 +12,7 @@
 안전 계약:
   - 쓰기는 같은 디렉토리 임시 파일 + fsync + os.replace — 중간 실패가 원본을 절단하지 않는다.
   - O_EXCL JSON lock, E1 timeout; lock -> reread -> merge -> atomic replace.
+  - 옛 블록을 보관 파일로 옮기지 못하면 옮기지 않은 채 기록을 저장하고, 이유와 할 일을 한 줄로 알린다.
   - 심링크·다른 파일명 거부, 헤더 없는 비어 있지 않은 파일 거부, CRLF 파일 거부.
   - 라벨은 허브 설정 `handoff.agents` 의 정책으로 판정한다(lib/agent_label.py 의 label_for).
     미상 라벨은 **쓰기 전에** 거부한다(exit 3) — 자기 checker 가 거부할 블록을

@@ -146,13 +146,13 @@ class ArchiveUnavailable(Base):
         def prepare(archive):
             archive.write_text('x' * (LIMIT + 1))
             return self.watch(archive)
-        self.each(prepare, ['full', 'rename'])
+        self.each(prepare, ['no room', 'rename'])
 
     def test_would_become_too_long_to_read(self):
         def prepare(archive):
             archive.write_text('x' * (LIMIT - 20) + '\n')
             return self.watch(archive)
-        self.each(prepare, ['full', 'rename'])
+        self.each(prepare, ['no room', 'rename'])
         for name in ARCHIVES:
             self.assertEqual(ops(self.root, 'read', 'alpha', name, '--json').returncode, 0)
 
@@ -195,7 +195,7 @@ class ArchiveUnavailable(Base):
         archive = log.with_name('SESSION_LOG.archive.md')
         archive.write_text('x' * (LIMIT + 1))
         result = self.ok(run(self.root, 'sm-logblock', log, '--agent', 'claude', stdin=RECORD % 1))
-        self.assertIn('full', self.warning(result))
+        self.assertIn('no room', self.warning(result))
         self.assertIn(tag(1), log.read_text())
         self.assertIn('OLD-2', log.read_text())
 

@@ -159,7 +159,7 @@ class Writers(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(context.read_bytes(), before)
         registry(self.root, [unit('alpha', handoff_docs=['CONTEXT.md','CONTEXT.archive.md','SESSION_LOG.md','DECISIONS.md'])])
-        write_config(self.root, 'handoff:\n  context_soft_bytes: 100\n  context_hard_bytes: 600\n')
+        write_config(self.root, 'handoff:\n  context_soft_bytes: 100\n  context_hard_bytes: 100\n')  # none of the finished fit
         legacy = context.with_name('CONTEXT-archive.md')
         legacy.write_bytes(b'LEGACY-ARCHIVE-ORIGINAL\n')
         r = run(self.root, 'sm-rollover', context, '--apply')
@@ -176,7 +176,7 @@ class Writers(unittest.TestCase):
 
     def test_context_soft_or_hard_gate_and_continuation_exact_bytes(self):
         cfg = {'labels': dict(goal='현재 목표', next='다음 할 일', branches='진행 중 브랜치', questions='열린 질문', done='완료된 것', last_session='마지막 세션 요약'),
-               'context_soft_bytes': 1, 'context_hard_bytes': 99999}
+               'context_soft_bytes': 1, 'context_hard_bytes': 1}
         original = CONTEXT.replace('- [x] old done\n', '- [x] exact done\n  nested code `[]`\n\n')
         kept, moved, warnings = rollover_context(original, cfg)
         self.assertIn('- [x] exact done\n  nested code `[]`\n\n', moved)
@@ -186,8 +186,9 @@ class Writers(unittest.TestCase):
         nested_kept, nested_moved, _ = rollover_context(nested, cfg)
         self.assertIn('unfinished nested', nested_kept)
         self.assertNotIn('unfinished nested', nested_moved)
-        cfg.update(context_soft_bytes=99999, context_hard_bytes=1)
-        self.assertTrue(rollover_context(original, cfg)[1])
+        for soft, hard, moves in ((99999, 1, True), (1, 99999, True), (99999, 99999, False)):
+            cfg.update(context_soft_bytes=soft, context_hard_bytes=hard)
+            self.assertEqual(bool(rollover_context(original, cfg)[1]), moves)
 
     def test_log_rollover_oldest_exact_and_foreign_archive_lock(self):
         registry(self.root, [unit('alpha', handoff_docs=['CONTEXT.md','DECISIONS.md','SESSION_LOG.md','SESSION_LOG.archive.md'])])

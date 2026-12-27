@@ -46,13 +46,14 @@ def block(days, mark):
 
 
 def document(root, tool, full):
-    """The document with six old records in it, and with full an archive that has room for little more."""
-    write_config(root, 'handoff:\n  session_log_max_lines: 30\n  context_soft_bytes: 100\n  context_hard_bytes: 600\n')
+    """The document with six old records in it, and with full an archive that has room for little more. Of the finished
+    items in CONTEXT.md the last five stay when it is written, so the first one or two move."""
+    write_config(root, 'handoff:\n  session_log_max_lines: 30\n  context_soft_bytes: 100\n  context_hard_bytes: 1700\n')
     path = root / 'alpha' / ('SESSION_LOG.md' if tool == 'sm-logblock' else 'CONTEXT.md')
     if tool == 'sm-logblock':
         path.write_text('# SESSION LOG\n' + ''.join(block(20 + n, 'OLD-%d-' % n) for n in range(6)))
     else:
-        path.write_text(CONTEXT.replace('- [x] old done\n', ''.join('- [x] OLD-%d-\n' % n for n in range(6))))
+        path.write_text(CONTEXT.replace('- [x] old done\n', ''.join('- [x] OLD-%d- %s\n' % (n, 'z' * 200) for n in range(6))))
     if full:
         kept = '# %s ARCHIVE\n' % path.stem.replace('_', ' ') + ''.join(block(90 + n, 'ARCHIVED-%d-' % n) for n in range(9))
         kept += '\n' + '가' * ((LIMIT - 330 - len(kept.encode())) // 3) + '\n'
@@ -101,6 +102,8 @@ def stopped(tool, how, number, full):
         problems += ['%s is there %d times' % item for item in counts.items() if item[1] != 1]
         # Killed between the archive and the document, a few moved records can be in both. None may be gone.
         problems += ['lost OLD-%d' % n for n in range(6) if 'OLD-%d-' % n not in kept]
+        if tool == 'sm-context-write':  # what was finished last is still in the document, and was never anywhere else
+            problems += ['OLD-%d is not only in the document' % n for n in range(2, 6) if (path.read_text().count('OLD-%d-' % n), kept.count('OLD-%d-' % n)) != (1, 1)]
         problems += ['lost the record that was saved'] if saved and 'FIRST-' not in kept else []
         problems += ['cannot be read again: ' + p.name for p in files(path) if ops(root, 'read', 'alpha', p.name, '--json').returncode] if full else []
         return None, problems

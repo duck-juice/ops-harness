@@ -41,41 +41,62 @@ def context_sizes(text, cfg):
     return total, four, total > cfg['context_hard_bytes'] or four > cfg['context_soft_bytes']
 
 
-def rollover_context(text, cfg):
-    total, four, gate = context_sizes(text, cfg)
-    if not gate:
-        return text, '', []
-    labels = cfg['labels']
-    moved, replacements = [], []
-    for start, end, head, body in sections(text):
+# This many finished items stay in CONTEXT.md when the older ones go to the archive, so that the next session still sees
+# what was done last. Five lines take about a tenth of the default limit: there is room for many more until the next move.
+RECENT_DONE = 5
+
+
+def _movable(text, labels):
+    """(start, end, order) of every item that may go to the archive. The order of a finished one is higher the later it
+    was done, since the tools add at the end of the done section; an item ticked in another section has None."""
+    spans = []
+    for start, _, head, body in sections(text):
         is_done = labels['done'] in head
         is_actions = labels['next'] in head or labels['questions'] in head or '미해결' in head
         if not is_done and not is_actions:
             continue
-        edits = []
         for a, b, item in item_spans(body):
             first = item.splitlines()[0]
             has_unfinished_child = bool(re.search(r'^\s*[-*] \[ \] ', item, re.M))
             if not has_unfinished_child and ((is_done and not UNCHECKED.match(first)) or (is_actions and CHECKED.match(first))):
                 if '.archive.md' not in first and '-archive.md' not in first and first not in ('- 없음', '* 없음'):
-                    moved.append(item)
-                    edits.append((a, b))
-        if edits:
-            kept = body
-            for a, b in reversed(edits):
-                kept = kept[:a] + kept[b:]
+                    at = start + len(head)
+                    spans.append((at + a, at + b, (head == '## ' + labels['done'], at + a) if is_done else None))
+    return spans
+
+
+def _without(text, spans):
+    """text without these parts. Every section that lost one says where it went."""
+    for start, end, head, body in reversed(sections(text)):
+        at, kept = start + len(head), body
+        for a, b, _ in reversed(spans):
+            if at <= a < end:
+                kept = kept[:a - at] + kept[b - at:]
+        if kept != body:
             marker = '- 이관 기록: CONTEXT.archive.md 참조\n'
             if marker not in kept:
                 kept = kept.rstrip('\n') + '\n' + marker
-            replacements.append((start, end, head + kept))
-    result = text
-    for a, b, replacement in reversed(replacements):
-        result = result[:a] + replacement + result[b:]
+            text = text[:at] + kept + text[end:]
+    return text
+
+
+def rollover_context(text, cfg):
+    if not context_sizes(text, cfg)[2]:
+        return text, '', []
+    spans = _movable(text, cfg['labels'])
+    done = sorted(order for _, _, order in spans if order)
+    # The last finished ones stay as far as the whole document keeps within its limit. The limit of the four sections a
+    # session starts with has no say in it: finished work is in none of them.
+    for stay in range(min(RECENT_DONE, len(done)), -1, -1):
+        moving = [span for span in spans if span[2] not in done[len(done) - stay:]]
+        result = _without(text, moving)
+        if nbytes(result) <= cfg['context_hard_bytes']:
+            break
     warnings = []
     if context_sizes(result, cfg)[2]:
         warnings.append('CONTEXT still exceeds soft/hard limits; unfinished content preserved')
     # Exact item bytes are present in the archive fragment, including continuations.
-    return result, ''.join(moved), warnings
+    return result, ''.join(text[a:b] for a, b, _ in moving), warnings
 
 
 def rollover_log(text, max_lines):

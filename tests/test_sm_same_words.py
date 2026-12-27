@@ -43,6 +43,9 @@ class SameWords(Base):
     def test_context_over_its_limit(self):
         self.closings('sm-context-write', CONTEXT, 'handoff:\n  context_soft_bytes: 100\n  context_hard_bytes: 100\n')
 
+    def test_context_in_which_the_last_ones_stay(self):
+        self.closings('sm-context-write', CONTEXT, 'handoff:\n  context_soft_bytes: 100\n  context_hard_bytes: 600\n')
+
     def test_context_without_the_line_that_says_when(self):
         text = CONTEXT.replace('> 마지막 업데이트: 2031-03-30 19:00 | codex\n\n', '')
         self.assertNotIn('마지막 업데이트', text)

@@ -64,7 +64,7 @@ flowchart TB
 
 ### Writing down each piece of work
 
-When a request changed or made a file of a unit, even by one line, the agent writes it into that unit's `CONTEXT.md` before its last answer, **without asking**. A conversation that only answered, and a unit whose sensitivity is high, are not written down. This is an instruction in the hub policy, not something code enforces. 〔Measured results〕
+When a request changed or made a file of a unit, even by one line, the agent writes it into that unit's `CONTEXT.md` before its last answer, **without asking**. A conversation that only answered, and a unit whose sensitivity is high, are not written down. This is an instruction in the hub policy, not something code enforces. Measured on made-up hubs with Claude Code (Claude Haiku 5.5 and Sonnet 5.6, requests mostly in Korean): in all 40 trials that changed code, 24 of them without a closing word, the work was written to `CONTEXT.md`.
 
 - If the document is in a repository, the changed `CONTEXT.md` can end up in your commit, or stay modified after it.
 - With the default permissions of Claude Code, it asks for approval every time it writes. To stop that, add the allow rules `Bash(printf:*)`, `Bash(./core/bin/sm-context-write:*)` and `Bash(./core/bin/sm-decision-write:*)`. The last one is used when you stated a rule or a decision and it is written down. The first one covers every command that starts with `printf`, not only this one.
@@ -271,7 +271,7 @@ Open the agent **at the hub root**. The policy (`AGENTS.md`) and the skill links
 
 - Keep `CLAUDE.md` as a relative symlink to `AGENTS.md` (install step 6). The measured version of Claude Code reads `AGENTS.md` even without `CLAUDE.md`, but with the symlink a version that reads only `CLAUDE.md` gets the same policy.
 - Do not write `CLAUDE.md` as a sentence such as "read AGENTS.md" or as an `@AGENTS.md` import line. With such a `CLAUDE.md`, Claude Code did not read `AGENTS.md` on its own. The import line was resolved only when the agent was opened at the hub root, not when it was opened in a unit folder.
-- Opening Codex at the hub root is the default. Codex opened in a unit folder does not read the hub policy. If the links to the opening and closing skills are made in that folder's `.agents/skills` at registration (or with `ops link-skills`), wrap-ups are recorded (Codex CLI 0.180.0, gpt-6.2-sol, default permissions, 3 of 3 in projects that are their own git repository). Without the links, the wrap-up is not recorded. Claude Code opened in a unit that is its own git repository gets the policy but does not see the skills. The table is for skill links alone; with the plugin installed, the `ops-harness-hub:` skills are visible whichever folder you open.
+- Opening Codex at the hub root is the default. Codex opened in a unit folder does not read the hub policy. If the links to the opening and closing skills are made in that folder's `.agents/skills` at registration (or with `ops link-skills`), wrap-ups are recorded (Codex CLI 0.180.0, gpt-6.2-sol, `workspace-write` sandbox, 3 of 3 in projects that are their own git repository). Without the links, the wrap-up is not recorded. Claude Code opened in a unit that is its own git repository gets the policy but does not see the skills. The table is for skill links alone; with the plugin installed, the `ops-harness-hub:` skills are visible whichever folder you open.
 - Other versions and other agents were not measured. To check for yourself, put one line with an arbitrary marker in `AGENTS.md` and ask the agent to tell you its value without using tools. For skills, ask whether `session-manager-opener` is in its list.
 
 ## What does not work yet
@@ -539,4 +539,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:5a065dcbd7227c6e -->
+<!-- translated-from: README.ko.md sha256:d541a640197977ff -->

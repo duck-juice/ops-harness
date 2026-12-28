@@ -67,7 +67,7 @@ flowchart TB
 When a request changed or made a file of a unit, even by one line, the agent writes it into that unit's `CONTEXT.md` before its last answer, **without asking**. A conversation that only answered, and a unit whose sensitivity is high, are not written down. This is an instruction in the hub policy, not something code enforces. 〔Measured results〕
 
 - If the document is in a repository, the changed `CONTEXT.md` can end up in your commit, or stay modified after it.
-- With the default permissions of Claude Code, it asks for approval every time it writes. To stop that, add the allow rules `Bash(printf:*)` and `Bash(./core/bin/sm-context-write:*)`. The first one covers every command that starts with `printf`, not only this one.
+- With the default permissions of Claude Code, it asks for approval every time it writes. To stop that, add the allow rules `Bash(printf:*)`, `Bash(./core/bin/sm-context-write:*)` and `Bash(./core/bin/sm-decision-write:*)`. The last one is used when you stated a rule or a decision and it is written down. The first one covers every command that starts with `printf`, not only this one.
 - Codex opened in a project folder does not read the hub policy, so it writes only at the wrap-up.
 - To turn it off, delete that item from the hub policy (`AGENTS.md`). `init` and `doctor` then name it as a missing sentence but do not add it.
 
@@ -539,4 +539,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:7b89598edc2a2504 -->
+<!-- translated-from: README.ko.md sha256:5a065dcbd7227c6e -->

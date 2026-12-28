@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -1655,8 +1656,9 @@ class SkillLinkCheckTests(InitCase):
         harness_layout.clear_cache()
         self.layout = harness_layout.load_layout(self.hub)
         template = (REPO / 'templates' / 'hub' / harness_layout.POLICY_FILE).read_text(encoding='utf-8')
-        # This repository is not the hub's core, so the core folder is named here.
-        rendered = hub_init.render_policy(template, self.layout).replace('./core/bin/', './%s/bin/' % self.core.name)
+        # This repository is not the hub's core, so the hub's own is named as the one rendering.
+        with mock.patch.object(harness_layout, 'core_dir', return_value=self.core):
+            rendered = hub_init.render_policy(template, self.layout)
         self.assertIn('`%s/hub/`' % default, rendered)
         self.assertNotIn('`agent-links/skills/hub/`', rendered)
         self.assertIn('`agent-links/skills/session-manager-setup/SKILL.md`', rendered)

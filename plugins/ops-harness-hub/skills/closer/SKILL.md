@@ -89,7 +89,7 @@ Also leave an unresolved ⚠ in `열린 질문` (open questions). Tell a drift o
 
 `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/hub-run" "${CLAUDE_PLUGIN_DATA}" sm-rollover <absolute path of CONTEXT.md or SESSION_LOG.md>` only shows the plan, and `--apply` does the actual archiving. The context/log writers use the same transformation.
 
-- Over soft **or** hard, only the completed items of `완료된 것` (done), next steps marked done and questions marked resolved move to `CONTEXT.archive.md`. Unfinished and unresolved items and what is under them are kept.
+- Over soft **or** hard, the completed items of `완료된 것` (done) except the last five, next steps marked done and questions marked resolved move to `CONTEXT.archive.md`. Fewer than five stay when the document would still be over hard. Unfinished and unresolved items and what is under them are kept.
 - One line recording the move stays in the original section. If the file is still over the limit after the move, warn, and do not move or summarize unfinished items automatically.
 - Over the log line limit, blocks move to `SESSION_LOG.archive.md` word for word, from the oldest by valid date. The latest block and historical blocks that cannot be read stay, with a warning that the limit is exceeded.
 - A new archive is named `<base name>.archive.md`. Do not rename, delete or normalize in bulk historical files such as `CONTEXT-archive.md` and `DECISIONS-archive.md`. Numbered archives (`SESSION_LOG.archive.001.md`) are made by the tools. Do not make, rename or merge them. The first lines of an archive name the one before it. If you need one, read the explicitly declared path with ops read. There is no fallback to an archive when the default fails.

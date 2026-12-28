@@ -87,7 +87,7 @@ append는 next·branches·questions·done을 지원한다. complete와 resolve_q
 
 `../../bin/sm-rollover <CONTEXT.md 또는 SESSION_LOG.md 절대경로>`는 계획만 표시하고 `--apply`가 실제 이관한다. context/log writer도 같은 변환을 사용한다.
 
-- 소프트 **또는** 하드 초과면 `완료된 것`의 완료 항목, 완료 표시된 할 일, 해결 표시된 질문만 `CONTEXT.archive.md`로 옮긴다. 미완료·미해결 및 그 하위 내용은 보존한다.
+- 소프트 **또는** 하드 초과면 `완료된 것`의 완료 항목 가운데 최근 다섯을 뺀 나머지, 완료 표시된 할 일, 해결 표시된 질문만 `CONTEXT.archive.md`로 옮긴다. 그래도 하드를 넘으면 더 적게 남긴다. 미완료·미해결 및 그 하위 내용은 보존한다.
 - 원래 섹션에는 이관 기록 한 줄을 남긴다. 옮긴 뒤에도 상한 초과면 경고하며 미완료를 자동 이동·요약하지 않는다.
 - 로그 줄 상한 초과 시 유효 날짜상 가장 오래된 블록부터 `SESSION_LOG.archive.md`로 원문 그대로 옮긴다. 최신 블록과 판독 불가 역사 블록은 남기고 상한 초과를 경고한다.
 - 새 archive 이름은 `<기본 이름>.archive.md`다. 기존 `CONTEXT-archive.md`·`DECISIONS-archive.md` 등 역사 파일은 이름변경·삭제·일괄 정규화하지 않는다. 번호가 붙은 보관 파일(`SESSION_LOG.archive.001.md`)은 도구가 만든다. 직접 만들거나 이름을 바꾸거나 합치지 않는다. 보관 파일의 첫머리에 앞선 파일의 이름이 있다. 필요한 경우 명시적으로 선언된 경로를 ops read로 읽는다. 기본 실패의 archive 폴백은 없다.

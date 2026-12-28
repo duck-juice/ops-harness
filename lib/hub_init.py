@@ -471,20 +471,30 @@ ADDITION_NOTICE = ('안내: %s 에 정책 양식의 권장 문장이 없습니�
                    '그대로 두어도 됩니다. 넣으려면 사용자에게 보여 주고 승인받아 글자 그대로 더하십시오. ')
 
 
+def _core_from_hub(root):
+    """The core folder as a command run at the hub root names it: its own name directly below the root, `core` where
+    a link of that name leads to it, and otherwise the way there (a core installed by hand may lie anywhere)."""
+    core = harness_layout.core_dir()
+    real, hub = os.path.realpath(str(core)), os.path.realpath(str(root))
+    if os.path.dirname(real) == hub:
+        return './' + core.name
+    if os.path.realpath(os.path.join(str(root), 'core')) == real:
+        return './core'
+    way = os.path.relpath(real, hub)
+    return way if way.startswith('..' + os.sep) else './' + way
+
+
 def render_policy(template_text, layout):
     """The hub policy: the template with the P7 token (hub handoff folder), the skill link paths and the tool paths
     spelled for this hub (a quoted path that starts with the default value starts with the layout's value instead;
-    `./core/bin/` names the folder this core really has when it lies directly below the hub root, as init requires)."""
+    `./core/bin/` names the folder this core really has, seen from the hub root)."""
     defaults = harness_layout.default_values()
     spelled = {'`%s/' % defaults[key]: '`%s/' % layout.rel(key) for key in POLICY_PATH_KEYS}
     # One pass over the template: a path already spelled for the layout is never rewritten for another key.
     pattern = re.compile('|'.join(re.escape(old) for old in sorted(spelled, key=len, reverse=True)))
     text = pattern.sub(lambda match: spelled[match.group(0)], template_text)
-    core = harness_layout.core_dir()
-    if os.path.realpath(str(core.parent)) != os.path.realpath(str(layout.root)):
-        return text
-    core = core.name
-    return TOOL_PATH.sub(lambda match: shlex.quote('./%s/bin/%s' % (core, match.group(1))), text)
+    core = _core_from_hub(layout.root)
+    return TOOL_PATH.sub(lambda match: shlex.quote('%s/bin/%s' % (core, match.group(1))), text)
 
 
 def setup_state_bytes(state, now, note):

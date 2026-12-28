@@ -114,6 +114,26 @@ def list_decisions(text, hub_parser=None):
     return out, left
 
 
+# How much of a title and of a status is shown when a list would be longer than one read hands out.
+SHORT = 160
+
+
+def fitting_lines(rows, limit):
+    """(lines of a decision list of at most limit bytes, whether some were shortened, how many rows are not shown).
+    The rows stand as in the document, the newest first, so what does not fit are the oldest."""
+    def lines(show):
+        return ['%s — %s%s' % (show(head), show(status), ' ⚠' if warn else '') for head, status, warn in rows]
+    whole = lines(str)
+    if sum(nbytes(line) + 1 for line in whole) <= limit:
+        return whole, False, 0
+    short, used = lines(lambda text: text if len(text) <= SHORT else text[:SHORT - 1] + '…'), 0
+    for number, line in enumerate(short):
+        used += nbytes(line) + 1
+        if used > limit:
+            return short[:number], short != whole, len(short) - number
+    return short, True, 0
+
+
 def left_out_text(left):
     """'3건(대체됨 2 · 상태 줄 없음 1)', or '' when nothing was left out."""
     return '%d건(%s)' % (sum(left.values()), ' · '.join('%s %d' % item for item in left.items())) if left else ''

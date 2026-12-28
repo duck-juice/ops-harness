@@ -1233,7 +1233,48 @@ def bounded_section(relative_path, content, section, hub=False):
 
 
 _DECISION_ASKED = re.compile(r'((?:HUB-)?D-[0-9]+)(?=[ \t\u00b7:]|$)')
-_DECISION_HEAD = re.compile(r'##[ \t]+((?:HUB-)?D-[0-9]{4})(?=[ \t\u00b7:]|$)([^\n]*)')
+_DECISION_HEAD = re.compile(r'##[ \t]+((?:HUB-)?D-[0-9]{4})(?=[ \t\u00b7:]|$)')
+# A heading a person wrote in another form: `## [D-0003] x`, `## 2026-01-01 \u00b7 D-0003`. The first number is its own.
+_DECISION_FIRST = re.compile(r'##[ \t][^\n]*?(?<![A-Za-z0-9])((?:HUB-)?D-[0-9]+)(?![0-9])')
+_FENCE = re.compile(r' {0,3}(`{3,}(?=[^`\n]*$)|~{3,})([^\n]*)')
+
+
+def _in_code(lines):
+    """For every line whether it is text in a code block. A block that nobody closed ends at the next decision.
+
+    One forgotten fence turns every later block inside out for a reader that only counts them. So of all ways to read
+    the document the one with the fewest forgotten fences is taken, then the one with the fewest decision headings
+    inside blocks. Kept is only the best way for each fence that may be open, so the time goes with the length.
+    """
+    ways = {None: (0, 0, None)}  # open fence: (forgotten, headings inside, (line, the fence open from there, way before))
+    for number, line in enumerate(lines):
+        fence = _FENCE.match(line)
+        if not fence and (len(ways) == 1 and None in ways or not _DECISION_HEAD.match(line)):
+            continue
+        after = {}
+        for opened, (forgotten, inside, way) in ways.items():
+            if not fence:
+                steps = [(opened, (forgotten, inside + (opened is not None), way))]
+                if opened:
+                    steps.append((None, (forgotten + 1, inside, (number, None, way))))
+            elif not opened:
+                steps = [(fence.group(1), (forgotten, inside, (number, fence.group(1), way)))]
+            elif fence.group(1).startswith(opened) and not fence.group(2).strip():
+                steps = [(None, (forgotten, inside, (number + 1, None, way)))]
+            else:
+                steps = [(opened, (forgotten, inside, way))]
+            for state, reading in steps:
+                if state not in after or reading[:2] < after[state][:2]:
+                    after[state] = reading
+        ways = after
+    _, _, way = min(((forgotten + (opened is not None), inside, way) for opened, (forgotten, inside, way) in ways.items()),
+                    key=lambda one: one[:2])
+    code, end = [False] * len(lines), len(lines)
+    while way:
+        start, opened, way = way
+        code[start:end] = [opened is not None] * (end - start)
+        end = start
+    return code
 
 
 def extract_decision(content, number, rest='', hub=False):
@@ -1241,25 +1282,22 @@ def extract_decision(content, number, rest='', hub=False):
     after the number and has to be in the title. Two decisions of one number are both given: nothing is hidden. In the
     hub's own document D-0001 is the old form of HUB-D-0001.
 
-    A decision ends at the next decision or the next section. A decision heading counts inside a code block as well,
-    as it does for the tools that number and list decisions, so an unclosed block hides none.
+    A decision ends at the next decision or the next section. A heading in a code block is text. Only when the number
+    is nowhere else does such a heading count: the tools that number and list decisions count it as well, and what is
+    listed can be read.
     """
     own = (lambda name: name if name.startswith('HUB-') else 'HUB-' + name) if hub else str
-    out, inside, fence = [], False, None
-    for line in re.findall(r'[^\n]*\n|[^\n]+', content):
-        head = _DECISION_HEAD.match(line)
-        marker = re.match(r'^\s{0,3}(`{3,}|~{3,})', line)
-        if head:
-            fence, inside = None, own(head.group(1)) == own(number) and rest.strip(' \t\u00b7:') in head.group(2)
-        elif marker:
-            fence = marker.group(1)[0] if fence is None else None if fence == marker.group(1)[0] else fence
-        elif fence is None and line.startswith('## '):
-            inside = False
-        if inside:
-            out.append(line)
-    if not out:
-        raise BodyReadFailure('requested section is missing')
-    return ''.join(out)
+    lines = re.findall(r'[^\n]*\n|[^\n]+', content)
+    code = _in_code(lines)
+    sections = [n for n, line in enumerate(lines) if line.startswith(('## ', '##\t')) and not code[n]]
+    for starts in (sections, sorted(sections + [n for n, line in enumerate(lines) if code[n] and _DECISION_FIRST.match(line)])):
+        for form in (_DECISION_HEAD, _DECISION_FIRST):
+            heads = {n: form.match(lines[n]) for n in starts}
+            found = [''.join(lines[n:end]) for n, end in zip(starts, starts[1:] + [len(lines)])
+                     if heads[n] and own(heads[n].group(1)) == own(number) and rest.strip(' \t\u00b7:') in lines[n]]
+            if found:
+                return ''.join(found)
+    raise BodyReadFailure('requested section is missing')
 
 
 def extract_section(content, title):

@@ -3,7 +3,9 @@
 import concurrent.futures
 import json
 import os
+import random
 import re
+import time
 import unittest
 from unittest.mock import patch
 from record_support import Base, DEFAULT_DOCS, LIMIT
@@ -11,7 +13,7 @@ from sm_support import CANARY, DECISIONS, hub_doc, ops, output_path, registry, r
 from context_sections import list_decisions
 from decision_writer import _next_status
 from ops_runtime_core import (BodyReadFailure, BoundsExceeded, MAX_DECISIONS_BYTES, PolicyBlocked, PolicyGuard, bounded_section,
-                              extract_decision, load_hub_registry)
+                              extract_decision, extract_section, load_hub_registry)
 
 PAYLOAD = dict(title='배송비는 서버가 계산한 값만 보여 준다', agreement='화면에서 따로 계산하지 않는다', decision='서버 값만 쓴다', rejected='화면 계산', reason='두 값이 어긋난 적이 있다')
 
@@ -61,6 +63,7 @@ class Growing(Decisions):
                 whole = run(self.root, 'sm-read', *source, '--path', 'DECISIONS.md')
                 self.assertEqual((whole.returncode != 0, whole.stdout), (True, ''))
                 self.assertIn('E_BOUNDS_EXCEEDED', whole.stderr)
+                self.assertIn('--section <decision ID>, or list them with sm-decisions', whole.stderr)
                 dry = self.ok(self.add(path, '--dry-run', title='DRY'))
                 self.assertIn('DRY', dry.stdout)
                 self.assertNotIn('MARK-', dry.stdout)
@@ -205,6 +208,80 @@ class OneDecision(unittest.TestCase):
         text = '# DECISIONS\n\n## D-0014 · a\nfirst\n\n## D-0002 · b\nx\n\n## D-0014 · c\nsecond\n'
         self.assertEqual(self.section('D-0014', text=text), '## D-0014 · a\nfirst\n\n## D-0014 · c\nsecond\n')
 
+    def test_a_heading_in_a_closed_code_block_is_text(self):
+        real = '## D-0001 · 2031 · real\none\n'
+        for fence, inner in (('```', ''), ('~~~', ''), ('````', '```\n'), ('```text', '')):
+            close = fence.rstrip('tex')
+            example = '%s\n%s## D-0001 · 날짜 · 제목\n**결정:** EXAMPLE\n%s%s\nafter the code\n' % (fence, inner, inner, close)
+            text = '# DECISIONS\n\n## D-0003 · 2031 · format\n' + example + '\n## D-0002 · 2031 · x\ntwo\n\n' + real
+            with self.subTest(fence=fence, inner=inner):
+                self.assertEqual(self.section('D-0003', text=text), '## D-0003 · 2031 · format\n' + example + '\n')
+                self.assertEqual(self.section('D-0001', text=text), real)
+                self.assertEqual(self.section('D-0002', text=text), '## D-0002 · 2031 · x\ntwo\n\n')
+
+    def test_a_forgotten_fence_hides_no_decision(self):
+        """Read from the top, the fence that opens the next block would close the forgotten one."""
+        def text(*forgets):
+            body = lambda n: '```\ncode %d\n' % n + ('' if n in forgets else '```\nafter %d\n' % n)
+            return '# DECISIONS\n\n' + ''.join('## D-%04d · 2031 · t\n%s\n' % (n, body(n)) for n in range(6, 0, -1))
+        for forgets in ((), (6,), (4,), (1,)):
+            for number in range(1, 7):
+                with self.subTest(forgets=forgets, asked=number):
+                    one = self.section('D-%04d' % number, text=text(*forgets))
+                    self.assertEqual(one.count('## '), 1)
+                    self.assertIn('code %d\n' % number, one)
+                    self.assertEqual('after %d\n' % number in one, number not in forgets)
+        # Two forgotten ones look like a pair. Then a decision may come with the ones after it, but it does come.
+        for number in range(1, 7):
+            self.assertIn('## D-%04d · 2031 · t\n```\ncode %d\n' % (number, number), self.section('D-%04d' % number, text=text(5, 3)))
+        # An example in a block and a forgotten fence further down.
+        example = '# DECISIONS\n\n## D-0009 · f\n```\n## D-0001 · 제목\n```\nafter the code\n\n'
+        self.assertIn('after the code', self.section('D-0009', text=example + text(1).split('\n\n', 1)[1]))
+
+    def test_headings_people_write(self):
+        """What the title of v0.3.1 found by its own number is found: the first number of a heading is its own."""
+        for heading in ('## D-0003. 배송비', '## D-0003— 배송비', '## D-0003-배송비', '## D-0003, 배송비', '## D-0003(배송비)', '## [D-0003] 배송비', '## **D-0003** 배송비', '## `D-0003` 배송비',
+                        '## ✅ D-0003 배송비', '## 2026-01-01 · D-0003 · 배송비', '## (2026.1.1) D-0003 배송비', '## 결정 D-0003: 배송비', '## 배송비 (D-0003)', '## **[D-0003]** 배송비 — D-0004를 고침'):
+            text = '# DECISIONS\n\n## D-0009 · D-0003을 고침\nnine\n\n%s\nthree\n\n## D-0002 · x (D-0003)\ntwo\n' % heading
+            with self.subTest(heading):
+                self.assertEqual(self.section('D-0003', text=text), heading + '\nthree\n\n')
+                self.assertEqual(self.section('D-0003 · 배송비', text=text), heading + '\nthree\n\n')
+                self.assertEqual(self.section('D-0002', text=text), '## D-0002 · x (D-0003)\ntwo\n')
+                if 'D-0004' in heading:
+                    with self.assertRaises(BodyReadFailure):
+                        self.section('D-0004', text=text)
+        text = '# DECISIONS\n\n## D-003 · 배송비\nthree\n\n## D-0003 · 다른 것\nother\n\n## [D-0003] 덧붙임\nmore\n'
+        self.assertEqual(self.section('D-003', text=text), '## D-003 · 배송비\nthree\n\n')
+        self.assertEqual(self.section('D-0003', text=text), '## D-0003 · 다른 것\nother\n\n')  # the plain form first
+
+    def test_against_the_search_of_the_version_before(self):
+        """Random documents. extract_section is what v0.3.1 answered every question with."""
+        r, found = random.Random(5), 0
+        pieces = ['## D-%04d · 제목', '## D-%04d. 제목', '## [D-%04d] 제목', '## 2031-01-01 · D-%04d', '```', '```', '````', '~~~', '```text', 'text', 'text', '## 덧붙임']
+        for _ in range(4000):
+            lines = [r.choice(pieces) for _ in range(r.randint(1, 14))]
+            text = ''.join((line % r.randint(1, 4) if '%' in line else line) + '\n' for line in lines)
+            for asked in ('D-0001', 'D-0002'):
+                try:
+                    before = extract_section(text, asked)
+                except BodyReadFailure:
+                    before = None
+                try:
+                    now = extract_decision(text, asked)
+                except BodyReadFailure:
+                    now = None
+                self.assertEqual(now is not None, any(asked in line for line in text.split('\n')), text)  # and so whatever is listed
+                if before is not None and text.count(asked) == 1:
+                    found += 1
+                    self.assertTrue(now.startswith(before.split('\n', 1)[0] + '\n'), text)
+        self.assertGreater(found, 500)
+
+    def test_a_long_document_takes_no_time(self):
+        for text in (document(3600, 1100), '# DECISIONS\n\n' + '```\n## D-0002 · x\n' * 100_000 + '## D-0001 · y\n'):
+            started = time.monotonic()
+            self.assertIn('D-0001', self.section('D-0001', text=text))
+            self.assertLess(time.monotonic() - started, 10)
+
     def test_hub_numbers_old_and_new(self):
         text = '# DECISIONS\n\n## HUB-D-0002 · names D-0001\ntwo\n\n## D-0001 · old form\none\n'
         for asked, body in (('HUB-D-0002', 'two'), ('D-0002', 'two'), ('HUB-D-0001', 'one'), ('D-0001', 'one')):
@@ -238,6 +315,32 @@ class Listed(Decisions):
         self.path.write_text(document(3, 0))
         self.assertNotIn('뺀 결정', self.ok(run(self.root, 'sm-decisions', 'alpha')).stderr)
         self.assertNotIn('뺀 결정', self.ok(run(self.root, 'sm-brief', 'alpha')).stdout)
+
+    def test_the_list_hands_out_no_more_than_a_read_does(self):
+        long = '긴 제목 ' * 300
+        shapes = {'many': [('결정 %d' % n, '유효') for n in range(1, 5001)], 'long titles': [(long, '유효')] * 900,
+                  'long statuses': [('결정', '부분 대체됨(→D-0001: %s)' % long)] * 900, 'one title without an end': [('가' * 100_000, '유효'), ('결정', '유효')]}
+        for name, decisions in shapes.items():
+            text = '# DECISIONS\n\n' + ''.join('## D-%04d · %s\n**상태:** %s\n\n' % (n, title, status)
+                                                for n, (title, status) in zip(range(len(decisions), 0, -1), decisions))
+            self.path.write_text(text)
+            self.hub_path.write_text(text)
+            for source in (['alpha'], ['--hub']):
+                with self.subTest(name, source=source):
+                    result = self.ok(run(self.root, 'sm-decisions', *source))
+                    self.assertLessEqual(len(result.stdout.encode()), LIMIT)
+                    lines = result.stdout.splitlines()
+                    self.assertEqual([re.search(r'D-[0-9]+', line).group() for line in lines], ['D-%04d' % n for n in range(len(decisions), len(decisions) - len(lines), -1)])
+                    missing = len(decisions) - len(lines)
+                    self.assertEqual('목록이 길어 %d건은 보이지 않음' % missing in result.stderr, missing > 0, result.stderr)
+                    self.assertEqual('길이를 줄여 보임' in result.stderr, name != 'many')
+                    self.assertLess(len(result.stderr.encode()), 2000)
+                    self.assertGreater(len(result.stdout.encode()) if missing else LIMIT, LIMIT - 1000)
+        # What fits is given as it is, whatever the length of a line.
+        self.path.write_text('# DECISIONS\n\n## D-0001 · %s\n**상태:** 유효 — %s\n' % (long, long))
+        result = self.ok(run(self.root, 'sm-decisions', 'alpha'))
+        self.assertEqual(result.stdout, 'D-0001 · %s — 유효 — %s\n' % (long.strip(), long.strip()))
+        self.assertNotIn('줄여', result.stderr)
 
     def test_every_decision_is_shown_or_counted(self):
         moved = '## D-0099 · 이동됨 → DECISIONS.archive.md\n\n'

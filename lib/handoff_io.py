@@ -18,10 +18,16 @@ import time
 # that made it holds a kernel lock (flock) on it as well, which the kernel drops when the program ends, killed or not.
 # So the next one can tell a left file from a held one and take it over instead of waiting for a person to delete it.
 
-# A lock file with nothing in it: its maker was killed before it wrote its name. Writing takes microseconds, so the
-# file has to be this old, and stay empty for the shorter time as well, in case the computer slept in between.
+# A lock file with nothing in it: its maker was killed before it wrote its name. Writing takes microseconds.
 EMPTY_SECONDS = 5
-STILL_EMPTY_SECONDS = 0.5
+# A lock of v0.3, which took no kernel lock and held a file for seconds. Its program number says nothing in a sandbox
+# or a container that counts programs by itself under the same computer name: there a running one looks ended.
+V03_SECONDS = 60
+# In both cases only the date tells that nobody has the lock, and a date is wrong after the computer slept or its clock
+# was set. So the file has to stay as it is for this long as well: an owner that lives goes on and removes it.
+STILL_SECONDS = 0.5
+# Clocks of a computer and of its network disk differ by less than this. A date further ahead was set back since.
+CLOCK_SECONDS = 60
 # These tools hold a lock for seconds. After this long a running program with the number of the owner may be another one.
 LONG_SECONDS = 600
 
@@ -58,6 +64,17 @@ def _computer():
     return hashlib.sha256('\n'.join(parts or [socket.gethostname()]).encode('utf-8', 'surrogateescape')).hexdigest()[:16]
 
 
+def _kernel(fd):
+    """Which kernel keeps the kernel lock of this file, None where that cannot be told. The containers and sandboxes of
+    one Linux share it, though a program number of one means nothing in another. Two mounts of one folder may keep
+    their locks apart, so the mount counts too. A Mac has one kernel and one way of counting programs."""
+    try:
+        start = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except (OSError, ValueError):
+        return None
+    return hashlib.sha256(('%s\n%d' % (start, os.fstat(fd).st_dev)).encode()).hexdigest()[:16] if start else None
+
+
 def _kernel_lock(fd):
     """True when taken, False when somebody holds it, None on a disk that has none."""
     try:
@@ -87,6 +104,12 @@ def _named(lock, fd, dir_fd):
     return (named.st_dev, named.st_ino) == (opened.st_dev, opened.st_ino)
 
 
+def _too_new(age):
+    """The state of a lock file that is not old enough to be a left one. When its date lies ahead, waiting until it is
+    old may take years, so a person is asked to look."""
+    return 'held' if age > -CLOCK_SECONDS else 'unclear'
+
+
 def _judge(fd):
     """(state, whether the kernel lock on fd was taken) of an open lock file; the states are those of lock_state.
 
@@ -98,11 +121,11 @@ def _judge(fd):
         return 'unclear', False
     age = time.time() - info.st_mtime
     raw = os.pread(fd, 4096, 0)
-    empty = not raw.strip(b'\0')  # zeros: what a power cut can leave of it
+    by_date = empty = not raw.strip(b'\0')  # zeros: what a power cut can leave of it
     ended = False
     if empty:
         if age < EMPTY_SECONDS:
-            return 'held', False
+            return _too_new(age), False
     else:
         try:
             owner = json.loads(raw.decode('utf-8'))
@@ -110,18 +133,23 @@ def _judge(fd):
             return 'unclear', False
         if type(owner) is not dict or type(owner.get('pid')) is not int or owner['pid'] <= 0 or type(owner.get('host')) is not str:
             return 'unclear', False
-        # v0.3 wrote neither computer nor kernel_lock.
-        if owner['computer'] != _computer() if 'computer' in owner else owner['host'] != socket.gethostname():
+        # v0.3 wrote none of computer, kernel_lock and kernel.
+        by_date, locked, kernel = 'computer' not in owner, owner.get('kernel_lock') is True, _kernel(fd)
+        here = owner['host'] == socket.gethostname() if by_date else owner['computer'] == _computer()
+        if not here and not (locked and kernel and owner.get('kernel') == kernel):
             return 'elsewhere', False
-        ended = not _running(owner['pid'])
-        # A program that took the kernel lock is judged by that alone: its number may be in use again.
-        if not ended and owner.get('kernel_lock') is not True:
+        ended = here and not _running(owner['pid'])
+        # A program that took the kernel lock is judged by that alone: its number may be in use again, or be that of
+        # another program in this container.
+        if not ended and not locked:
             return 'unclear' if age > LONG_SECONDS else 'held', False
+        if by_date and age < V03_SECONDS:
+            return _too_new(age), False
     taken = _kernel_lock(fd)
     if taken is None:
         return 'stuck' if ended else 'unclear', False
-    if taken and empty:
-        time.sleep(STILL_EMPTY_SECONDS)
+    if taken and by_date:
+        time.sleep(STILL_SECONDS)
     # What was judged is what is there now that nobody else can take it over.
     if not taken or os.pread(fd, 4096, 0) != raw:
         return 'held', taken
@@ -225,7 +253,7 @@ class OwnedLock:
     def _sign(self, kernel):
         payload = {'pid': os.getpid(), 'host': socket.gethostname(),
                    'ts': datetime.datetime.now().astimezone().isoformat(),
-                   'computer': _computer(), 'kernel_lock': bool(kernel)}
+                   'computer': _computer(), 'kernel_lock': bool(kernel), 'kernel': _kernel(self.fd)}
         self.signed = True
         os.ftruncate(self.fd, 0)
         os.write(self.fd, (json.dumps(payload, ensure_ascii=False) + '\n').encode('utf-8'))

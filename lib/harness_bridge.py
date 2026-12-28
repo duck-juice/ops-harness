@@ -238,7 +238,14 @@ class HandoffSource:
         core = core_modules(self.root)[0]
         self.registry.assert_unchanged()
         guard, relative = core.PolicyGuard(self.root, self.registry), self.layout.hub_doc_rel(filename)
-        text = guard.read_hub_for_tool(relative) if for_tool else guard.read_hub(relative)
+        try:
+            text = guard.read_hub_for_tool(relative) if for_tool else guard.read_hub(relative)
+        except core.BoundsExceeded as exc:
+            if for_tool or not core.is_decisions(filename):
+                raise
+            failure = ConsumerFailure('E_BOUNDS_EXCEEDED: handoff over_limit' + core.READ_ONE_DECISION)
+            failure.exit_code = exc.exit_code  # as every other document of the hub that is too long
+            raise failure from exc
         if text is None and not optional:
             raise ConsumerFailure('hub handoff missing: ' + filename)
         return text

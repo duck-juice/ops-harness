@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from harness_layout import POLICY_FILE, under_root
 from harness_bridge import hub_root, core_modules, HandoffSource, ConsumerFailure, error_text
 from handoff_io import file_locks, atomic_write, LockTimeout
+from context_sections import nbytes
 from handoff_transform import archive_append, end_in_text, first_part, parts, rollover_log
 
 # Every writer takes the document's lock before the archive's, so while we hold the document an archive lock is
@@ -27,6 +28,7 @@ class ManagedTarget:
             raise ValueError('absolute handoff path required')
         self.path = under_root(self.root, self.path)
         self.target = self.core.resolve_handoff_target(self.root, self.registry, self.path)
+        self.copied, self.added = [], False  # what archive() did, for the case that it did not get to its end
         # Never replace a symlink itself, even if a protected read would follow it.
         self.validate(self.path)
 
@@ -98,7 +100,12 @@ class ManagedTarget:
         archive = self.archive_path()
         with self.lock([archive], wait):
             old = self._finish_putting_aside(archive, self.read(archive), title)
-            token = hashlib.sha256((str(self.path) + '\n' + (original or '') + '\0' + moved + '\0' + content).encode()).hexdigest()
+            # The mark of this move: a closing that got no further than the archive finds it when it is done again. The
+            # text alone is not enough. What a closing adds may go to the archive at once, and then the next one with
+            # the same words finds the same text. But whoever wrote the document made a new file of it.
+            info = self.path.stat() if self.path.exists() else None
+            state = '%d %d' % (info.st_ino, info.st_mtime_ns) if info else ''
+            token = hashlib.sha256('\0'.join((str(self.path), state, original or '', moved, content)).encode()).hexdigest()
             pieces = parts(moved, self.core.MAX_BODY_BYTES - HEAD_BYTES)
             for number, piece in enumerate(pieces, 1):
                 mark = token if len(pieces) == 1 else '%s part %d' % (token, number)
@@ -109,6 +116,7 @@ class ManagedTarget:
                     old = self._put_aside(archive, old, title)
                     updated = archive_append(old, piece, title, mark)
                 self.write(archive, updated)
+                self.added = True
                 old = end_in_text(updated)
 
     def _aside(self, archive, number):
@@ -134,24 +142,38 @@ class ManagedTarget:
         """Copy the archive to the next number and shorten it to what the copy does not have; returns what it is now.
 
         The copy is read back before the archive gives anything up. A text longer than one file may be, which earlier
-        versions could write, loses its first part to the number, cut between two records.
+        versions could write, loses its first part to the number, cut between two records. Nothing is written when that
+        would not make the archive shorter: the caller asks again until the new text fits.
         """
-        for number in range(self._last_aside(archive) + 1, 1000):
+        last = self._last_aside(archive)
+        if last == 999:
+            raise ConsumerFailure('it is full and %s has the highest number there is' % self._aside(archive, last).name)
+        for number in range(last + 1, 1000):
             aside = self._aside(archive, number)
             if not self._closed(aside) and not os.path.lexists(str(aside)):
                 break
         else:
             raise ConsumerFailure('no number up to 999 is free for a full archive')
         copy = end_in_text(first_part(text, self.core.MAX_BODY_BYTES))
+        size = nbytes(text)
+        if size - nbytes(self._without(copy, aside, text, title)) < min(size, self.core.MAX_BODY_BYTES) // 4:
+            raise ConsumerFailure('putting its beginning aside would not make it shorter')
         self.write(aside, copy, mode=stat.S_IMODE(archive.stat().st_mode))
+        self.copied.append(aside.name)
         if self.read(aside) != copy:
             raise ConsumerFailure('the copy of the full archive reads differently')
         return self._go_on_after(archive, aside, text, copy, title)
 
     def _go_on_after(self, archive, aside, text, copy, title):
-        text = self._head(aside, text, title) + text[len(copy):]
+        text = self._without(copy, aside, text, title)
         self.write(archive, text)
+        if aside.name not in self.copied:
+            self.copied.append(aside.name)
         return end_in_text(text)
+
+    def _without(self, copy, aside, text, title):
+        """The archive once its beginning is in aside. Of the blank lines at the cut one is enough."""
+        return self._head(aside, text, title) + re.sub(r'\A(?:[ \t]*\n)+', '\n', text[len(copy):])
 
     @staticmethod
     def _head(aside, text, title):
@@ -205,8 +227,14 @@ class ManagedTarget:
             why = ('%s must not be read or is not a plain file (E_POLICY_BLOCKED). Do not open, rename or move it; '
                    'ask the user what to do' % archive)
         else:
-            why = '%s cannot be used (%s). Nothing in it was changed; ask the user what to do with it' % (archive, reason)
-        return 'old text stays in %s: %s' % (self.path.name, why)
+            why = '%s cannot be used (%s). %sask the user what to do with it' % (
+                archive, reason, '' if self.copied or self.added else 'Nothing in it was changed; ')
+        done = []
+        if self.copied:
+            done.append('the older text of %s is now in %s' % (archive, ', '.join(self.copied)))
+        if self.added:
+            done.append('%s has a part of the old text already, so that part is in both' % archive)
+        return 'old text stays in %s: %s%s' % (self.path.name, why, ''.join('; ' + fact for fact in done))
 
     def _register(self, name):
         return 'add "%s" to handoff_docs of unit "%s" in %s' % (

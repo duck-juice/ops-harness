@@ -87,7 +87,7 @@ class NoBlankLineAtEnd(unittest.TestCase):
         self.write_and_check([log(self.alpha, 'one'), decide(self.alpha, 'one', '--init'), context(self.alpha, 'one', '--init')])
 
     def test_archiving_from_the_end_of_the_document(self):
-        write_config(self.root, 'handoff:\n  session_log_max_lines: 15\n  context_soft_bytes: 100\n  context_hard_bytes: 600\n')
+        write_config(self.root, 'handoff:\n  session_log_max_lines: 15\n  context_soft_bytes: 100\n  context_hard_bytes: 100\n')
         self.git('init', '-q')
         self.commit()
         self.write_and_check([run_ for mark in ('one', 'two', 'three') for run_ in (log(self.alpha, mark), context(self.alpha, mark))])

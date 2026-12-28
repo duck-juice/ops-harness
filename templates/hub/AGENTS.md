@@ -29,6 +29,9 @@
 
 - 허브 단위 인계 문서(CONTEXT.md, DECISIONS.md, SESSION_LOG.md)는 `workspace/hub/` 아래에 둔다.
 - unit의 인계 문서는 그 unit 폴더 안에 둔다. 세션을 마칠 때 변경·검증·미완료를 기록한다.
+- unit의 파일을 고치거나 만든 요청은 한 줄만 고쳤어도 **마지막 답을 쓰기 전에** 그 unit의 CONTEXT.md에 적는다. 마치자는 말을 기다리지 않는다. 파일을 고치지 않고 답만 한 대화와 민감도가 high인 unit은 적지 않는다. 문서를 직접 고치지 않고 허브 루트에서 아래 명령을 쓴다(`--agent`에는 `claude`, `codex`처럼 자신의 도구 이름).
+  `printf '%s' '{"append":{"done":["- [x] 한 일"],"next":["- [ ] 남은 일"]}}' | ./core/bin/sm-context-write "$PWD/<unit 폴더>/CONTEXT.md" --agent <이름>`
+  `next`는 남은 일이 있을 때만 넣고, 사용자가 준 조건(숫자, 형식, 문구)을 말한 그대로 적는다. 사람 이름, 이메일, 비밀값은 적지 않고 `요청한 사람`처럼 쓴다. 글 안의 작은따옴표는 `'\''`로 쓴다. `다음 할 일`에 있던 것을 끝냈으면 `done` 대신 `"complete":["- [ ] 원래 줄 그대로"]`를 넣는다(`append` 안이 아니라 바깥이다). 사용자가 앞으로의 규칙이나 결정을 말했으면 같은 때 `./core/bin/sm-decision-write "$PWD/<unit 폴더>/DECISIONS.md"`에도 적는다(표준 입력 JSON의 `title`, `agreement`, `decision`, `rejected`, `reason`. `agreement`에는 사용자가 한 말을 그대로 옮기고 이름·이메일·비밀값만 바꿔 쓴다).
 - 사용자가 "오늘은 여기까지"처럼 마치자고 하면 닫는 스킬(`session-manager-closer`)을 바로 열어 작업한 unit의 인계 문서를 묻지 않고 기록한다. 결정과 사용자가 정한 규칙은 `sm-decision-write`로 그 unit의 DECISIONS.md에 적는다. 사람 이름과 이메일은 적지 않는다. 묻는 것은 허브 전체 규칙으로 올릴 때뿐이다.
 - 기록을 지우거나 되돌리지 않는다. 번복은 새 결정으로 남긴다.
 

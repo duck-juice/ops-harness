@@ -29,7 +29,7 @@ First run `../../bin/sm-handoff-target <absolute path of the current working dir
 ## Steps and the shared write contract
 
 1. Sort out the goal, what is done, what is not, new agreements and the actual checks of this conversation.
-2. Pass the intent for each section to sm-context-write as JSON on stdin. Do not overwrite with a whole snapshot.
+2. Pass the intent for each section to sm-context-write as JSON on stdin. Do not overwrite with a whole snapshot. Items and decisions already written during this conversation are not written again: add only what is missing.
 3. If there is a new agreement, add a decision in the v2 format with sm-decision-write. max+1 is issued only inside the lock.
 4. Pass the session body to sm-logblock on stdin. The helper makes the header, the separators and the hub basis line.
 5. Report the format, limit and archiving failures the helpers give, and check the files that were really written with the protected reader.
@@ -164,6 +164,7 @@ Do this once, after the handoff documents are written. When the user only asks t
 5. When the user asks for the proposals still open, show the output of `../../bin/sm-lessons pending --lang en` (`--lang ko` for Korean) letter for letter.
 6. Change the policy or a runbook only when the user approves that proposal. Change the one place named in the proposal's line about where it goes. In LESSONS.md, change the status of that line to `적용 <date>`. "With changes" means the changed sentence goes into both.
    - A project's DECISIONS.md: write it into that project's decisions with `sm-decision-write` (not again if the same decision is already there), and add ` | 넣을 곳 alpha DECISIONS.md` at the end of the line in LESSONS.md. Add nothing to the hub policy. This approval does not cover all projects: to widen it, ask anew.
+   - When the proposal asked which project the rule is for and the user answers with a project name, write it into that project's DECISIONS.md as above, and change the project name in the evidence of that line in LESSONS.md to that name.
    - The hub policy: add just one line in exactly this form, `- <rule> (L-0001)`, to the `## 배운 규칙` section at the end of the hub policy file (make the section if it is missing). Do not change any other line of the policy. If you widened a rule from a decisions document, delete `넣을 곳` from its line in LESSONS.md.
    - A runbook: write it in the form of templates/runbooks/RUNBOOK.md in the core, and show the whole text first. Do not edit files in the core folder.
    - If `## 배운 규칙` already has 10 lines, do not add; ask at the same time which line to remove. Suggest the line whose `지킴` record is the oldest.
@@ -173,4 +174,4 @@ Do this once, after the handoff documents are written. When the user only asks t
 
 Report briefly: where you wrote and which files changed, new decision IDs, the size of the whole context and its 4 sections, how much was archived and the warnings left, the log check, the registry observation or unknown, historical archives and other dirty files you kept, what was actually checked and what was not, and the commit and cleanup result. Do not present a failure as clean, done or checked in live use.
 
-<!-- translated-from: SKILL.ko.md sha256:15fd5c5e8d1ff244 -->
+<!-- translated-from: SKILL.ko.md sha256:77dcb3ade49fee4d -->

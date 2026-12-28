@@ -86,7 +86,8 @@ def ensure_runtime(script_path, argv=None):
     if os.environ.get(REEXEC_ENV) == '1':
         _fail()
     try:
-        script = os.path.abspath(str(script_path))
+        # realpath, not abspath: a ".." behind a linked skill folder has to go up from where the link leads.
+        script = os.path.realpath(str(script_path))
         arguments = [str(a) for a in (sys.argv[1:] if argv is None else argv)]
         program = _executor(script)
         os.environ[REEXEC_ENV] = '1'

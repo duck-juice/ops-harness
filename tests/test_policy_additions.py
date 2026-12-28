@@ -58,16 +58,13 @@ class Additions(unittest.TestCase):
         self.assertEqual(hub_init.policy_additions(own, TEMPLATE), [])
 
 
-ITEM = ("- 고친 일은 바로 적는다. 아래 명령을 쓴다.\n"
-        "  `printf '%s' '{}' | ./core/bin/sm-context-write \"$PWD/CONTEXT.md\"`\n"
-        "  `next`는 남은 일이 있을 때만 넣는다.\n")
-AFTER = '세션을 마칠 때 변경·검증·미완료를 기록한다.\n'
-SHAPED = TEMPLATE if ITEM in TEMPLATE else TEMPLATE.replace(AFTER, AFTER + ITEM)
+# The template's own item of several lines: a rule, the command it names and how to fill it in.
+ITEM = re.search(r'(?m)^- .*\n(?:  .*\n)+', TEMPLATE).group(0)
 
 
 def earlier(*gone):
-    """The shaped template as an earlier version had it: without its items of several lines and what came after."""
-    text = re.sub(r'(?m)^- .*\n(?:  .*\n)+', '', SHAPED)
+    """The template as an earlier version had it: without its items of several lines and what came after."""
+    text = re.sub(r'(?m)^- .*\n(?:  .*\n)+', '', TEMPLATE)
     text = text.replace(' 응답은 자르지 않고 끝까지 읽는다. 잘렸거나 보이는 unit 수가 `data.unit_count`보다 적으면 다시 읽는다.', '')
     return ''.join(line for line in text.splitlines(True) if not any(word in line for word in gone))
 
@@ -98,8 +95,8 @@ def rules(text):
 
 
 class Items(unittest.TestCase):
-    def check(self, old, count, target=SHAPED):
-        rows = hub_init.policy_additions(old, SHAPED)
+    def check(self, old, count, target=TEMPLATE):
+        rows = hub_init.policy_additions(old, TEMPLATE)
         self.assertEqual(len(rows), count, rows)
         self.assertIn(ITEM.rstrip('\n'), [row['text'] for row in rows])
         self.assertEqual(rules(apply(old, rows)), rules(target))
@@ -107,14 +104,14 @@ class Items(unittest.TestCase):
     def test_an_item_of_several_lines_is_one_addition_that_rebuilds_the_template(self):
         self.check(earlier('data.recent'), 3)  # as from v0.3.1
         self.check(earlier('data.recent', 'ops doctor', CLOSING), 4,  # as from v0.1.0
-                   SHAPED.replace(CLOSING + '\n', ''))  # the closing line is told apart
+                   TEMPLATE.replace(CLOSING + '\n', ''))  # the closing line is told apart
 
     def test_an_item_that_is_there_in_part_is_replaced_whole(self):
-        part = SHAPED.replace(ITEM, ITEM.splitlines(True)[0])
-        rows = hub_init.policy_additions(part, SHAPED)
+        part = TEMPLATE.replace(ITEM, ITEM.splitlines(True)[0])
+        rows = hub_init.policy_additions(part, TEMPLATE)
         self.assertEqual([(row['where'], row['anchor'], row['text']) for row in rows],
-                         [('replace_item', '고친 일은 바로 적는다.', ITEM.rstrip('\n'))])
-        self.assertEqual(hub_init.policy_additions(SHAPED, SHAPED), [])
+                         [('replace_item', re.split(r'(?<=[.!?]) ', ITEM[2:])[0], ITEM.rstrip('\n'))])
+        self.assertEqual(hub_init.policy_additions(TEMPLATE, TEMPLATE), [])
 
 
 class Commands(unittest.TestCase):

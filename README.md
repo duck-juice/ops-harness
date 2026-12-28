@@ -64,7 +64,7 @@ flowchart TB
 
 ### Writing down each piece of work
 
-When a request changed or made a file of a unit, even by one line, the agent writes it into that unit's `CONTEXT.md` before its last answer, **without asking**. A conversation that only answered, and a unit whose sensitivity is high, are not written down. This is an instruction in the hub policy, not something code enforces. Measured on made-up hubs with Claude Code (Claude Haiku 5.5 and Sonnet 5.6, requests mostly in Korean): in all 40 trials that changed code, 24 of them without a closing word, the work was written to `CONTEXT.md`.
+When a request changed or made a file of a unit, even by one line, the agent writes it into that unit's `CONTEXT.md` before its last answer, **without asking**. A conversation that only answered, and a unit whose sensitivity is high, are not written down. This is an instruction in the hub policy, not something code enforces. Measured on made-up hubs with Claude Code (Claude Haiku 5.5 and Sonnet 5.6, requests mostly in Korean): in all 40 trials of the three tasks where this was counted, 24 of them without a closing word, the work was written to `CONTEXT.md`.
 
 - If the document is in a repository, the changed `CONTEXT.md` can end up in your commit, or stay modified after it.
 - With the default permissions of Claude Code, it asks for approval every time it writes. To stop that, add the allow rules `Bash(printf:*)`, `Bash(./core/bin/sm-context-write:*)` and `Bash(./core/bin/sm-decision-write:*)`. The last one is used when you stated a rule or a decision and it is written down. The first one covers every command that starts with `printf`, not only this one.
@@ -539,4 +539,4 @@ The documents come in two languages. The Korean edition (`README.ko.md`, `docs/*
 - Bundling PyYAML: not decided. For now you install it yourself from `requirements.txt` (the pinned version for tests and development is in `requirements-dev.txt`).
 - Out of scope: global skill links (`--global`), making the schedule file, and the remaining new commands (`index`, `update`, `link`).
 
-<!-- translated-from: README.ko.md sha256:d541a640197977ff -->
+<!-- translated-from: README.ko.md sha256:7d59c2bca60dca03 -->

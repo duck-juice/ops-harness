@@ -105,7 +105,7 @@ class InitCase(unittest.TestCase):
         return self.hub / self.layout.rel(key)
 
     def policy_expected(self):
-        return ss.policy_text(self.layout).encode('utf-8')
+        return ss.policy_text(self.layout, self.core.name).encode('utf-8')
 
     def core_digest(self):
         """The core's code folders (the legacy layout keeps state beside them, so only code is compared)."""
@@ -1655,7 +1655,8 @@ class SkillLinkCheckTests(InitCase):
         harness_layout.clear_cache()
         self.layout = harness_layout.load_layout(self.hub)
         template = (REPO / 'templates' / 'hub' / harness_layout.POLICY_FILE).read_text(encoding='utf-8')
-        rendered = hub_init.render_policy(template, self.layout)
+        # This repository is not the hub's core, so the core folder is named here.
+        rendered = hub_init.render_policy(template, self.layout).replace('./core/bin/', './%s/bin/' % self.core.name)
         self.assertIn('`%s/hub/`' % default, rendered)
         self.assertNotIn('`agent-links/skills/hub/`', rendered)
         self.assertIn('`agent-links/skills/session-manager-setup/SKILL.md`', rendered)

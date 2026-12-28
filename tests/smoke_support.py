@@ -45,9 +45,10 @@ def default_value(key):
     return harness_layout.default_values()[key]
 
 
-def policy_text(layout):
-    """templates/hub/AGENTS.md with the P7 token (hub handoff directory) of this layout."""
+def policy_text(layout, core_name):
+    """templates/hub/AGENTS.md with the P7 token (hub handoff directory) of this layout and the hub's core folder."""
     text = (TEMPLATES / 'hub' / 'AGENTS.md').read_text(encoding='utf-8')
+    text = text.replace('./core/bin/', './%s/bin/' % core_name)
     return text.replace('`%s/`' % default_value('hub_handoff_dir'), '`%s/`' % layout.rel('hub_handoff_dir'))
 
 
@@ -99,7 +100,7 @@ def build_hub(base, *, mode, core_name):
     layout.path('executor').write_text(sys.executable + '\n', encoding='utf-8')
     layout.path('registry').parent.mkdir(parents=True, exist_ok=True)
     layout.path('registry').write_text(registry_text(layout, core_name), encoding='utf-8')
-    (root / harness_layout.POLICY_FILE).write_text(policy_text(layout), encoding='utf-8')
+    (root / harness_layout.POLICY_FILE).write_text(policy_text(layout, core_name), encoding='utf-8')
     template = TEMPLATES / 'project-handoff'
     for name in HANDOFF_NAMES:
         (root / layout.hub_doc_rel(name)).write_bytes((template / name).read_bytes())

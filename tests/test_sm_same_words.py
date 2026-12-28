@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """The same words written down again are a record of their own: as many are there as closings that said they were saved."""
 import json
+import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 from kill_support import _STEPS, document, files
 from record_support import Base, RECORD
 from sm_support import child_env, CONTEXT, days_ago, ROOT, write_config
+from handoff_transform import merge_context, rollover_context
+from handoff_writer import ManagedTarget
+from harness_config import default_labels
 
 # The real tool, only the clock is given: "saved at this minute" decides whether two documents have the same text.
 _AT = r'''
@@ -57,6 +62,22 @@ class SameWords(Base):
     def test_log_of_one_record(self):
         self.closings('sm-logblock', '# SESSION LOG\n', 'handoff:\n  session_log_max_lines: 5\n')
 
+    def test_a_file_with_the_number_of_the_one_before(self):
+        """Linux soon gives the number of a removed file to a new one. Only the time tells then that the document was
+        written since, and that the same text moving out of it again is another record."""
+        moved = '- [x] 시험 통과\n'
+        with mock.patch.dict(os.environ, OPS_HUB_ROOT=str(self.root)):
+            target, text = ManagedTarget(self.context), self.context.read_text()
+            def count():
+                with target.lock():
+                    target.archive(text, text, moved, 'CONTEXT ARCHIVE')
+                return target.archive_path().read_text().count(moved)
+            self.assertEqual((count(), count()), (1, 1))  # nothing was written in between: the same move again
+            info = self.context.stat()
+            os.utime(self.context, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000))
+            self.assertEqual(self.context.stat().st_ino, info.st_ino)
+            self.assertEqual((count(), count()), (2, 2))
+
     def test_a_move_that_was_killed_and_is_done_again(self):
         """That is what the mark of a move is for: the same text out of the same file goes to the archive once."""
         for tool in ('sm-logblock', 'sm-context-write'):
@@ -82,6 +103,30 @@ class SameWords(Base):
             left.unlink()
         path.write_text(before)
         return len(steps) - steps[::-1].index('replace')
+
+
+class Once(unittest.TestCase):
+    """Lines that say how things stand and not what was done: the same one again changes nothing."""
+    LIMITS = dict(labels=default_labels(), context_soft_bytes=6144, context_hard_bytes=12288)
+
+    def closings(self, text, count=30, **append):
+        for _ in range(count):
+            text = rollover_context(merge_context(text, {'append': append}, self.LIMITS, 'claude', '2031-01-01 10:00'), self.LIMITS)[0]
+        return text.splitlines()
+
+    def test_open_items(self):
+        for section, line in (('next', '- [ ] 배포하기'), ('questions', '- [ ] 언제 낼까'), ('branches', '- feat/x')):
+            with self.subTest(section):
+                self.assertEqual(self.closings(CONTEXT, **{section: [line]}).count(line), 1)
+
+    def test_nothing_is_no_finished_work(self):
+        """The forms fill an empty section with this line. It never goes to the archive, so it must not pile up."""
+        for line in ('- 없음', '* 없음'):
+            for before in ('', '- [x] old done\n', line + '\n'):
+                with self.subTest(line, before=before):
+                    lines = self.closings(CONTEXT.replace('- [x] old done\n', before), done=[line, '- [x] 시험 통과', line + '\n'])
+                    self.assertEqual((lines.count(line), lines.count('- [x] 시험 통과')), (1, 30))
+                    self.assertEqual(lines.count('- [x] old done'), before.count('old done'))
 
 
 if __name__ == '__main__':

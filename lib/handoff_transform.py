@@ -7,6 +7,8 @@ H2 = re.compile(r'^## [^\n]*', re.M)
 ITEM = re.compile(r'^(?:- |\* )', re.M)
 CHECKED = re.compile(r'^(?:- |\* )\[x\] ')
 UNCHECKED = re.compile(r'^(?:- |\* )\[ \] ')
+# What the forms put into an empty section. It is no item: it does not move, and once is enough.
+NOTHING = ('- 없음', '* 없음')
 
 
 def end_in_text(text):
@@ -59,7 +61,7 @@ def _movable(text, labels):
             first = item.splitlines()[0]
             has_unfinished_child = bool(re.search(r'^\s*[-*] \[ \] ', item, re.M))
             if not has_unfinished_child and ((is_done and not UNCHECKED.match(first)) or (is_actions and CHECKED.match(first))):
-                if '.archive.md' not in first and '-archive.md' not in first and first not in ('- 없음', '* 없음'):
+                if '.archive.md' not in first and '-archive.md' not in first and first not in NOTHING:
                     at = start + len(head)
                     spans.append((at + a, at + b, (head == '## ' + labels['done'], at + a) if is_done else None))
     return spans
@@ -249,7 +251,7 @@ def merge_context(text, patch, cfg, agent, stamp):
             if not isinstance(item, str) or not item.strip() or '\r' in item or re.search(r'^## ', item, re.M):
                 raise ValueError('invalid appended item')
             # What is to be done stands there once. What was done may be done again in the same words.
-            if key == 'done' or item.strip() not in new.splitlines():
+            if (key == 'done' and item.strip() not in NOTHING) or item.strip() not in new.splitlines():
                 new = new.rstrip('\n') + '\n' + item.rstrip('\n') + '\n\n'
         if new != body:
             edits.append((a, b, head + new))

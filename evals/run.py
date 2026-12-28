@@ -61,6 +61,7 @@ def parse():
     parser.add_argument('--work', default=str(Path.home() / 'ops-harness-evals'))
     parser.add_argument('--claude', default='claude')
     parser.add_argument('--home', help='HOME for the agent, for a login kept apart from your own')
+    parser.add_argument('--python', help='a Python with PyYAML for the hubs, instead of installing one into each from the network')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--yes', action='store_true', help='start without asking')
@@ -295,7 +296,7 @@ def main():
     note = '%d uncommitted changes in the repository are not measured (HEAD is).' % len(changed) if changed else ''
     if note:
         print('warning: ' + note, flush=True)
-    builder = Builder(work, repo, args.prev or previous_tag(repo), env)
+    builder = Builder(work, repo, args.prev or previous_tag(repo), env, args.python)
     for arm in arms:
         builder.build(arm)
         print('hub ready: %s' % arm, flush=True)

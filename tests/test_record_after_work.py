@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -29,14 +30,14 @@ class RecordAfterWork(unittest.TestCase):
         if override:
             (hub / '.ops-layout').write_text(''.join('%s=%s\n' % item for item in override.items()), encoding='utf-8')
         env = {k: v for k, v in os.environ.items() if not k.startswith('OPS_')}
-        env.update(HOME=tmp, PYTHONDONTWRITEBYTECODE='1', PATH=os.pathsep.join([str(Path(sys.executable).parent), env.get('PATH', '')]))
+        env.update(HOME=tmp, PYTHONUSERBASE=site.getuserbase(), PYTHONDONTWRITEBYTECODE='1', PATH=os.pathsep.join([str(Path(sys.executable).parent), env.get('PATH', '')]))
 
         def run(argv, data=None):
             done = subprocess.run(argv, cwd=str(hub), env=env, input=data, capture_output=True, text=True, timeout=300)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             return done.stdout
 
-        run([str(hub / core / 'bin' / 'init')])
+        run([str(hub / core / 'bin' / 'init'), '--executor', sys.executable])  # nothing to fetch from the network
         return hub, run
 
     def record(self, core, override=None):

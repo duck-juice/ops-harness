@@ -142,8 +142,8 @@ VARIANTS = {'wrap': lambda core: _append_to_policy(core, WRAP_LINE),
 
 class Builder:
     """Builds one hub per arm below `work`, from commits of `repo`."""
-    def __init__(self, work, repo, prev, env):
-        self.work, self.repo, self.env = work, repo, env
+    def __init__(self, work, repo, prev, env, python=None):
+        self.work, self.repo, self.env, self.python = work, repo, env, python
         self.refs = {'prev': prev, 'new': 'HEAD'}
 
     def commit_of(self, arm):
@@ -182,7 +182,7 @@ class Builder:
     def _harness(self, hub, arm):
         core = hub / 'core'
         self._core(core, arm)
-        run([str(core / 'bin' / 'init')], cwd=str(hub), env=self.env)
+        run([str(core / 'bin' / 'init')] + (['--executor', self.python] if self.python else []), cwd=str(hub), env=self.env)
         env = dict(self.env, OPS_HUB_ROOT=str(hub))
         ops = str(hub / 'ops')
         run([ops, 'setup', '--json', '--complete', '--confirmed', 'trial fixture'], cwd=str(hub), env=env)

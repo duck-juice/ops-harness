@@ -73,7 +73,7 @@ class Trials(unittest.TestCase):
     def trial(self, name, *extra, good='1'):
         work = self.base / name
         args = [sys.executable, '-B', str(RUN), '--repo', str(self.source), '--work', str(work), '--claude', str(self.fake),
-                '--model', 'fake', '--prev', 'v0.0.1', '--yes'] + list(extra)
+                '--model', 'fake', '--prev', 'v0.0.1', '--python', sys.executable, '--yes'] + list(extra)
         done = subprocess.run(args, env=dict(self.env, FAKE_GOOD=good), capture_output=True, text=True, timeout=600)
         return done, work
 
